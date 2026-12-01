@@ -13,6 +13,7 @@ import { dateText, dateValue } from "../../../utils/school-time";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import {
     listLinkedStudentsForParent,
+    lockStudent,
     requireGuardianAccess,
 } from "../../records/students";
 import { listActiveServicePoints, requireActiveStops } from "../stops";
@@ -139,6 +140,16 @@ export const registrationService = {
             seenKeys.add(key);
         }
         return transaction(async (database) => {
+            try {
+                await lockStudent(database, schoolId, data.studentId);
+            } catch (error) {
+                if (error instanceof NotFoundError) {
+                    throw new AuthorizationError(
+                        "You do not have access to this student",
+                    );
+                }
+                throw error;
+            }
             await requireGuardianAccess(
                 schoolId,
                 data.studentId,
@@ -202,7 +213,12 @@ export const registrationService = {
                     action: "service_registration.submitted",
                     subjectKind: "SERVICE_REGISTRATION",
                     subjectReference: row.id,
-                    after: result,
+                    after: {
+                        id: row.id,
+                        studentId: row.studentId,
+                        status: row.status,
+                        dayCount: row.RegistrationDayByRegistrationId.length,
+                    },
                 },
                 metadata,
             );
