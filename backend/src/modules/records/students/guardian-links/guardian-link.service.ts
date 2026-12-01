@@ -74,9 +74,7 @@ export async function requireGuardianAccess(
         database,
     );
     if (!link) {
-        throw new AuthorizationError(
-            "You do not have access to this student",
-        );
+        throw new AuthorizationError("You do not have access to this student");
     }
     if (options.requireRequestPermission && !link.canRequest) {
         throw new AuthorizationError(

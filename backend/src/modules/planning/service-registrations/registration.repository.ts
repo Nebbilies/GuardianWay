@@ -15,7 +15,10 @@ const registrationInclude = {
         select: { displayName: true },
     },
     RegistrationDayByRegistrationId: {
-        orderBy: [{ serviceDate: "asc" as const }, { direction: "asc" as const }],
+        orderBy: [
+            { serviceDate: "asc" as const },
+            { direction: "asc" as const },
+        ],
         include: {
             requestedStopIdRef: {
                 select: { id: true, code: true, name: true },

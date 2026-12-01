@@ -476,9 +476,15 @@ export function buildOpenApi() {
             note: "Parents see registrations for their actively linked students.",
         },
     );
-    registrations("get", "/{id}", "Get service registration", registrationSchema, {
-        note: "Parents may only read registrations for their actively linked students.",
-    });
+    registrations(
+        "get",
+        "/{id}",
+        "Get service registration",
+        registrationSchema,
+        {
+            note: "Parents may only read registrations for their actively linked students.",
+        },
+    );
     const parentRegistrations = group(
         "Service registrations",
         "/api/service-registrations",

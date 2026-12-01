@@ -125,11 +125,7 @@ export const registrationService = {
         return view(row);
     },
 
-    async create(
-        actor: Principal,
-        input: unknown,
-        metadata: RequestMetadata,
-    ) {
+    async create(actor: Principal, input: unknown, metadata: RequestMetadata) {
         const { schoolId, accountId } = requireParent(actor);
         const data = registrationCreateBody.parse(input);
         const seenKeys = new Set<string>();

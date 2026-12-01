@@ -25,10 +25,7 @@ export async function requireActiveStops(
     }
     return new Map(rows.map((row) => [row.id, row]));
 }
-export function listActiveServicePoints(
-    schoolId: string,
-    database?: Database,
-) {
+export function listActiveServicePoints(schoolId: string, database?: Database) {
     return stopRepository.listActiveServicePoints(schoolId, database);
 }
 export const stopService = {
