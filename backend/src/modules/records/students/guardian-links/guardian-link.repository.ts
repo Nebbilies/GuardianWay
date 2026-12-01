@@ -29,6 +29,60 @@ export const guardianRepository = {
             where: { schoolId, studentId, id, effectiveTo: null },
         });
     },
+    async listActiveByGuardian(
+        schoolId: string,
+        guardianAccountId: string,
+        at: Date,
+        database: Database = prisma,
+    ) {
+        const rows = await database.guardianLink.findMany({
+            where: {
+                schoolId,
+                guardianAccountId,
+                effectiveFrom: { lte: at },
+                OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }],
+                studentIdRef: { deletedAt: null },
+            },
+            orderBy: [
+                { studentIdRef: { studentCode: "asc" } },
+                { effectiveFrom: "desc" },
+            ],
+            include: {
+                studentIdRef: {
+                    select: {
+                        id: true,
+                        studentCode: true,
+                        fullName: true,
+                        classLabel: true,
+                        status: true,
+                    },
+                },
+            },
+        });
+        return rows.map(({ studentIdRef: student, ...link }) => ({
+            link,
+            student,
+        }));
+    },
+    async findActiveLink(
+        schoolId: string,
+        studentId: string,
+        guardianAccountId: string,
+        at: Date,
+        database: Database = prisma,
+    ) {
+        return database.guardianLink.findFirst({
+            where: {
+                schoolId,
+                studentId,
+                guardianAccountId,
+                effectiveFrom: { lte: at },
+                OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }],
+                studentIdRef: { deletedAt: null },
+            },
+            orderBy: { effectiveFrom: "desc" },
+        });
+    },
     close(
         database: Database,
         schoolId: string,

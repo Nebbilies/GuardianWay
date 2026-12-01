@@ -36,6 +36,25 @@ export const stopRepository = {
     find(schoolId: string, id: string, database: Database = prisma) {
         return database.stop.findFirst({ where: { schoolId, id } });
     },
+    listActiveServicePoints(schoolId: string, database: Database = prisma) {
+        return database.stop.findMany({
+            where: {
+                schoolId,
+                kind: "SERVICE_POINT",
+                status: "ACTIVE",
+                deletedAt: null,
+            },
+            orderBy: [{ code: "asc" }, { name: "asc" }],
+            select: {
+                id: true,
+                code: true,
+                name: true,
+                address: true,
+                allowsPickup: true,
+                allowsDropoff: true,
+            },
+        });
+    },
     async list(
         schoolId: string,
         query: ListQuery & { status?: string; kind?: string },

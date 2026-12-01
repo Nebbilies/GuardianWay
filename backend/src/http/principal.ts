@@ -54,6 +54,23 @@ export function requireSchoolAdmin(actor: Principal): SchoolPrincipal {
     return actor;
 }
 
+export function requireParent(actor: Principal): SchoolPrincipal {
+    if (actor.kind !== "school" || actor.role !== "PARENT") {
+        throw new AuthorizationError("Parent access required");
+    }
+    return actor;
+}
+
+export function requireSchoolRoles(
+    actor: Principal,
+    roles: readonly SchoolPrincipal["role"][],
+): SchoolPrincipal {
+    if (actor.kind !== "school" || !roles.includes(actor.role)) {
+        throw new AuthorizationError("Forbidden");
+    }
+    return actor;
+}
+
 export function requirePlatform(actor: Principal): PlatformPrincipal {
     if (actor.kind !== "platform") {
         throw new AuthorizationError("Platform administrator access required");
