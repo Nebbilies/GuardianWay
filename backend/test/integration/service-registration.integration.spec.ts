@@ -247,6 +247,14 @@ describe("BL-061: Parent linked children & service registration submission", () 
             },
         });
         expect(audit).not.toBeNull();
+        expect(
+            (audit!.changeSummary as { after: Record<string, unknown> }).after,
+        ).toEqual({
+            id: regId,
+            studentId: fx.studentA.id,
+            status: "PENDING",
+            dayCount: 2,
+        });
     });
 
     it("enforces canRequest permission, cross-student isolation, and immediate revocation", async () => {
