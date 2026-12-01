@@ -99,7 +99,7 @@ export const registrationRepository = {
         });
     },
 
-    create(
+    async create(
         database: Database,
         data: Prisma.ServiceRegistrationUncheckedCreateInput,
         days: Omit<
@@ -107,16 +107,16 @@ export const registrationRepository = {
             "schoolId" | "registrationId"
         >[],
     ) {
-        return database.serviceRegistration.create({
-            data: {
-                ...data,
-                RegistrationDayByRegistrationId: {
-                    create: days.map((day) => ({
-                        ...day,
-                        schoolId: data.schoolId,
-                    })),
-                },
-            },
+        const created = await database.serviceRegistration.create({ data });
+        await database.registrationDay.createMany({
+            data: days.map((day) => ({
+                ...day,
+                schoolId: data.schoolId,
+                registrationId: created.id,
+            })),
+        });
+        return database.serviceRegistration.findFirstOrThrow({
+            where: { schoolId: data.schoolId, id: created.id },
             include: registrationInclude,
         });
     },
