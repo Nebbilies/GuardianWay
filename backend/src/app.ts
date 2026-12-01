@@ -13,6 +13,7 @@ import { auditRouter } from "./modules/system/audit/audit.routes";
 import { studentRouter } from "./modules/records/students/student.routes";
 import { vehicleRouter } from "./modules/records/vehicles/vehicle.routes";
 import { stopRouter } from "./modules/planning/stops/stop.routes";
+import { registrationRouter } from "./modules/planning/service-registrations/registration.routes";
 import { driverRouter } from "./modules/records/drivers/driver.routes";
 import { policyRouter } from "./modules/system/school-policies/policy.routes";
 import { planRouter } from "./modules/planning/route-plans/plan.routes";
@@ -157,6 +158,12 @@ app.use(
     authenticate,
     authorize(["SCHOOL_ADMIN"]),
     tripRouter,
+);
+app.use(
+    "/api/service-registrations",
+    authenticate,
+    authorize(["SCHOOL_ADMIN", "PARENT"]),
+    registrationRouter,
 );
 
 app.get("/", (_req, res) => {
