@@ -154,7 +154,7 @@ export const registrationService = {
                     database,
                     schoolId,
                     requestedStopIds,
-                    false,
+                    true,
                 );
                 for (const day of data.days) {
                     if (!day.requestedStopId) {
