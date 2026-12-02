@@ -1,11 +1,13 @@
-import { transaction } from "../../../config/database";
+import { transaction, type Database } from "../../../config/database";
 import {
     AuthorizationError,
+    ConflictError,
     NotFoundError,
     ValidationError,
 } from "../../../errors/http-errors";
 import {
     requireParent,
+    requireSchoolAdmin,
     requireSchoolRoles,
     type Principal,
 } from "../../../http/principal";
@@ -18,7 +20,9 @@ import {
 } from "../../records/students";
 import { listActiveServicePoints, requireActiveStops } from "../stops";
 import {
+    registrationApproveBody,
     registrationCreateBody,
+    registrationRejectBody,
     type RegistrationQuery,
 } from "./registration.contracts";
 import {
@@ -225,4 +229,239 @@ export const registrationService = {
             return result;
         });
     },
+
+    async approve(
+        actor: Principal,
+        id: string,
+        input: unknown,
+        metadata: RequestMetadata,
+    ) {
+        const { schoolId, accountId } = requireSchoolAdmin(actor);
+        const data = registrationApproveBody.parse(input);
+        const assignmentMap = new Map<string, string>();
+        for (const item of data.assignments) {
+            if (assignmentMap.has(item.registrationDayId)) {
+                throw new ValidationError(
+                    "Duplicate registration day assignment",
+                );
+            }
+            assignmentMap.set(item.registrationDayId, item.approvedStopId);
+        }
+        return transaction(async (database) => {
+            await registrationRepository.lock(database, schoolId, id);
+            const before = await registrationRepository.find(
+                schoolId,
+                id,
+                database,
+            );
+            if (!before) {
+                throw new NotFoundError("Service registration not found");
+            }
+            if (before.status !== "PENDING") {
+                throw new ConflictError(
+                    "Service registration has already been reviewed",
+                    "REGISTRATION_ALREADY_REVIEWED",
+                );
+            }
+            try {
+                await lockStudent(database, schoolId, before.studentId);
+            } catch (error) {
+                if (error instanceof NotFoundError) {
+                    throw new ConflictError(
+                        "Student is no longer active",
+                        "STUDENT_NOT_ACTIVE",
+                    );
+                }
+                throw error;
+            }
+            const days = before.RegistrationDayByRegistrationId;
+            if (
+                days.length === 0 ||
+                assignmentMap.size !== days.length ||
+                days.some((day) => !assignmentMap.has(day.id))
+            ) {
+                throw new ValidationError(
+                    "All registration days must be assigned a valid stop",
+                );
+            }
+            const stops = await requireActiveStops(
+                database,
+                schoolId,
+                [...assignmentMap.values()],
+                true,
+            );
+            const dayAssignments = days.map((day) => {
+                const stopId = assignmentMap.get(day.id)!;
+                const stop = stops.get(stopId)!;
+                if (stop.kind !== "SERVICE_POINT") {
+                    throw new ValidationError(
+                        "Approved stop must be a service point",
+                    );
+                }
+                if (
+                    day.direction === "PICKUP"
+                        ? !stop.allowsPickup
+                        : !stop.allowsDropoff
+                ) {
+                    throw new ValidationError(
+                        "Stop does not support this direction",
+                    );
+                }
+                return {
+                    id: day.id,
+                    approvedStopId: stop.id,
+                    approvalStopSnapshot: {
+                        schemaVersion: 1,
+                        code: stop.code,
+                        name: stop.name,
+                        address: stop.address,
+                        latitude: stop.latitude,
+                        longitude: stop.longitude,
+                        kind: stop.kind,
+                        accessNote: stop.accessNote,
+                    },
+                };
+            });
+            const conflicts =
+                await registrationRepository.findApprovedDayConflicts(
+                    database,
+                    schoolId,
+                    before.studentId,
+                    before.id,
+                    days.map((day) => ({
+                        serviceDate: day.serviceDate,
+                        direction: day.direction,
+                    })),
+                );
+            if (conflicts.length > 0) {
+                throw new ConflictError(
+                    "Registration overlaps with an already approved service day",
+                    "REGISTRATION_DAY_CONFLICT",
+                );
+            }
+            const after = await registrationRepository.approve(
+                database,
+                schoolId,
+                id,
+                {
+                    reviewedById: accountId,
+                    reviewedAt: new Date(),
+                    reviewNote: data.reviewNote ?? null,
+                },
+                dayAssignments,
+            );
+            await recordAudit(
+                database,
+                actor,
+                {
+                    action: "service_registration.approved",
+                    subjectKind: "SERVICE_REGISTRATION",
+                    subjectReference: after.id,
+                    before: {
+                        id: before.id,
+                        studentId: before.studentId,
+                        status: before.status,
+                    },
+                    after: {
+                        id: after.id,
+                        studentId: after.studentId,
+                        status: after.status,
+                        dayCount: after.RegistrationDayByRegistrationId.length,
+                    },
+                },
+                metadata,
+            );
+            return view(after);
+        });
+    },
+
+    async reject(
+        actor: Principal,
+        id: string,
+        input: unknown,
+        metadata: RequestMetadata,
+    ) {
+        const { schoolId, accountId } = requireSchoolAdmin(actor);
+        const data = registrationRejectBody.parse(input);
+        return transaction(async (database) => {
+            await registrationRepository.lock(database, schoolId, id);
+            const before = await registrationRepository.find(
+                schoolId,
+                id,
+                database,
+            );
+            if (!before) {
+                throw new NotFoundError("Service registration not found");
+            }
+            if (before.status !== "PENDING") {
+                throw new ConflictError(
+                    "Service registration has already been reviewed",
+                    "REGISTRATION_ALREADY_REVIEWED",
+                );
+            }
+            const after = await registrationRepository.reject(
+                database,
+                schoolId,
+                id,
+                {
+                    reviewedById: accountId,
+                    reviewedAt: new Date(),
+                    reviewNote: data.reviewNote,
+                },
+            );
+            await recordAudit(
+                database,
+                actor,
+                {
+                    action: "service_registration.rejected",
+                    subjectKind: "SERVICE_REGISTRATION",
+                    subjectReference: after.id,
+                    reason: data.reviewNote,
+                    before: {
+                        id: before.id,
+                        studentId: before.studentId,
+                        status: before.status,
+                    },
+                    after: {
+                        id: after.id,
+                        studentId: after.studentId,
+                        status: after.status,
+                        dayCount: after.RegistrationDayByRegistrationId.length,
+                    },
+                },
+                metadata,
+            );
+            return view(after);
+        });
+    },
 };
+
+export async function listApprovedDemands(
+    schoolId: string,
+    filter: { serviceDate: string; direction: "PICKUP" | "DROPOFF" },
+    database?: Database,
+) {
+    const rows = await registrationRepository.listApprovedDemands(
+        schoolId,
+        {
+            serviceDate: dateValue(filter.serviceDate),
+            direction: filter.direction,
+        },
+        database,
+    );
+    return rows.map((row) => ({
+        registrationDayId: row.id,
+        registrationId: row.registrationId,
+        serviceDate: dateText(row.serviceDate),
+        direction: row.direction as "PICKUP" | "DROPOFF",
+        studentId: row.registrationIdRef.studentId,
+        student: {
+            id: row.registrationIdRef.studentIdRef.id,
+            code: row.registrationIdRef.studentIdRef.studentCode,
+            name: row.registrationIdRef.studentIdRef.fullName,
+        },
+        approvedStopId: row.approvedStopId!,
+        approvedStop: row.approvedStopIdRef!,
+        approvalStopSnapshot: row.approvalStopSnapshot,
+    }));
+}
