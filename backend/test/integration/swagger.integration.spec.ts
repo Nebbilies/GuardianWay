@@ -35,10 +35,7 @@ it("publishes mounted operations and groups transport fixtures by module", async
         }
     }
     expect(mounted).toContain("post /api/auth/token/login");
-    const fixturePaths = new Set([
-        "/api/service-registrations",
-        "/api/bus-trips/{tripId}/passengers",
-    ]);
+    const fixturePaths = new Set(["/api/bus-trips/{tripId}/passengers"]);
     for (const path of fixturePaths) {
         const operation = spec.paths[path].get;
         expect(operation["x-fixture-only"]).toBe(true);

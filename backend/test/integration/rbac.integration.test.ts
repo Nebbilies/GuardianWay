@@ -24,6 +24,21 @@ const ROUTES: RouteCase[] = [
     { method: "get", path: "/api/students", allowed: ["admin"] },
     {
         method: "get",
+        path: "/api/service-registrations",
+        allowed: ["admin", "parent"],
+    },
+    {
+        method: "get",
+        path: "/api/service-registrations/students",
+        allowed: ["parent"],
+    },
+    {
+        method: "get",
+        path: "/api/service-registrations/service-points",
+        allowed: ["parent"],
+    },
+    {
+        method: "get",
         path: "/api/audit-logs",
         allowed: ["admin", "superAdmin"],
     },

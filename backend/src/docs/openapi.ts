@@ -55,6 +55,13 @@ import {
     stopSchema,
 } from "../modules/planning/stops";
 import {
+    registrationCreateBody,
+    registrationQuery,
+    registrationSchema,
+    linkedStudentsResponseSchema,
+    servicePointsResponseSchema,
+} from "../modules/planning/service-registrations";
+import {
     planBody,
     planApprovalBody,
     planQuery,
@@ -81,11 +88,7 @@ import {
 } from "../http/contracts/pagination";
 import { reasonBody } from "../http/normalization";
 import { problemSchema } from "../http/contracts/problem";
-import {
-    manifest,
-    registration,
-    transportExamples,
-} from "./transport-examples";
+import { manifest, transportExamples } from "./transport-examples";
 
 type Options = {
     body?: z.ZodType;
@@ -458,18 +461,56 @@ export function buildOpenApi() {
         body: cancelBody,
     });
     const examples = transportExamples();
-    group("Service registrations", "/api/service-registrations", [
-        "SCHOOL_ADMIN",
-        "PARENT",
-    ])(
+    const registrations = group(
+        "Service registrations",
+        "/api/service-registrations",
+        ["SCHOOL_ADMIN", "PARENT"],
+    );
+    registrations(
         "get",
         "",
-        "List service registrations (fixture)",
-        pageResponseSchema(registration),
+        "List service registrations",
+        pageResponseSchema(registrationSchema),
         {
-            query: listQuerySchema.pick({ page: true, limit: true }),
-            note: "Parents see registrations for their linked students.",
-            fixtureExamples: examples.registrations,
+            query: registrationQuery,
+            note: "Parents see registrations for their actively linked students.",
+        },
+    );
+    registrations(
+        "get",
+        "/{id}",
+        "Get service registration",
+        registrationSchema,
+        {
+            note: "Parents may only read registrations for their actively linked students.",
+        },
+    );
+    const parentRegistrations = group(
+        "Service registrations",
+        "/api/service-registrations",
+        ["PARENT"],
+    );
+    parentRegistrations(
+        "get",
+        "/students",
+        "List parent's actively linked students",
+        linkedStudentsResponseSchema,
+    );
+    parentRegistrations(
+        "get",
+        "/service-points",
+        "List active service points for parent's school",
+        servicePointsResponseSchema,
+    );
+    parentRegistrations(
+        "post",
+        "",
+        "Submit a service registration",
+        registrationSchema,
+        {
+            body: registrationCreateBody,
+            status: 201,
+            note: "Requires an active guardian link with canRequest permission.",
         },
     );
     group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN", "assigned DRIVER"])(

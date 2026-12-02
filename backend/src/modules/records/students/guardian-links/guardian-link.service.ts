@@ -1,5 +1,8 @@
 import { transaction, type Database } from "../../../../config/database";
-import { NotFoundError } from "../../../../errors/http-errors";
+import {
+    AuthorizationError,
+    NotFoundError,
+} from "../../../../errors/http-errors";
 import { requireSchoolAdmin, type Principal } from "../../../../http/principal";
 import { requireLinkedAccount } from "../../../system/accounts";
 import { recordAudit, type RequestMetadata } from "../../../system/audit";
@@ -12,6 +15,73 @@ export function readGuardianLinks(
     database?: Database,
 ) {
     return guardianRepository.list(schoolId, studentId, database);
+}
+export async function listLinkedStudentsForParent(
+    schoolId: string,
+    guardianAccountId: string,
+    at = new Date(),
+    database?: Database,
+) {
+    const rows = await guardianRepository.listActiveByGuardian(
+        schoolId,
+        guardianAccountId,
+        at,
+        database,
+    );
+    const byStudent = new Map<
+        string,
+        {
+            id: string;
+            code: string;
+            name: string;
+            classLabel: string | null;
+            status: string;
+            canTrack: boolean;
+            canRequest: boolean;
+        }
+    >();
+    for (const { link, student } of rows) {
+        const existing = byStudent.get(student.id);
+        if (existing) {
+            existing.canTrack = existing.canTrack || link.canTrack;
+            existing.canRequest = existing.canRequest || link.canRequest;
+        } else {
+            byStudent.set(student.id, {
+                id: student.id,
+                code: student.studentCode,
+                name: student.fullName,
+                classLabel: student.classLabel,
+                status: student.status,
+                canTrack: link.canTrack,
+                canRequest: link.canRequest,
+            });
+        }
+    }
+    return [...byStudent.values()];
+}
+export async function requireGuardianAccess(
+    schoolId: string,
+    studentId: string,
+    guardianAccountId: string,
+    options: { requireRequestPermission?: boolean; at?: Date } = {},
+    database?: Database,
+) {
+    const link = await guardianRepository.findActiveLink(
+        schoolId,
+        studentId,
+        guardianAccountId,
+        options.at ?? new Date(),
+        database,
+    );
+    if (!link) {
+        throw new AuthorizationError("You do not have access to this student");
+    }
+    if (options.requireRequestPermission && !link.canRequest) {
+        throw new AuthorizationError(
+            "You do not have permission to submit requests for this student",
+        );
+    }
+    return link;
 }
 export async function closeStudentGuardians(
     database: Database,

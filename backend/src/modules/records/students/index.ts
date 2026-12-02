@@ -1,4 +1,8 @@
 export { requireStudent, lockStudent } from "./student-access";
+export {
+    listLinkedStudentsForParent,
+    requireGuardianAccess,
+} from "./guardian-links/guardian-link.service";
 export { studentBody, studentPatch, studentQuery } from "./student.contracts";
 export {
     studentSchema,
