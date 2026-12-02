@@ -263,8 +263,13 @@ export const registrationService = {
                     "REGISTRATION_ALREADY_REVIEWED",
                 );
             }
+            let student;
             try {
-                await lockStudent(database, schoolId, before.studentId);
+                student = await lockStudent(
+                    database,
+                    schoolId,
+                    before.studentId,
+                );
             } catch (error) {
                 if (error instanceof NotFoundError) {
                     throw new ConflictError(
@@ -273,6 +278,12 @@ export const registrationService = {
                     );
                 }
                 throw error;
+            }
+            if (student.status !== "ACTIVE") {
+                throw new ConflictError(
+                    "Student is no longer active",
+                    "STUDENT_NOT_ACTIVE",
+                );
             }
             const days = before.RegistrationDayByRegistrationId;
             if (
@@ -416,7 +427,6 @@ export const registrationService = {
                     action: "service_registration.rejected",
                     subjectKind: "SERVICE_REGISTRATION",
                     subjectReference: after.id,
-                    reason: data.reviewNote,
                     before: {
                         id: before.id,
                         studentId: before.studentId,
