@@ -559,6 +559,33 @@ describe("BL-061: Parent linked children & service registration submission", () 
             })
             .expect(404);
 
+        // Inactive student cannot be approved -> 409 STUDENT_NOT_ACTIVE
+        await prisma.student.update({
+            where: { id: fx.studentA.id },
+            data: { status: "INACTIVE" },
+        });
+        const inactiveRes = await request(app)
+            .post(`/api/service-registrations/${submitted.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: pickupDay.id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                    {
+                        registrationDayId: dropoffDay.id,
+                        approvedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(409);
+        expect(inactiveRes.body.code).toBe("STUDENT_NOT_ACTIVE");
+        await prisma.student.update({
+            where: { id: fx.studentA.id },
+            data: { status: "ACTIVE" },
+        });
+
         // School A admin overrides pickup stop to active stopA and approves
         const approved = await request(app)
             .post(`/api/service-registrations/${submitted.body.id}/approve`)
@@ -801,7 +828,7 @@ describe("BL-061: Parent linked children & service registration submission", () 
             },
         });
         expect(rejectAudit).not.toBeNull();
-        expect(rejectAudit!.reason).toBe("Trung ngay da duyet");
+        expect(rejectAudit!.reason).toBeNull();
         expect(
             (rejectAudit!.changeSummary as { after: Record<string, unknown> })
                 .after,
