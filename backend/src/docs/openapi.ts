@@ -55,8 +55,10 @@ import {
     stopSchema,
 } from "../modules/planning/stops";
 import {
+    registrationApproveBody,
     registrationCreateBody,
     registrationQuery,
+    registrationRejectBody,
     registrationSchema,
     linkedStudentsResponseSchema,
     servicePointsResponseSchema,
@@ -511,6 +513,31 @@ export function buildOpenApi() {
             body: registrationCreateBody,
             status: 201,
             note: "Requires an active guardian link with canRequest permission.",
+        },
+    );
+    const adminRegistrations = group(
+        "Service registrations",
+        "/api/service-registrations",
+        ["SCHOOL_ADMIN"],
+    );
+    adminRegistrations(
+        "post",
+        "/{id}/approve",
+        "Approve a service registration and assign stops",
+        registrationSchema,
+        {
+            body: registrationApproveBody,
+            note: "Assigns an active direction-compatible service point to every day and blocks overlaps with already approved days.",
+        },
+    );
+    adminRegistrations(
+        "post",
+        "/{id}/reject",
+        "Reject a service registration",
+        registrationSchema,
+        {
+            body: registrationRejectBody,
+            note: "Requires a non-empty rejection reason.",
         },
     );
     group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN", "assigned DRIVER"])(
