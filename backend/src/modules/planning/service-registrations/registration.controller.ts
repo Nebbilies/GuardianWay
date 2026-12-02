@@ -44,3 +44,25 @@ export async function createRegistration(req: Request, res: Response) {
         ),
     );
 }
+
+export async function approveRegistration(req: Request, res: Response) {
+    res.json(
+        await registrationService.approve(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function rejectRegistration(req: Request, res: Response) {
+    res.json(
+        await registrationService.reject(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}

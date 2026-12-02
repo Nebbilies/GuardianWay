@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+    registrationApproveBody,
     registrationCreateBody,
     registrationQuery,
+    registrationRejectBody,
 } from "./registration.contracts";
 
 const STUDENT_ID = "32f4830d-49f6-53c7-9ff3-d9bf2018cbe7";
 const STOP_ID = "139876b8-bdf3-5f5e-8800-9a06706f91bc";
+const DAY_ID = "46ed1c8f-dee8-5cb1-9f2a-030cc667837c";
 
 describe("registration.contracts", () => {
     it("accepts a valid registration payload with requestedStopId and/or requestedAddress", () => {
@@ -70,5 +73,33 @@ describe("registration.contracts", () => {
         expect(parsed.limit).toBe(10);
         expect(parsed.status).toBe("PENDING");
         expect(parsed.studentId).toBe(STUDENT_ID);
+    });
+
+    it("validates approve and reject review payloads", () => {
+        const approved = registrationApproveBody.parse({
+            assignments: [
+                {
+                    registrationDayId: DAY_ID.toUpperCase(),
+                    approvedStopId: STOP_ID.toUpperCase(),
+                },
+            ],
+            reviewNote: "   ",
+        });
+        expect(approved.assignments[0].registrationDayId).toBe(DAY_ID);
+        expect(approved.assignments[0].approvedStopId).toBe(STOP_ID);
+        expect(approved.reviewNote).toBeNull();
+
+        expect(
+            registrationApproveBody.safeParse({ assignments: [] }).success,
+        ).toBe(false);
+
+        const rejected = registrationRejectBody.parse({
+            reviewNote: "  Out of service area  ",
+        });
+        expect(rejected.reviewNote).toBe("Out of service area");
+
+        expect(
+            registrationRejectBody.safeParse({ reviewNote: "   " }).success,
+        ).toBe(false);
     });
 });

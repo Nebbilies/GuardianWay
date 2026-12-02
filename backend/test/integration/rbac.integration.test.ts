@@ -180,3 +180,67 @@ describe("RBAC matrix: POST /api/auth/invites (route-level guard)", () => {
         expect(res.status).toBe(404);
     });
 });
+
+describe("RBAC matrix: service registration review endpoints (route-level guard)", () => {
+    let app: Express;
+    let fx: Fixture;
+    const cookies: Record<Exclude<Actor, "anonymous">, string[]> = {
+        parent: [],
+        driver: [],
+        admin: [],
+        superAdmin: [],
+    };
+    const unknownId = "00000000-0000-4000-8000-000000000001";
+    const approveBody = {
+        assignments: [
+            {
+                registrationDayId: "00000000-0000-4000-8000-000000000002",
+                approvedStopId: "00000000-0000-4000-8000-000000000003",
+            },
+        ],
+    };
+    const rejectBody = { reviewNote: "Outside route coverage" };
+
+    beforeAll(async () => {
+        app = await loadApp();
+    });
+
+    beforeEach(async () => {
+        fx = await resetAndSeed();
+        await redisClient.flushDb();
+        cookies.parent = await loginAs(app, fx.parentA.email);
+        cookies.driver = await loginAs(app, fx.driverA.email);
+        cookies.admin = await loginAs(app, fx.adminA.email);
+        cookies.superAdmin = await loginAs(app, fx.superAdmin.email);
+    });
+
+    for (const action of [
+        { name: "approve", body: approveBody },
+        { name: "reject", body: rejectBody },
+    ] as const) {
+        const path = `/api/service-registrations/${unknownId}/${action.name}`;
+
+        it(`POST ${path} rejects anonymous callers with 401`, async () => {
+            const res = await request(app).post(path).send(action.body);
+            expect(res.status).toBe(401);
+        });
+
+        for (const actor of ["parent", "driver", "superAdmin"] as const) {
+            it(`POST ${path} forbids ${actor} with 403`, async () => {
+                const res = await request(app)
+                    .post(path)
+                    .set("Cookie", cookies[actor])
+                    .send(action.body);
+                expect(res.status).toBe(403);
+            });
+        }
+
+        it(`POST ${path} allows admin through guard (404 for unknown id)`, async () => {
+            const res = await request(app)
+                .post(path)
+                .set("Cookie", cookies.admin)
+                .send(action.body);
+            expect(res.status).toBe(404);
+        });
+    }
+});
