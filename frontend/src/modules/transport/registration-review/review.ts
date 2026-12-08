@@ -1,20 +1,10 @@
 import type { PaginatedResponse } from "@/lib/http/contracts";
 import type { Stop } from "@/modules/planning/stops/contracts";
-import type {
-    Direction,
-    Registration,
-} from "../../../../../fixtures/transport/contract";
-
-type StopReference = NonNullable<Registration["days"][number]["requestedStop"]>;
-type ReviewDay = Registration["days"][number] & {
-    requestedAddress: string | null;
-};
-export type ReviewMetadata = { reviewer: string; reviewedAt: string };
-export type ReviewRegistration = Omit<Registration, "days"> & {
-    submittedBy: string;
-    review: ReviewMetadata | null;
-    days: ReviewDay[];
-};
+import type { ReviewRegistration } from "./contracts";
+export type { ReviewRegistration } from "./contracts";
+type Direction = ReviewRegistration["days"][number]["direction"];
+type ReviewDay = ReviewRegistration["days"][number];
+type StopReference = NonNullable<ReviewDay["requestedStop"]>;
 export type Draft = Record<string, string | null>;
 export type DayGroup = {
     key: string;
@@ -54,7 +44,6 @@ export function assessReview(
     registrations: ReviewRegistration[],
 ) {
     const byId = new Map(catalogue.map((stop) => [stop.id, stop]));
-    const byCode = new Map(catalogue.map((stop) => [stop.code, stop]));
     const approved = new Set(
         registrations
             .filter(
@@ -74,8 +63,7 @@ export function assessReview(
         a.serviceDate.localeCompare(b.serviceDate),
     )) {
         const key = dayKey(day);
-        const preferred =
-            day.requestedStop && byCode.get(day.requestedStop.code);
+        const preferred = day.requestedStop && byId.get(day.requestedStop.id);
         const assigned = Object.hasOwn(draft, key)
             ? byId.get(draft[key] ?? "")
             : preferred;
@@ -110,58 +98,27 @@ export function assessReview(
     return { groups: [...groups.values()], assignments, missing, conflicts };
 }
 
-type ReviewDecision =
-    | { kind: "reject"; reason: string }
-    | {
-          kind: "approve";
-          draft: Draft;
-          stops: Stop[];
-          registrations: ReviewRegistration[];
-      };
-
 export class ReviewError extends Error {}
 
-export function finishReview(
+export function approvalAssignments(
     registration: ReviewRegistration,
-    decision: ReviewDecision,
-    review: ReviewMetadata,
-): ReviewRegistration {
+    draft: Draft,
+    stops: Stop[],
+) {
     if (registration.status !== "PENDING")
         throw new ReviewError("Đăng ký đã được xử lý.");
-    if (decision.kind === "reject") {
-        const reason = decision.reason.trim();
-        if (!reason) throw new ReviewError("Nhập lý do từ chối.");
-        return {
-            ...registration,
-            status: "REJECTED",
-            reviewNote: reason,
-            review,
-        };
-    }
-
-    const { assignments, conflicts, missing } = assessReview(
+    const { assignments, missing } = assessReview(
         registration,
-        decision.draft,
-        decision.stops,
-        decision.registrations,
+        draft,
+        stops,
+        [],
     );
-    if (conflicts.length)
-        throw new ReviewError("Có ngày trùng với lịch đã duyệt.");
     if (!registration.days.length || missing.length)
         throw new ReviewError("Cần gán điểm hợp lệ cho tất cả ngày đăng ký.");
-    return {
-        ...registration,
-        status: "APPROVED",
-        reviewNote: null,
-        review,
-        days: registration.days.map((day) => {
-            const stop = assignments.get(dayKey(day))!;
-            return {
-                ...day,
-                approvedStop: { id: stop.id, code: stop.code, name: stop.name },
-            };
-        }),
-    };
+    return registration.days.map((day) => ({
+        registrationDayId: day.id,
+        approvedStopId: assignments.get(dayKey(day))!.id,
+    }));
 }
 
 export function searchText(text: string) {

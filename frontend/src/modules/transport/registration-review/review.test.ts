@@ -3,14 +3,19 @@ import type { Stop } from "@/modules/planning/stops/contracts";
 import {
     assessReview,
     assignDays,
-    finishReview,
+    approvalAssignments,
     type ReviewRegistration,
 } from "./review";
+import {
+    approveRegistrationRequest,
+    rejectRegistrationRequest,
+} from "./contracts";
 
-const preferred = { id: "fixture-ben", code: "BEN", name: "Bến An" };
-const bench: Stop = {
-    id: "live-ben",
-    schoolId: "demo-school",
+const uid = (n: number) =>
+    "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+const point: Stop = {
+    id: uid(1),
+    schoolId: uid(2),
     code: "BEN",
     name: "Bến An",
     address: "Đường Bến An",
@@ -26,142 +31,86 @@ const bench: Stop = {
     updatedAt: "2026-11-01T00:00:00Z",
 };
 const park: Stop = {
-    ...bench,
-    id: "live-park",
+    ...point,
+    id: uid(3),
     code: "CV",
     name: "Công viên",
     allowsPickup: false,
 };
 const registration: ReviewRegistration = {
-    id: "pending",
-    student: { id: "student", code: "HS01", name: "Hà Lê" },
+    id: uid(4),
+    student: { id: uid(5), code: "HS01", name: "Hà Lê" },
     status: "PENDING",
     submittedAt: "2026-11-20T01:00:00Z",
     submittedBy: "Hoa Lê",
     reviewNote: null,
     review: null,
-    days: [
-        {
-            serviceDate: "2026-11-27",
-            direction: "DROPOFF",
-            requestedStop: preferred,
-            approvedStop: null,
-            requestedAddress: null,
-        },
-        {
-            serviceDate: "2026-11-28",
-            direction: "DROPOFF",
-            requestedStop: preferred,
-            approvedStop: null,
-            requestedAddress: null,
-        },
-    ],
+    days: [27, 28].map((date) => ({
+        id: uid(date),
+        serviceDate: "2026-11-" + date,
+        direction: "DROPOFF",
+        requestedStop: { id: point.id, code: point.code, name: point.name },
+        requestedAddress: null,
+        approvedStop: null,
+    })),
 };
-const review = { reviewer: "Điều phối", reviewedAt: "2026-11-23T01:00:00Z" };
-
-describe("registration review", () => {
-    it("applies a group assignment and overrides only the selected Saturday", () => {
-        const all = assessReview(registration, {}, [bench, park], []);
-        expect(all.groups.map((group) => group.assignedStop?.id)).toEqual([
-            "live-ben",
-        ]);
-        const changed = assignDays({}, all.groups[0].days, park.id);
-        const draft = assignDays(changed, [registration.days[1]], bench.id);
-        const result = finishReview(
-            registration,
-            { kind: "approve", draft, stops: [bench, park], registrations: [] },
-            review,
+describe("live registration review", () => {
+    it("sends each persisted day ID and its assigned stop, including per-day overrides", () => {
+        const grouped = assessReview(registration, {}, [point, park], []);
+        const draft = assignDays(
+            assignDays({}, grouped.groups[0].days, park.id),
+            [registration.days[1]],
+            point.id,
         );
-        expect(result).toMatchObject({
-            status: "APPROVED",
-            review,
-            days: [
-                { approvedStop: { id: "live-park" } },
-                { approvedStop: { id: "live-ben" } },
-            ],
+        const assignments = approvalAssignments(registration, draft, [
+            point,
+            park,
+        ]);
+        expect(
+            approveRegistrationRequest(registration.id, { assignments }),
+        ).toEqual({
+            path: "/service-registrations/" + registration.id + "/approve",
+            method: "POST",
+            body: {
+                assignments: [
+                    { registrationDayId: uid(27), approvedStopId: park.id },
+                    { registrationDayId: uid(28), approvedStopId: point.id },
+                ],
+            },
         });
+        expect(registration.status).toBe("PENDING");
     });
-
-    it("blocks unavailable, deleted, and wrong-direction points after assignment", () => {
+    it("never substitutes a different stop that reuses a requested stop code", () => {
+        expect(
+            assessReview(registration, {}, [{ ...point, id: uid(99) }], [])
+                .missing,
+        ).toHaveLength(2);
+    });
+    it("blocks inactive, deleted and direction-incompatible assignments", () => {
         const draft = assignDays({}, registration.days, park.id);
         for (const stop of [
             { ...park, status: "INACTIVE" as const },
-            { ...park, deletedAt: review.reviewedAt },
+            { ...park, deletedAt: "2026-11-23T01:00:00Z" },
             { ...park, allowsDropoff: false },
-        ]) {
-            expect(
-                assessReview(registration, draft, [bench, stop], []).missing,
-            ).toHaveLength(2);
+        ])
             expect(() =>
-                finishReview(
-                    registration,
-                    {
-                        kind: "approve",
-                        draft,
-                        stops: [bench, stop],
-                        registrations: [],
-                    },
-                    review,
-                ),
+                approvalAssignments(registration, draft, [point, stop]),
             ).toThrow("Cần gán điểm hợp lệ");
-        }
-    });
-
-    it("blocks the exact approved date and direction while leaving the new request pending", () => {
-        const approved: ReviewRegistration = {
-            ...registration,
-            id: "approved",
-            status: "APPROVED",
-            days: [registration.days[1]],
-        };
-        const opposite: ReviewRegistration = {
-            ...approved,
-            id: "opposite",
-            days: [{ ...registration.days[0], direction: "PICKUP" }],
-        };
-        const registrations = [approved, opposite, registration];
-        expect(
-            assessReview(
-                registration,
-                {},
-                [bench],
-                registrations,
-            ).conflicts.map((day) => day.serviceDate),
-        ).toEqual(["2026-11-28"]);
         expect(() =>
-            finishReview(
-                registration,
-                { kind: "approve", draft: {}, stops: [bench], registrations },
-                review,
-            ),
-        ).toThrow("trùng");
-        expect(registration.status).toBe("PENDING");
-    });
-
-    it("requires a non-blank rejection reason and records the trimmed reason once", () => {
-        expect(() =>
-            finishReview(
-                registration,
-                { kind: "reject", reason: " \n " },
-                review,
-            ),
-        ).toThrow("Nhập lý do");
-        const rejected = finishReview(
-            registration,
-            { kind: "reject", reason: "  Ngoài phạm vi  " },
-            review,
-        );
-        expect(rejected).toMatchObject({
-            status: "REJECTED",
-            reviewNote: "Ngoài phạm vi",
-            review,
-        });
-        expect(() =>
-            finishReview(
-                rejected,
-                { kind: "reject", reason: "Lý do khác" },
-                review,
-            ),
+            approvalAssignments({ ...registration, status: "APPROVED" }, {}, [
+                point,
+            ]),
         ).toThrow("đã được xử lý");
+    });
+    it("requires a trimmed rejection reason within the backend limit", () => {
+        expect(
+            rejectRegistrationRequest(registration.id, {
+                reviewNote: "  Ngoài phạm vi  ",
+            }).body,
+        ).toEqual({ reviewNote: "Ngoài phạm vi" });
+        for (const reviewNote of ["   ", "a".repeat(1001)])
+            expect(() =>
+                rejectRegistrationRequest(registration.id, { reviewNote }),
+            ).toThrow();
     });
 });

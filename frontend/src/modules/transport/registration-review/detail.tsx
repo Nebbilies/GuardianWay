@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, MapPin, TriangleAlert } from "lucide-react";
 import useSWR from "swr";
 import { Button } from "@/components/ui/button";
 import { ListPage } from "@/components/custom/list-page";
 import { ErrorNotice } from "@/components/error-notice";
 import type { Stop } from "@/modules/planning/stops/contracts";
-import { loadCatalogue } from "./demo";
+import { loadCatalogue } from "./contracts";
 import { ApproveDialog, RejectDialog, SplitDaysDialog } from "./dialogs";
 import { registrationsByStatusPath, reviewStopCataloguePath } from "./paths";
 import { PointLookup } from "./point-lookup";
@@ -28,7 +28,7 @@ import {
     type ReviewRegistration,
 } from "./review";
 
-type Decision =
+export type Decision =
     { kind: "approve"; stops: Stop[] } | { kind: "reject"; reason: string };
 type Modal =
     { kind: "approve" | "reject" } | { kind: "split"; group: DayGroup };
@@ -155,7 +155,7 @@ function ReviewNotices({
         missing.length === 1 &&
         catalogue.some(
             (point) =>
-                point.code === missing[0].requestedStop?.code &&
+                point.id === missing[0].requestedStop?.id &&
                 point.status === "INACTIVE",
         );
     return (
@@ -232,12 +232,6 @@ function ActionError({ error }: { error: unknown }) {
                 {error.message}
             </p>
         );
-    if (error instanceof DOMException)
-        return (
-            <p role="alert" className="text-sm text-destructive">
-                Không lưu được phiên demo trong tab này.
-            </p>
-        );
     return <ErrorNotice error={error} />;
 }
 
@@ -256,11 +250,12 @@ export function ReviewDetails({
     schoolId: string;
     timezone: string;
     onAssign: (days: DayGroup["days"], stopId: string | null) => void;
-    onDecision: (decision: Decision) => void;
+    onDecision: (decision: Decision) => Promise<void>;
 }) {
     const [modal, setModal] = useState<Modal | null>(null);
     const [error, setError] = useState<unknown>(null);
     const [busy, setBusy] = useState(false);
+    const inFlight = useRef(false);
     const pending = registration.status === "PENDING";
     const catalogue = useSWR(
         pending ? ["registration-review-catalogue", schoolId] : null,
@@ -268,7 +263,7 @@ export function ReviewDetails({
         // Returning from the stop catalogue must revalidate even during a quick round trip.
         { revalidateOnMount: true, dedupingInterval: 0 },
     );
-    const canAssign = pending && !!catalogue.data && !catalogue.error;
+    const canAssign = pending && !busy && !!catalogue.data && !catalogue.error;
     const stops = catalogue.data ?? noStops;
     const review = assessReview(registration, draft, stops, registrations);
     const { groups, missing, conflicts, assignments } = review;
@@ -291,7 +286,8 @@ export function ReviewDetails({
         }
     }
     async function approve() {
-        if (busy || !canApprove) return;
+        if (inFlight.current || !canApprove) return;
+        inFlight.current = true;
         setBusy(true);
         setError(null);
         try {
@@ -315,20 +311,28 @@ export function ReviewDetails({
                 throw new ReviewError(
                     "Danh mục điểm đã thay đổi. Kiểm tra và xác nhận lại.",
                 );
-            onDecision({ kind: "approve", stops: fresh });
+            await onDecision({ kind: "approve", stops: fresh });
             open(null);
         } catch (error) {
             setError(error);
         } finally {
+            inFlight.current = false;
             setBusy(false);
         }
     }
-    function reject(reason: string) {
+    async function reject(reason: string) {
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
+        setError(null);
         try {
-            onDecision({ kind: "reject", reason });
+            await onDecision({ kind: "reject", reason });
             open(null);
         } catch (error) {
             setError(error);
+        } finally {
+            inFlight.current = false;
+            setBusy(false);
         }
     }
 
@@ -473,6 +477,7 @@ export function ReviewDetails({
                             <Button
                                 variant="outline"
                                 className="text-destructive"
+                                disabled={busy}
                                 onClick={() => open({ kind: "reject" })}
                             >
                                 Từ chối
@@ -486,7 +491,7 @@ export function ReviewDetails({
                         </div>
                     </div>
                 )}
-                {(!modal || modal.kind === "split") && (
+                {(!pending || !modal || modal.kind === "split") && (
                     <ActionError error={error} />
                 )}
             </div>
@@ -511,8 +516,9 @@ export function ReviewDetails({
             )}
             {pending && modal?.kind === "reject" && (
                 <RejectDialog
+                    busy={busy}
                     error={<ActionError error={error} />}
-                    onConfirm={reject}
+                    onConfirm={(reason) => void reject(reason)}
                     onClose={() => open(null)}
                 />
             )}

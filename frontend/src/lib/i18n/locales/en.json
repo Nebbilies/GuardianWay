@@ -34,7 +34,10 @@
         "TRIP_NOT_PLANNED": "Only planned trips can be edited or cancelled.",
         "SCHEDULE_NOT_APPLICABLE": "The schedule does not apply to the selected service date.",
         "PLAN_NOT_APPROVED": "Approve the route plan before creating a schedule.",
-        "INVITATION_DELIVERY_FAILED": "The account was saved, but the invitation email could not be delivered. Use the invitation link below."
+        "INVITATION_DELIVERY_FAILED": "The account was saved, but the invitation email could not be delivered. Use the invitation link below.",
+        "REGISTRATION_ALREADY_REVIEWED": "This registration has already been reviewed. Reload to see the latest result.",
+        "REGISTRATION_DAY_CONFLICT": "A service date and direction overlap with an approved registration. Check the student's schedule.",
+        "STUDENT_NOT_ACTIVE": "The student is no longer active. Check their profile before approving."
     },
     "controls": {
         "retry": "Try again",

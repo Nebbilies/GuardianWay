@@ -9,27 +9,29 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SWRConfig } from "swr";
 import { ReviewPage } from "./page";
-import { demoRegistrations, demoSchool } from "./demo";
-import { PointLookup } from "./point-lookup";
+import type { ReviewRegistration } from "./contracts";
 import type { Stop } from "@/modules/planning/stops/contracts";
 
+const uid = (n: number) =>
+    "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 const school = {
-    ...demoSchool,
-    id: "11111111-1111-4111-8111-111111111111",
-    code: "DEMO",
+    id: uid(1),
+    code: "REAL",
+    name: "Trường Bình An",
+    timezone: "Asia/Ho_Chi_Minh",
 };
 const admin = {
-    id: "22222222-2222-4222-8222-222222222222",
-    name: "Điều phối demo",
+    id: uid(2),
+    name: "Điều phối",
     email: "admin@example.org",
     role: "ADMIN",
     schoolId: school.id,
 };
-const ben = {
-    id: "33333333-3333-4333-8333-333333333333",
+const point: Stop = {
+    id: uid(3),
     schoolId: school.id,
     code: "BEN",
-    name: "Điểm Bến An",
+    name: "Bến An",
     address: "12 đường Bến An",
     latitude: 10,
     longitude: 106,
@@ -42,61 +44,137 @@ const ben = {
     createdAt: "2026-11-01T00:00:00Z",
     updatedAt: "2026-11-01T00:00:00Z",
 };
-const park = {
-    ...ben,
-    id: "44444444-4444-4444-8444-444444444444",
-    code: "CV",
-    name: "Điểm Công viên",
-    allowsPickup: false,
+const pending: ReviewRegistration = {
+    id: uid(4),
+    student: { id: uid(5), code: "HS01", name: "Hà Lê" },
+    status: "PENDING",
+    submittedAt: "2026-12-01T01:00:00Z",
+    submittedBy: "Hoa Lê",
+    review: null,
+    reviewNote: null,
+    days: ["PICKUP", "DROPOFF"].map((direction, i) => ({
+        id: uid(6 + i),
+        serviceDate: "2026-12-20",
+        direction: direction as "PICKUP" | "DROPOFF",
+        requestedStop: { id: point.id, code: point.code, name: point.name },
+        requestedAddress: "Bên cổng",
+        approvedStop: null,
+    })),
 };
-const happy = demoRegistrations.find((row) => row.student.code === "HS05")!;
-const missing = demoRegistrations.find((row) =>
-    row.days.some((day) => day.requestedStop?.code === "BK-DEMO"),
-)!;
-
-function mockApi({
-    user = admin,
-    context = school,
-    points = () => [ben, park],
-} = {}) {
-    vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string, init: RequestInit) => {
-            expect(init.method).toBe("GET");
-            const { pathname } = new URL(input);
-            if (pathname === "/api/auth/me") return Response.json({ user });
-            if (pathname === "/api/school-context")
-                return Response.json(context);
-            if (pathname === "/api/bus-stops") {
-                const data = points();
-                return Response.json({
-                    data,
-                    metadata: {
-                        currentPage: 1,
-                        pageCount: 1,
-                        totalCount: data.length,
-                        previousPage: null,
-                        nextPage: null,
-                        isFirstPage: true,
-                        isLastPage: true,
-                    },
-                });
-            }
-            throw new Error(`Unexpected API ${pathname}`);
-        }),
-    );
+const approved = (row: ReviewRegistration): ReviewRegistration => ({
+    ...row,
+    status: "APPROVED",
+    review: {
+        reviewer: "Người duyệt trên máy chủ",
+        reviewedAt: "2026-12-02T02:00:00Z",
+    },
+    days: row.days.map((day) => ({ ...day, approvedStop: day.requestedStop })),
+});
+function page(
+    data: ReviewRegistration[],
+    currentPage = 1,
+    totalCount = data.length,
+) {
+    const pageCount = Math.ceil(totalCount / 10);
+    return {
+        data,
+        metadata: {
+            currentPage,
+            pageCount,
+            totalCount,
+            previousPage: currentPage > 1 ? currentPage - 1 : null,
+            nextPage: currentPage < pageCount ? currentPage + 1 : null,
+            isFirstPage: currentPage === 1,
+            isLastPage: currentPage >= pageCount,
+        },
+    };
 }
-
+function mockApi({
+    records = [structuredClone(pending)],
+    review,
+    failList = () => false,
+    context = school,
+    points = () => [point],
+}: {
+    records?: ReviewRegistration[];
+    review?: (
+        row: ReviewRegistration,
+        action: string,
+        body: Record<string, unknown>,
+    ) => Promise<Response>;
+    failList?: () => boolean;
+    context?: typeof school;
+    points?: () => Stop[];
+} = {}) {
+    const fetch = vi.fn(async (input: string, init: RequestInit = {}) => {
+        expect(init.credentials).toBe("include");
+        const url = new URL(input),
+            path = url.pathname;
+        if (path === "/api/auth/me")
+            return Response.json({ user: { ...admin, schoolId: context.id } });
+        if (path === "/api/school-context") return Response.json(context);
+        if (path === "/api/bus-stops")
+            return Response.json({ ...page([]), data: points() });
+        if (path === "/api/service-registrations") {
+            if (failList())
+                return Response.json(
+                    { code: "SERVICE_UNAVAILABLE" },
+                    { status: 503 },
+                );
+            const term = url.searchParams.get("search")?.toLowerCase() ?? "";
+            const rows = records.filter(
+                (row) =>
+                    row.status === url.searchParams.get("status") &&
+                    (row.student.name.toLowerCase().includes(term) ||
+                        row.student.code.toLowerCase().includes(term)),
+            );
+            const number = Number(url.searchParams.get("page"));
+            return Response.json(
+                page(
+                    rows.slice((number - 1) * 10, number * 10),
+                    number,
+                    rows.length,
+                ),
+            );
+        }
+        const row = records.find((row) => path.split("/")[3] === row.id);
+        if (!row) return Response.json({ code: "NOT_FOUND" }, { status: 404 });
+        if (init.method === "GET") return Response.json(row);
+        const action = path.split("/")[4],
+            body = JSON.parse(String(init.body));
+        if (review) return review(row, action, body);
+        Object.assign(
+            row,
+            action === "approve"
+                ? approved(row)
+                : {
+                      ...row,
+                      status: "REJECTED",
+                      reviewNote: body.reviewNote,
+                      review: {
+                          reviewer: "Người duyệt trên máy chủ",
+                          reviewedAt: "2026-12-02T02:00:00Z",
+                      },
+                  },
+        );
+        return Response.json(row);
+    });
+    vi.stubGlobal("fetch", fetch);
+    return { fetch, records };
+}
 function show(props: Parameters<typeof ReviewPage>[0]) {
     return render(
         <SWRConfig
-            value={{ provider: () => new Map(), shouldRetryOnError: false }}
+            value={{
+                provider: () => new Map(),
+                shouldRetryOnError: false,
+                dedupingInterval: 0,
+            }}
         >
             <ReviewPage {...props} />
         </SWRConfig>,
     );
 }
-
 beforeEach(() => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test/api");
     window.sessionStorage.clear();
@@ -106,58 +184,71 @@ afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
 });
-
-describe("dispatch review workspace", () => {
-    it("refreshes an open lookup when eligible points change", async () => {
-        vi.stubGlobal(
-            "ResizeObserver",
-            class {
-                observe() {}
-                unobserve() {}
-                disconnect() {}
+describe("live registration workspace", () => {
+    it("loads a real school queue and sends filters and pagination to the backend", async () => {
+        const records = Array.from({ length: 11 }, (_, i) => ({
+            ...structuredClone(pending),
+            id: uid(20 + i),
+            student: {
+                ...pending.student,
+                code: "HS" + (20 + i),
+                name: "Học sinh " + i,
             },
-        );
-        const point: Stop = { ...ben, kind: "SERVICE_POINT", status: "ACTIVE" };
-        const renderLookup = (catalogue: Stop[]) => (
-            <SWRConfig
-                value={{ provider: () => new Map(), shouldRetryOnError: false }}
-            >
-                <PointLookup
-                    label="Điểm gán"
-                    stop={null}
-                    direction="DROPOFF"
-                    catalogue={catalogue}
-                    schoolId={school.id}
-                    onChange={() => {}}
-                />
-            </SWRConfig>
-        );
-        const { rerender } = render(renderLookup([point]));
-        fireEvent.click(screen.getByRole("button", { name: "Điểm gán" }));
+        }));
+        const api = mockApi({ records });
+        show({ initialStatus: "PENDING" });
         expect(
-            await screen.findByRole("option", { name: /Điểm Bến An/ }),
+            await screen.findByRole("link", {
+                name: "Xem chi tiết đăng ký của Học sinh 0",
+            }),
         ).toBeInTheDocument();
-
-        rerender(
-            renderLookup([
-                { ...point, name: "Bến An mới" },
-                { ...point, id: park.id, code: park.code, name: park.name },
-            ]),
+        fireEvent.click(screen.getByRole("button", { name: "Sau" }));
+        expect(
+            await screen.findByRole("link", {
+                name: "Xem chi tiết đăng ký của Học sinh 10",
+            }),
+        ).toBeInTheDocument();
+        fireEvent.change(
+            screen.getByRole("textbox", {
+                name: "Tìm theo tên hoặc mã học sinh",
+            }),
+            { target: { value: "HS25" } },
         );
         expect(
-            await screen.findByRole("option", { name: /Bến An mới/ }),
+            await screen.findByRole("link", {
+                name: "Xem chi tiết đăng ký của Học sinh 5",
+            }),
         ).toBeInTheDocument();
+        await waitFor(() =>
+            expect(
+                api.fetch.mock.calls.some(
+                    ([url]) =>
+                        url.includes("search=HS25") && url.includes("page=1"),
+                ),
+            ).toBe(true),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Đã duyệt" }));
+        await waitFor(() =>
+            expect(
+                api.fetch.mock.calls.some(([url]) =>
+                    url.includes("status=APPROVED"),
+                ),
+            ).toBe(true),
+        );
+        await waitFor(() =>
+            expect(
+                screen.getByRole("table", { name: "Danh sách đăng ký xe" }),
+            ).toHaveAttribute("aria-busy", "false"),
+        );
         expect(
-            screen.getByRole("option", { name: /Điểm Công viên/ }),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole("option", { name: /Điểm Bến An/ }),
+            screen.queryByRole("link", {
+                name: "Xem chi tiết đăng ký của Học sinh 5",
+            }),
         ).not.toBeInTheDocument();
     });
-
-    it("approves all dates and shows the decision in the approved list after reopening", async () => {
-        mockApi();
-        show({ id: happy.id });
+    it("posts persisted day IDs, displays the server decision and reloads it after reopening", async () => {
+        const api = mockApi();
+        show({ id: pending.id });
         await waitFor(() =>
             expect(
                 screen.getByRole("button", { name: "Duyệt đơn" }),
@@ -172,8 +263,20 @@ describe("dispatch review workspace", () => {
         expect(
             await screen.findByRole("heading", { name: "Đã duyệt đăng ký" }),
         ).toBeInTheDocument();
-        expect(screen.getByText(admin.name)).toBeInTheDocument();
-
+        expect(
+            screen.getByText("Người duyệt trên máy chủ"),
+        ).toBeInTheDocument();
+        const posts = api.fetch.mock.calls.filter(
+            ([, init]) => init?.method === "POST",
+        );
+        expect(posts).toHaveLength(1);
+        expect(JSON.parse(String(posts[0][1]!.body))).toEqual({
+            assignments: pending.days.map((day) => ({
+                registrationDayId: day.id,
+                approvedStopId: point.id,
+            })),
+        });
+        expect(window.sessionStorage.length).toBe(0);
         cleanup();
         show({ initialStatus: "APPROVED" });
         expect(
@@ -181,75 +284,99 @@ describe("dispatch review workspace", () => {
                 name: "Xem chi tiết đăng ký của Hà Lê",
             }),
         ).toBeInTheDocument();
-        fireEvent.change(
-            screen.getByRole("textbox", {
-                name: "Tìm theo tên hoặc mã học sinh",
-            }),
-            { target: { value: "ha le" } },
+    });
+    it("keeps rejection pending until the server confirms, blocks double submits and preserves the reason on failure", async () => {
+        let release!: (response: Response) => void;
+        const api = mockApi({
+            review: () =>
+                new Promise((resolve) => {
+                    release = resolve;
+                }),
+        });
+        show({ id: pending.id });
+        fireEvent.click(await screen.findByRole("button", { name: "Từ chối" }));
+        fireEvent.change(screen.getByRole("textbox", { name: /Lý do/ }), {
+            target: { value: "Ngoài phạm vi" },
+        });
+        const confirm = screen.getByRole("button", {
+            name: "Xác nhận từ chối",
+        });
+        fireEvent.click(confirm);
+        fireEvent.click(confirm);
+        await waitFor(() => expect(release).toBeTypeOf("function"));
+        expect(
+            screen.queryByRole("heading", { name: "Đã từ chối đăng ký" }),
+        ).not.toBeInTheDocument();
+        expect(
+            screen.getByRole("button", { name: "Đang lưu…" }),
+        ).toBeDisabled();
+        release(
+            Response.json({ code: "SERVICE_UNAVAILABLE" }, { status: 503 }),
         );
         expect(
-            screen.getByRole("link", {
-                name: "Xem chi tiết đăng ký của Hà Lê",
-            }),
+            await screen.findByText(
+                "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau.",
+            ),
         ).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "Chờ duyệt" }));
+        expect(screen.getByRole("textbox", { name: /Lý do/ })).toHaveValue(
+            "Ngoài phạm vi",
+        );
         expect(
-            screen.queryByRole("link", {
-                name: "Xem chi tiết đăng ký của Hà Lê",
-            }),
-        ).not.toBeInTheDocument();
-
-        cleanup();
-        mockApi({
-            user: { ...admin, id: "55555555-5555-4555-8555-555555555555" },
-        });
-        show({ id: happy.id });
-        expect(
-            await screen.findByRole("button", { name: "Duyệt đơn" }),
-        ).toBeInTheDocument();
+            api.fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
+        ).toHaveLength(1);
     });
-
-    it("matches a newly active catalogue point when returning to the same request", async () => {
-        let status = "INACTIVE";
-        mockApi({
-            points: () => [
-                ben,
-                park,
-                {
-                    ...park,
-                    id: "77777777-7777-4777-8777-777777777777",
-                    code: "BK-DEMO",
-                    name: "Điểm Bờ Kè",
-                    status,
-                },
-            ],
+    it("persists a rejection reason and reads the rejected record from the server", async () => {
+        const api = mockApi();
+        show({ id: pending.id });
+        fireEvent.click(await screen.findByRole("button", { name: "Từ chối" }));
+        fireEvent.change(screen.getByRole("textbox", { name: /Lý do/ }), {
+            target: { value: "  Ngoài phạm vi  " },
         });
-        show({ id: missing.id });
+        fireEvent.click(
+            screen.getByRole("button", { name: "Xác nhận từ chối" }),
+        );
         expect(
-            await screen.findByText(/đã ngừng hoạt động/),
+            await screen.findByRole("heading", { name: "Đã từ chối đăng ký" }),
         ).toBeInTheDocument();
-        expect(
-            screen.getByRole("link", { name: "Mở danh mục điểm" }),
-        ).toHaveAttribute("href", "/admin/stops?registration=" + missing.id);
-        expect(
-            screen.getByRole("button", { name: "Duyệt đơn" }),
-        ).toBeDisabled();
-        cleanup();
-        status = "ACTIVE";
-        show({ id: missing.id });
+        expect(api.records[0].reviewNote).toBe("Ngoài phạm vi");
+    });
+    it("shows server overlap conflicts without inventing an approval", async () => {
+        mockApi({
+            review: async () =>
+                Response.json(
+                    { code: "REGISTRATION_DAY_CONFLICT" },
+                    { status: 409 },
+                ),
+        });
+        show({ id: pending.id });
         await waitFor(() =>
             expect(
                 screen.getByRole("button", { name: "Duyệt đơn" }),
             ).toBeEnabled(),
         );
-    });
-
-    it("does not display the fixture to an admin from a different school", async () => {
-        mockApi({ context: { ...school, name: "Trường khác" } });
-        show({ initialStatus: "PENDING" });
+        fireEvent.click(screen.getByRole("button", { name: "Duyệt đơn" }));
+        fireEvent.click(screen.getByRole("button", { name: "Xác nhận duyệt" }));
         expect(
-            await screen.findByText("Chức năng dành cho quản trị trường demo."),
+            await screen.findByText(/Có ngày và chiều trùng/),
         ).toBeInTheDocument();
-        expect(screen.queryByRole("table")).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole("heading", { name: "Đã duyệt đăng ký" }),
+        ).not.toBeInTheDocument();
+    });
+    it("retries queue loading and supports schools outside the demo dataset", async () => {
+        let failed = true;
+        mockApi({
+            failList: () => failed,
+            context: { ...school, id: uid(99), name: "Trường khác" },
+        });
+        show({ initialStatus: "PENDING" });
+        expect(await screen.findByRole("alert")).toBeInTheDocument();
+        failed = false;
+        fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+        expect(
+            await screen.findByRole("link", {
+                name: "Xem chi tiết đăng ký của Hà Lê",
+            }),
+        ).toBeInTheDocument();
     });
 });

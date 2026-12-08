@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import useSWR from "swr";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
+import { registrationApi, type ReviewScope } from "./contracts";
 import { Search } from "lucide-react";
 import { DataTable } from "@/components/custom/data-table";
 import { Button } from "@/components/ui/button";
@@ -14,39 +17,41 @@ import {
     statusLabels,
 } from "./presentation";
 import { registrationDetailPath } from "./paths";
-import { paginate, searchText, type ReviewRegistration } from "./review";
+import type { ReviewRegistration } from "./review";
 
 type Status = ReviewRegistration["status"];
 const filters: Status[] = ["PENDING", "APPROVED", "REJECTED"];
 const pageSize = 10;
 
 export function ReviewList({
-    registrations,
+    scope,
     initialStatus,
-    timezone,
 }: {
-    registrations: ReviewRegistration[];
+    scope: ReviewScope;
     initialStatus: Status;
-    timezone: string;
 }) {
+    const { timezone } = scope;
     const [status, setStatus] = useState(initialStatus);
     const [search, setSearch] = useState("");
     const [page, setPage] = useState(1);
-    const term = searchText(search);
-    const results = registrations
-        .filter(
-            (row) =>
-                row.status === status &&
-                (!term ||
-                    searchText(row.student.name).includes(term) ||
-                    searchText(row.student.code).includes(term)),
-        )
-        .sort(
-            (a, b) =>
-                Date.parse(b.submittedAt) - Date.parse(a.submittedAt) ||
-                a.id.localeCompare(b.id),
-        );
-    const { data, metadata } = paginate(results, page, pageSize);
+    const term = useDebouncedValue(search.trim());
+    const query = useSWR(
+        [
+            "service-registrations",
+            scope.schoolId,
+            scope.accountId,
+            status,
+            term,
+            page,
+        ],
+        () =>
+            registrationApi.list({
+                status,
+                search: term || undefined,
+                page,
+                limit: pageSize,
+            }),
+    );
 
     return (
         <div className="gw-page pt-6">
@@ -97,11 +102,13 @@ export function ReviewList({
             </div>
             <DataTable
                 label="Danh sách đăng ký xe"
-                rows={data}
-                pagination={metadata}
+                rows={query.error ? undefined : query.data?.data}
+                pagination={query.data?.metadata}
+                error={query.error}
+                refreshing={query.isValidating}
                 onPage={setPage}
                 pageSize={pageSize}
-                retry={() => {}}
+                retry={() => void query.mutate()}
                 empty={
                     term
                         ? "Không tìm thấy đăng ký."
