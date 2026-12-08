@@ -226,6 +226,20 @@ describe('auth store', () => {
     });
   });
 
+  it('still revokes the session if clearing secure storage fails', async () => {
+    const { api, storage, store } = setup();
+    api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+    await store.getState().signIn('guardian@example.com', 'password');
+    storage.clearRefreshToken.mockRejectedValue(
+      new Error('secure storage unavailable'),
+    );
+    await expect(store.getState().signOut()).rejects.toThrow(
+      'secure storage unavailable',
+    );
+    expect(store.getState().status).toBe('signedOut');
+    expect(api.logout).toHaveBeenCalledWith('refresh-login');
+  });
+
   it('shares a refresh across simultaneous requests', async () => {
     const { api, store } = setup();
     api.login.mockResolvedValue(makeSession('PARENT', 'login'));
@@ -315,6 +329,7 @@ describe('auth store', () => {
       user: null,
     });
     expect(storage.clearRefreshToken).toHaveBeenCalledOnce();
+    expect(api.logout).toHaveBeenCalledWith('refresh-rotated');
   });
 
   it('does not clear an independent later login when an old logout reaches the queue', async () => {
@@ -343,6 +358,76 @@ describe('auth store', () => {
     });
     expect(storage.clearRefreshToken).not.toHaveBeenCalled();
     expect(api.logout).not.toHaveBeenCalledWith('refresh-next-login');
+  });
+
+  it.each(['unsupported role', 'secure storage failure'])(
+    'cleans up %s without a stalled revocation blocking the session queue',
+    async (failure) => {
+      const { api, storage, store } = setup();
+      api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+      await store.getState().signIn('guardian@example.com', 'password');
+      const revoke = deferred<void>();
+      api.logout.mockReturnValue(revoke.promise);
+      let failed: Promise<unknown>;
+      if (failure === 'unsupported role') {
+        api.login.mockResolvedValue(makeSession('ADMIN', 'rejected'));
+        failed = store
+          .getState()
+          .signIn('admin@example.com', 'password')
+          .catch((error) => error);
+      } else {
+        api.refresh.mockResolvedValue(makeSession('PARENT', 'rejected'));
+        storage.setRefreshToken.mockRejectedValue(
+          new Error('secure storage unavailable'),
+        );
+        failed = store
+          .getState()
+          .refreshAccessToken('access-login')
+          .catch((error) => error);
+      }
+      try {
+        await vi.waitFor(() =>
+          expect(storage.clearRefreshToken).toHaveBeenCalledOnce(),
+        );
+        expect(await failed).toBeInstanceOf(Error);
+        expect(store.getState()).toMatchObject({
+          status: 'signedOut',
+          accessToken: null,
+          refreshToken: null,
+        });
+        await store.getState().signOut();
+        storage.setRefreshToken.mockResolvedValue(undefined);
+        api.login.mockResolvedValue(makeSession('PARENT', 'next-login'));
+        await store.getState().signIn('guardian@example.com', 'password');
+        expect(store.getState().accessToken).toBe('access-next-login');
+        expect(api.logout).toHaveBeenCalledWith('refresh-rejected');
+      } finally {
+        revoke.resolve();
+        await failed;
+      }
+    },
+  );
+
+  it('completes local logout even if remote revocation never responds', async () => {
+    const { api, store } = setup();
+    api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+    await store.getState().signIn('guardian@example.com', 'password');
+    const revoke = deferred<void>();
+    api.logout.mockReturnValue(revoke.promise);
+    let completed = false;
+    const logout = store
+      .getState()
+      .signOut()
+      .then(() => {
+        completed = true;
+      });
+    try {
+      await vi.waitFor(() => expect(completed).toBe(true));
+      expect(store.getState().status).toBe('signedOut');
+    } finally {
+      revoke.resolve();
+      await logout;
+    }
   });
 });
 
