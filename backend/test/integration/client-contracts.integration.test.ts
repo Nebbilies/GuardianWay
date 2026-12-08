@@ -34,6 +34,11 @@ import { scheduleSchema } from "../../src/modules/planning/schedules/schedule.re
 import { tripDetailSchema } from "../../src/modules/operations/trips/trip.responses";
 import { auditSchema } from "../../src/modules/system/audit/audit.responses";
 import { landingProofSchema } from "../../src/modules/public-reporting/public.contracts";
+import {
+    registrationSchema,
+    linkedStudentsResponseSchema,
+    servicePointsResponseSchema,
+} from "../../src/modules/planning/service-registrations";
 const {
     fingerprint,
     requiredCases,
@@ -324,6 +329,148 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         studentDetailSchema,
         200,
     );
+    const parentLogin = await request(app)
+        .post("/api/auth/token/login")
+        .send({ email: account.body.account.email, password: TEST_PASSWORD })
+        .expect(200);
+    const parentAccessToken = sessionResponseSchema.parse(parentLogin.body)
+        .session.accessToken;
+    const parentCapture = <T extends z.ZodType>(
+        id: string,
+        method: "get" | "post",
+        path: string,
+        body: unknown,
+        schema: T,
+        status = 200,
+    ) =>
+        capture(
+            id,
+            method,
+            path,
+            body,
+            schema,
+            status,
+            null,
+            parentAccessToken,
+        );
+    await parentCapture(
+        "registrations.parent.students",
+        "get",
+        "/api/service-registrations/students",
+        undefined,
+        linkedStudentsResponseSchema,
+    );
+    await parentCapture(
+        "registrations.parent.points",
+        "get",
+        "/api/service-registrations/service-points",
+        undefined,
+        servicePointsResponseSchema,
+    );
+    const registration = await parentCapture(
+        "registrations.parent.submit",
+        "post",
+        "/api/service-registrations",
+        {
+            studentId: student.body.id,
+            days: ["PICKUP", "DROPOFF"].map((direction) => ({
+                serviceDate: "2026-12-20",
+                direction,
+                requestedStopId: point.body.id,
+                requestedAddress: null,
+            })),
+        },
+        registrationSchema,
+        201,
+    );
+    await capture(
+        "registrations.list",
+        "get",
+        "/api/service-registrations?page=1&limit=100",
+        undefined,
+        pageResponseSchema(registrationSchema),
+        200,
+    );
+    await parentCapture(
+        "registrations.detail",
+        "get",
+        "/api/service-registrations/" + registration.body.id,
+        undefined,
+        registrationSchema,
+    );
+    const approval = {
+        assignments: registration.body.days.map((day) => ({
+            registrationDayId: day.id,
+            approvedStopId: point.body.id,
+        })),
+    };
+    await capture(
+        "registrations.approve",
+        "post",
+        "/api/service-registrations/" + registration.body.id + "/approve",
+        approval,
+        registrationSchema,
+        200,
+    );
+    await parentCapture(
+        "registrations.parent.reviewed",
+        "get",
+        "/api/service-registrations/" + registration.body.id,
+        undefined,
+        registrationSchema,
+    );
+    await capture(
+        "problem.registrations.reviewed",
+        "post",
+        "/api/service-registrations/" + registration.body.id + "/approve",
+        approval,
+        problemSchema,
+        409,
+    );
+    const addressRegistration = await parentCapture(
+        "registrations.parent.address-submit",
+        "post",
+        "/api/service-registrations",
+        {
+            studentId: student.body.id,
+            days: [
+                {
+                    serviceDate: "2026-12-21",
+                    direction: "PICKUP",
+                    requestedStopId: null,
+                    requestedAddress: "Fictional address for review",
+                },
+            ],
+        },
+        registrationSchema,
+        201,
+    );
+    await capture(
+        "registrations.reject",
+        "post",
+        "/api/service-registrations/" + addressRegistration.body.id + "/reject",
+        { reviewNote: "Outside service area" },
+        registrationSchema,
+        200,
+    );
+    await parentCapture(
+        "registrations.parent.forbidden",
+        "post",
+        "/api/service-registrations",
+        {
+            studentId: fx.studentB.id,
+            days: [
+                {
+                    serviceDate: "2026-12-21",
+                    direction: "PICKUP",
+                    requestedStopId: null,
+                    requestedAddress: "Fictional address",
+                },
+            ],
+        },
+        problemSchema,
+        403,
+    );
     const driver = await capture(
         "drivers.onboard",
         "post",
@@ -485,6 +632,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         });
         for (const secret of [
             TEST_PASSWORD,
+            parentAccessToken,
             mobile.body.session.accessToken,
             mobile.body.session.refreshToken,
             refreshed.body.session.refreshToken,

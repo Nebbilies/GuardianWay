@@ -4,7 +4,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { randomUUID } = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const { requiredCases, fingerprint } = require("./contract-cases.cjs");
+const { clientCases, fingerprint } = require("./contract-cases.cjs");
 const root = path.resolve(__dirname, "..");
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "guardianway-contracts-"));
 const runId = randomUUID();
@@ -20,7 +20,7 @@ try {
     run(["run", "test:contract-consumer"], path.join(root, "mobile"));
     for (const application of ["frontend", "mobile"]) {
         const record = JSON.parse(fs.readFileSync(path.join(directory, application + ".json"), "utf8"));
-        const expected = application === "frontend" ? requiredCases.filter(id => !id.startsWith("auth.mobile.")) : ["auth.mobile.login", "auth.mobile.refresh", "auth.mobile.logout", "auth.me", "problem.credentials"];
+        const expected = clientCases(application);
         if (record.runId !== runId || record.providerFingerprint !== fingerprint() || !Array.isArray(record.ids) || expected.some(id => !record.ids.includes(id))) throw new Error("Consumer coverage missing: " + application);
     }
     console.log("Provider and both client contracts verified from fresh HTTP cases");
