@@ -4,6 +4,10 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const root = path.resolve(__dirname, "..");
 const requiredCases = ["auth.web.login", "auth.web.refresh", "auth.me", "auth.mobile.login", "auth.mobile.refresh", "auth.mobile.logout", "accounts.activate", "problem.credentials", "problem.trip.duplicate", "schools.create", "school.context", "accounts.create", "students.create", "students.detail", "guardians.create", "cards.assign", "drivers.onboard", "vehicles.create", "stops.create", "stops.terminal.create", "policies.create", "plans.create", "plans.approve", "schedules.create", "schedules.activate", "trips.create", "trips.update", "trips.cancel", "audit.list", "public.landing"];
+requiredCases.push(...["registrations.parent.students","registrations.parent.points","registrations.parent.submit","registrations.list","registrations.detail","registrations.approve","registrations.parent.reviewed","registrations.parent.address-submit","registrations.reject","problem.registrations.reviewed","registrations.parent.forbidden"]);
+function clientCases(application) {
+    return requiredCases.filter(id => application === "frontend" ? !id.startsWith("auth.mobile.") && !id.startsWith("registrations.parent.") : id.startsWith("auth.mobile.") || ["auth.me", "problem.credentials", "registrations.list", "registrations.detail"].includes(id) || id.startsWith("registrations.parent."));
+}
 function fingerprint() {
     const hash = crypto.createHash("sha256");
     function scan(directory) {
@@ -29,4 +33,4 @@ function consumed(application, ids) {
     const data = loadCases();
     fs.writeFileSync(path.join(process.env.CONTRACT_CASES_DIR, application + ".json"), JSON.stringify({ runId: data.runId, providerFingerprint: data.providerFingerprint, ids }));
 }
-module.exports = { requiredCases, fingerprint, loadCases, consumed };
+module.exports = { requiredCases, clientCases, fingerprint, loadCases, consumed };

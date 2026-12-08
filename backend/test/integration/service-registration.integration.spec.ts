@@ -3,6 +3,7 @@ import request from "supertest";
 import type { Express } from "express";
 import prisma from "../../src/config/prisma";
 import redisClient from "../../src/config/redis";
+import { listApprovedDemands } from "../../src/modules/planning/service-registrations";
 import { resetAndSeed, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
 
@@ -455,5 +456,401 @@ describe("BL-061: Parent linked children & service registration submission", () 
                 ],
             })
             .expect(400);
+    });
+
+    it("BL-062: approves a pending registration with stop override, records minimal audit, and exposes approved demands", async () => {
+        await linkParent(fx.studentA.id, { canTrack: true, canRequest: true });
+
+        const dropoffStop = await prisma.stop.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                code: "CV02",
+                name: "Cong vien",
+                address: "Cong vien",
+                latitude: 10.76,
+                longitude: 106.68,
+                kind: "SERVICE_POINT",
+                allowsPickup: false,
+                allowsDropoff: true,
+                status: "ACTIVE",
+            },
+        });
+        const deactivatedStop = await prisma.stop.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                code: "OLD01",
+                name: "Diem cu",
+                address: "Duong cu",
+                latitude: 10.75,
+                longitude: 106.67,
+                kind: "SERVICE_POINT",
+                allowsPickup: true,
+                allowsDropoff: true,
+                status: "ACTIVE",
+            },
+        });
+
+        const submitted = await request(app)
+            .post("/api/service-registrations")
+            .set("Cookie", parentCookie)
+            .send({
+                studentId: fx.studentA.id,
+                days: [
+                    {
+                        serviceDate: "2026-12-20",
+                        direction: "PICKUP",
+                        requestedStopId: deactivatedStop.id,
+                    },
+                    {
+                        serviceDate: "2026-12-20",
+                        direction: "DROPOFF",
+                        requestedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(201);
+
+        // Deactivate requested stop before review so coordinator must override to an active stop
+        await prisma.stop.update({
+            where: { id: deactivatedStop.id },
+            data: { status: "INACTIVE" },
+        });
+
+        const pickupDay = submitted.body.days.find(
+            (d: { direction: string }) => d.direction === "PICKUP",
+        );
+        const dropoffDay = submitted.body.days.find(
+            (d: { direction: string }) => d.direction === "DROPOFF",
+        );
+
+        // Attempting to approve with the now-inactive stop fails
+        await request(app)
+            .post(`/api/service-registrations/${submitted.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: pickupDay.id,
+                        approvedStopId: deactivatedStop.id,
+                    },
+                    {
+                        registrationDayId: dropoffDay.id,
+                        approvedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(400);
+
+        // Cross-school admin cannot approve
+        await request(app)
+            .post(`/api/service-registrations/${submitted.body.id}/approve`)
+            .set("Cookie", adminBCookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: pickupDay.id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                    {
+                        registrationDayId: dropoffDay.id,
+                        approvedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(404);
+
+        // Inactive student cannot be approved -> 409 STUDENT_NOT_ACTIVE
+        await prisma.student.update({
+            where: { id: fx.studentA.id },
+            data: { status: "INACTIVE" },
+        });
+        const inactiveRes = await request(app)
+            .post(`/api/service-registrations/${submitted.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: pickupDay.id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                    {
+                        registrationDayId: dropoffDay.id,
+                        approvedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(409);
+        expect(inactiveRes.body.code).toBe("STUDENT_NOT_ACTIVE");
+        await prisma.student.update({
+            where: { id: fx.studentA.id },
+            data: { status: "ACTIVE" },
+        });
+
+        // School A admin overrides pickup stop to active stopA and approves
+        const approved = await request(app)
+            .post(`/api/service-registrations/${submitted.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: pickupDay.id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                    {
+                        registrationDayId: dropoffDay.id,
+                        approvedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(200);
+
+        expect(approved.body.status).toBe("APPROVED");
+        expect(approved.body.review.reviewer).toBe(fx.adminA.displayName);
+        expect(approved.body.reviewNote).toBeNull();
+        expect(
+            approved.body.days.find(
+                (d: { direction: string }) => d.direction === "PICKUP",
+            ).approvedStop,
+        ).toEqual({
+            id: fx.stopA.id,
+            code: fx.stopA.code,
+            name: fx.stopA.name,
+        });
+
+        const persistedDay = await prisma.registrationDay.findUniqueOrThrow({
+            where: { id: pickupDay.id },
+        });
+        expect(persistedDay.approvedStopId).toBe(fx.stopA.id);
+        expect(persistedDay.approvalStopSnapshot).toMatchObject({
+            schemaVersion: 1,
+            code: fx.stopA.code,
+            kind: "SERVICE_POINT",
+        });
+
+        const audit = await prisma.auditLog.findFirst({
+            where: {
+                schoolId: fx.schoolA.id,
+                action: "service_registration.approved",
+                subjectReference: submitted.body.id,
+            },
+        });
+        expect(audit).not.toBeNull();
+        expect(
+            (
+                audit!.changeSummary as {
+                    before: Record<string, unknown>;
+                    after: Record<string, unknown>;
+                }
+            ).after,
+        ).toEqual({
+            id: submitted.body.id,
+            studentId: fx.studentA.id,
+            status: "APPROVED",
+            dayCount: 2,
+        });
+
+        // Downstream planning helper returns approved demands for the matching date & direction
+        const pickupDemands = await listApprovedDemands(fx.schoolA.id, {
+            serviceDate: "2026-12-20",
+            direction: "PICKUP",
+        });
+        expect(pickupDemands).toHaveLength(1);
+        expect(pickupDemands[0]).toMatchObject({
+            registrationDayId: pickupDay.id,
+            registrationId: submitted.body.id,
+            studentId: fx.studentA.id,
+            approvedStopId: fx.stopA.id,
+        });
+
+        const otherSchoolDemands = await listApprovedDemands(fx.schoolB.id, {
+            serviceDate: "2026-12-20",
+            direction: "PICKUP",
+        });
+        expect(otherSchoolDemands).toEqual([]);
+
+        // Re-approving an already approved registration returns 409
+        const doubleApprove = await request(app)
+            .post(`/api/service-registrations/${submitted.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: pickupDay.id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                    {
+                        registrationDayId: dropoffDay.id,
+                        approvedStopId: dropoffStop.id,
+                    },
+                ],
+            })
+            .expect(409);
+        expect(doubleApprove.body.code).toBe("REGISTRATION_ALREADY_REVIEWED");
+    });
+
+    it("BL-062: blocks overlapping approved days, invalid assignments, and supports rejection with mandatory reason", async () => {
+        await linkParent(fx.studentA.id, { canTrack: true, canRequest: true });
+
+        const dropoffOnlyStop = await prisma.stop.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                code: "CV03",
+                name: "Cong vien 3",
+                address: "Cong vien 3",
+                latitude: 10.76,
+                longitude: 106.68,
+                kind: "SERVICE_POINT",
+                allowsPickup: false,
+                allowsDropoff: true,
+                status: "ACTIVE",
+            },
+        });
+
+        // First registration for Dec 21 PICKUP -> approved
+        const first = await request(app)
+            .post("/api/service-registrations")
+            .set("Cookie", parentCookie)
+            .send({
+                studentId: fx.studentA.id,
+                days: [
+                    {
+                        serviceDate: "2026-12-21",
+                        direction: "PICKUP",
+                        requestedStopId: fx.stopA.id,
+                    },
+                ],
+            })
+            .expect(201);
+
+        // Wrong direction on approve -> 400
+        await request(app)
+            .post(`/api/service-registrations/${first.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: first.body.days[0].id,
+                        approvedStopId: dropoffOnlyStop.id,
+                    },
+                ],
+            })
+            .expect(400);
+
+        await request(app)
+            .post(`/api/service-registrations/${first.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: first.body.days[0].id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                ],
+            })
+            .expect(200);
+
+        // Second registration overlaps Dec 21 PICKUP -> 409 REGISTRATION_DAY_CONFLICT
+        const overlapping = await request(app)
+            .post("/api/service-registrations")
+            .set("Cookie", parentCookie)
+            .send({
+                studentId: fx.studentA.id,
+                days: [
+                    {
+                        serviceDate: "2026-12-21",
+                        direction: "PICKUP",
+                        requestedStopId: fx.stopA.id,
+                    },
+                    {
+                        serviceDate: "2026-12-22",
+                        direction: "PICKUP",
+                        requestedStopId: fx.stopA.id,
+                    },
+                ],
+            })
+            .expect(201);
+
+        // Missing a day assignment -> 400
+        await request(app)
+            .post(`/api/service-registrations/${overlapping.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: [
+                    {
+                        registrationDayId: overlapping.body.days[0].id,
+                        approvedStopId: fx.stopA.id,
+                    },
+                ],
+            })
+            .expect(400);
+
+        // Full assignment conflicts with already-approved Dec 21 PICKUP -> 409
+        const conflict = await request(app)
+            .post(`/api/service-registrations/${overlapping.body.id}/approve`)
+            .set("Cookie", adminACookie)
+            .send({
+                assignments: overlapping.body.days.map((d: { id: string }) => ({
+                    registrationDayId: d.id,
+                    approvedStopId: fx.stopA.id,
+                })),
+            })
+            .expect(409);
+        expect(conflict.body.code).toBe("REGISTRATION_DAY_CONFLICT");
+
+        // Reject without reason -> 400
+        await request(app)
+            .post(`/api/service-registrations/${overlapping.body.id}/reject`)
+            .set("Cookie", adminACookie)
+            .send({ reviewNote: "   " })
+            .expect(400);
+
+        // Reject with reason -> 200
+        const rejected = await request(app)
+            .post(`/api/service-registrations/${overlapping.body.id}/reject`)
+            .set("Cookie", adminACookie)
+            .send({ reviewNote: "Trung ngay da duyet" })
+            .expect(200);
+
+        expect(rejected.body.status).toBe("REJECTED");
+        expect(rejected.body.reviewNote).toBe("Trung ngay da duyet");
+        expect(rejected.body.review.reviewer).toBe(fx.adminA.displayName);
+        expect(
+            rejected.body.days.every(
+                (d: { approvedStop: unknown }) => d.approvedStop === null,
+            ),
+        ).toBe(true);
+
+        const rejectAudit = await prisma.auditLog.findFirst({
+            where: {
+                schoolId: fx.schoolA.id,
+                action: "service_registration.rejected",
+                subjectReference: overlapping.body.id,
+            },
+        });
+        expect(rejectAudit).not.toBeNull();
+        expect(rejectAudit!.reason).toBeNull();
+        expect(
+            (rejectAudit!.changeSummary as { after: Record<string, unknown> })
+                .after,
+        ).toEqual({
+            id: overlapping.body.id,
+            studentId: fx.studentA.id,
+            status: "REJECTED",
+            dayCount: 2,
+        });
+
+        // Re-rejecting returns 409
+        await request(app)
+            .post(`/api/service-registrations/${overlapping.body.id}/reject`)
+            .set("Cookie", adminACookie)
+            .send({ reviewNote: "Another reason" })
+            .expect(409);
+
+        // Rejected registration is not returned as an approved demand
+        const dec22Demands = await listApprovedDemands(fx.schoolA.id, {
+            serviceDate: "2026-12-22",
+            direction: "PICKUP",
+        });
+        expect(dec22Demands).toEqual([]);
     });
 });

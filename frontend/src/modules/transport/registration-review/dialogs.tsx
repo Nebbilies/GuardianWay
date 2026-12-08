@@ -191,22 +191,30 @@ export function ApproveDialog({
 }
 
 export function RejectDialog({
+    busy,
     error,
     onConfirm,
     onClose,
 }: {
+    busy: boolean;
     error: ReactNode;
     onConfirm: (reason: string) => void;
     onClose: () => void;
 }) {
     const [reason, setReason] = useState("");
     return (
-        <FormDialog isOpen title="Từ chối đăng ký" onClose={onClose} size="sm">
+        <FormDialog
+            isOpen
+            title="Từ chối đăng ký"
+            onClose={onClose}
+            size="sm"
+            busy={busy}
+        >
             <form
                 className="gw-form"
                 onSubmit={(event) => {
                     event.preventDefault();
-                    if (reason.trim()) onConfirm(reason);
+                    if (!busy && reason.trim()) onConfirm(reason);
                 }}
             >
                 <div className="gw-form-fields">
@@ -225,17 +233,19 @@ export function RejectDialog({
                             value={reason}
                             onChange={(event) => setReason(event.target.value)}
                             required
+                            maxLength={1000}
+                            disabled={busy}
                         />
                     </div>
                     {error}
                 </div>
-                <Actions onClose={onClose}>
+                <Actions onClose={onClose} busy={busy}>
                     <Button
                         variant="destructive"
                         type="submit"
-                        disabled={!reason.trim()}
+                        disabled={busy || !reason.trim()}
                     >
-                        Xác nhận từ chối
+                        {busy ? "Đang lưu…" : "Xác nhận từ chối"}
                     </Button>
                 </Actions>
             </form>

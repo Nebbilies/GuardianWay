@@ -38,5 +38,33 @@ export const registrationQuery = listQuerySchema.extend({
     studentId: resourceId.optional(),
 });
 
+export const registrationDayAssignmentInput = z
+    .object({
+        registrationDayId: resourceId,
+        approvedStopId: resourceId,
+    })
+    .strict();
+
+export const registrationApproveBody = z
+    .object({
+        assignments: z.array(registrationDayAssignmentInput).min(1).max(1000),
+        reviewNote: z
+            .string()
+            .trim()
+            .max(1000)
+            .transform((value) => value || null)
+            .nullable()
+            .optional(),
+    })
+    .strict();
+
+export const registrationRejectBody = z
+    .object({
+        reviewNote: z.string().trim().min(1).max(1000),
+    })
+    .strict();
+
 export type RegistrationCreateInput = z.infer<typeof registrationCreateBody>;
 export type RegistrationQuery = z.infer<typeof registrationQuery>;
+export type RegistrationApproveInput = z.infer<typeof registrationApproveBody>;
+export type RegistrationRejectInput = z.infer<typeof registrationRejectBody>;

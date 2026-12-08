@@ -10,19 +10,26 @@ type StopGroup = {
 };
 
 export function groupRegistrationStops(
-  days: Registration['days'],
+  days: (Registration['days'][number] & { requestedAddress?: string | null })[],
   direction: Direction,
   totalDates: number,
 ) {
   const groups = new Map<string, StopGroup>();
   for (const day of days) {
     if (day.direction !== direction) continue;
-    const key = JSON.stringify([day.requestedStop?.id, day.approvedStop?.id]);
+    const key = JSON.stringify([
+      day.requestedStop?.id,
+      day.requestedAddress,
+      day.approvedStop?.id,
+    ]);
     const existing = groups.get(key);
     if (existing) existing.dates.add(day.serviceDate);
     else
       groups.set(key, {
-        requested: day.requestedStop?.name,
+        requested:
+          [day.requestedStop?.name, day.requestedAddress]
+            .filter(Boolean)
+            .join(', ') || undefined,
         approved: day.approvedStop?.name,
         dates: new Set([day.serviceDate]),
       });

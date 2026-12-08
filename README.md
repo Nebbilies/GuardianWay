@@ -5,9 +5,7 @@ student safety. It gives platform operators and school administrators a shared
 place to manage schools, users, students, buses, stops, routes, and trips, with
 tenant-aware access control and audit logging.
 
-The current repository contains the web administration portal and REST API.
-Real-time GPS tracking, boarding events, notifications, and the parent/driver
-mobile experience are planned as later product phases.
+The current repository contains the web administration portal, REST API and an Expo mobile app with authentication and parent service registration. Parents submit registrations in mobile; school administrators review and assign stops in the web portal. Real-time GPS tracking, boarding events, notifications and driver trip operation remain later product phases.
 
 ## Technology
 
@@ -22,8 +20,8 @@ mobile experience are planned as later product phases.
 | --- | --- |
 | `frontend/` | Next.js website and administration portal |
 | `backend/` | Express API, Prisma schema, migrations, and seed data |
-| `shared/` | Types and utilities shared by the frontend and backend |
-| `mobile/` | Reserved for the parent and driver mobile application |
+| `fixtures/` | Shared transport demo data and preview contracts |
+| `mobile/` | Expo parent/driver app with live parent registration |
 | `k8s/` | Kubernetes manifests |
 | `monitoring/` | Prometheus, Grafana, Loki, and related configuration |
 | `docs/` | Architecture, security, real-time, and delivery documentation |

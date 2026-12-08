@@ -55,6 +55,10 @@ import {
     currentUserSchema,
 } from "@/modules/system/auth/contracts";
 import { getErrorMessage, i18n } from "@/lib/i18n";
+import {
+    registrationApi,
+    registrationSchema,
+} from "@/modules/transport/registration-review/contracts";
 
 type Case = {
     id: string;
@@ -62,14 +66,15 @@ type Case = {
     response: { status: number; body: unknown };
 };
 const requireFromTest = createRequire(import.meta.url);
-const { loadCases, consumed } = requireFromTest(
+const { loadCases, consumed, clientCases } = requireFromTest(
     "../../../scripts/contract-cases.cjs",
 ) as {
     loadCases: () => { cases: Case[] };
+    clientCases: (app: string) => string[];
     consumed: (app: string, ids: string[]) => void;
 };
-const records = loadCases().cases.filter(
-    (record) => !record.id.startsWith("auth.mobile."),
+const records = loadCases().cases.filter((record) =>
+    clientCases("frontend").includes(record.id),
 );
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -101,6 +106,10 @@ const schemas: Record<string, z.ZodType> = {
     "trips.cancel": tripDetailSchema,
     "audit.list": pageSchema(auditSchema),
     "public.landing": landingProofSchema,
+    "registrations.list": pageSchema(registrationSchema),
+    "registrations.detail": registrationSchema,
+    "registrations.approve": registrationSchema,
+    "registrations.reject": registrationSchema,
 };
 function resourceId(record: Case) {
     return record.request.path.split("/")[3]!;
@@ -111,6 +120,15 @@ function studentId(record: Case) {
 async function invoke(record: Case) {
     const input = record.request.body;
     switch (record.id) {
+        case "registrations.list":
+            return registrationApi.list({ page: 1, limit: 100 });
+        case "registrations.detail":
+            return registrationApi.get(resourceId(record));
+        case "registrations.approve":
+        case "problem.registrations.reviewed":
+            return registrationApi.approve(resourceId(record), input);
+        case "registrations.reject":
+            return registrationApi.reject(resourceId(record), input);
         case "auth.web.login":
         case "problem.credentials":
             return loginWeb(String(input!.email), String(input!.password));
@@ -208,7 +226,9 @@ describe("frontend consumer of fresh backend HTTP cases", () => {
                 string,
                 RequestInit | undefined,
             ];
-            expect(new URL(url).pathname).toBe(record.request.path);
+            expect(new URL(url).pathname + new URL(url).search).toBe(
+                record.request.path,
+            );
             expect((init?.method ?? "GET").toUpperCase()).toBe(
                 record.request.method,
             );

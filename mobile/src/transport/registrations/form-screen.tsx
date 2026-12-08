@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Pressable, StyleSheet } from 'react-native';
 
+import { useAuthStore } from '@/auth/auth-store';
 import { AppText } from '@/components/app-text';
 import { Stack } from '@/components/stack';
 import { Alert, Button, Card, EmptyState, TextField } from '@/components/ui';
@@ -39,27 +40,18 @@ function returnToList() {
 
 export function RegistrationFormScreen() {
   const state = useRegistrationSession();
-  if (state && 'ready' in state && state.ready.students.length) {
-    return <RegistrationForm session={state.ready} />;
+  const accountKey = useAuthStore((auth) =>
+    auth.status === 'signedIn' && auth.user?.role === 'PARENT'
+      ? JSON.stringify([auth.user.schoolId, auth.user.id])
+      : null,
+  );
+  if (state?.ready && accountKey) {
+    return <RegistrationForm key={accountKey} session={state.ready} />;
   }
 
   return (
     <RegistrationPage title="Tạo đăng ký" onBack={returnToList}>
-      {state && 'ready' in state ? (
-        <Card>
-          <EmptyState
-            title="Chưa có học sinh có quyền đăng ký"
-            description="Liên hệ nhà trường để kiểm tra quyền đăng ký xe cho học sinh."
-            action={
-              <Button variant="secondary" onPress={returnToList}>
-                Về danh sách
-              </Button>
-            }
-          />
-        </Card>
-      ) : (
-        <RegistrationLoadState error={state?.error} />
-      )}
+      <RegistrationLoadState error={state?.error} onRetry={state?.retry} />
     </RegistrationPage>
   );
 }
@@ -71,6 +63,43 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
   const [submitting, setSubmitting] = useState(false);
   const [picker, setPicker] = useState<Picker>();
   const inFlight = useRef(false);
+  const snapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot,
+  );
+
+  if (!session.students.length) {
+    return (
+      <RegistrationPage title="Tạo đăng ký" onBack={returnToList}>
+        {snapshot.error ? (
+          <RegistrationLoadState
+            error={snapshot.error}
+            onRetry={() => void session.refresh()}
+          />
+        ) : (
+          <Card>
+            <EmptyState
+              title="Chưa có học sinh có quyền đăng ký"
+              description="Liên hệ nhà trường để kiểm tra quyền đăng ký xe cho học sinh."
+            />
+          </Card>
+        )}
+        {!snapshot.error ? (
+          <Button
+            variant="secondary"
+            loading={snapshot.refreshing}
+            onPress={() => void session.refresh()}
+          >
+            Tải lại
+          </Button>
+        ) : null}
+        <Button variant="secondary" onPress={returnToList}>
+          Về danh sách
+        </Button>
+      </RegistrationPage>
+    );
+  }
 
   const selectedStudent = session.students.find(
     (student) => student.id === draft.studentId,
@@ -128,8 +157,7 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
         [direction]: { ...current.points[direction], ...value },
       },
     }));
-    if (value.stopId)
-      setErrors((current) => ({ ...current, [direction]: undefined }));
+    setErrors((current) => ({ ...current, [direction]: undefined }));
   }
 
   async function submit() {
@@ -168,6 +196,11 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
           {submitError}
         </Alert>
       ) : null}
+      {submitError ? (
+        <Button variant="secondary" onPress={returnToList}>
+          Xem danh sách đăng ký
+        </Button>
+      ) : null}
       <Button fullWidth loading={submitting} onPress={() => void submit()}>
         {submitError ? 'Thử gửi lại' : 'Gửi đăng ký'}
       </Button>
@@ -176,6 +209,12 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
 
   return (
     <RegistrationPage title="Tạo đăng ký" onBack={returnToList} footer={footer}>
+      {snapshot.error ? (
+        <RegistrationLoadState
+          error={snapshot.error}
+          onRetry={() => void session.refresh()}
+        />
+      ) : null}
       <SelectField
         label="Học sinh"
         value={selectedStudent?.name}
@@ -258,14 +297,13 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
                 onPress={() => open(direction)}
               />
               <TextField
-                label={
-                  'Địa chỉ bổ sung ' + directionLabels[direction].toLowerCase()
-                }
-                optional
+                label={'Địa chỉ ' + directionLabels[direction].toLowerCase()}
+                optional={!!point.stopId}
+                maxLength={500}
                 placeholder={
                   direction === 'PICKUP'
-                    ? 'Nhập địa chỉ gần điểm đón'
-                    : 'Nhập địa chỉ gần điểm trả'
+                    ? 'Nhập địa chỉ đón nếu chưa chọn điểm'
+                    : 'Nhập địa chỉ trả nếu chưa chọn điểm'
                 }
                 value={point.address}
                 onChangeText={(address) => changePoint(direction, { address })}
@@ -305,11 +343,14 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
       {picker === 'PICKUP' || picker === 'DROPOFF' ? (
         <OptionSheet
           title={picker === 'PICKUP' ? 'Chọn điểm đón' : 'Chọn điểm trả'}
-          options={session.pointsFor(picker).map((point) => ({
-            id: point.id,
-            title: point.name,
-            description: point.address,
-          }))}
+          options={[
+            { id: '', title: 'Đề nghị theo địa chỉ' },
+            ...session.pointsFor(picker).map((point) => ({
+              id: point.id,
+              title: point.name,
+              description: point.address,
+            })),
+          ]}
           selectedId={draft.points[picker].stopId}
           onSelect={(stopId) => {
             changePoint(picker, { stopId });

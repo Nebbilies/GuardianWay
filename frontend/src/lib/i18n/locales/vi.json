@@ -34,7 +34,10 @@
         "TRIP_NOT_PLANNED": "Chỉ được sửa hoặc hủy chuyến đang chuẩn bị.",
         "SCHEDULE_NOT_APPLICABLE": "Lịch không áp dụng cho ngày phục vụ đã chọn.",
         "PLAN_NOT_APPROVED": "Cần duyệt phương án trước khi lập lịch.",
-        "INVITATION_DELIVERY_FAILED": "Đã lưu tài khoản nhưng không gửi được email mời. Sử dụng liên kết mời bên dưới."
+        "INVITATION_DELIVERY_FAILED": "Đã lưu tài khoản nhưng không gửi được email mời. Sử dụng liên kết mời bên dưới.",
+        "REGISTRATION_ALREADY_REVIEWED": "Đăng ký đã được xử lý. Tải lại để xem kết quả mới nhất.",
+        "REGISTRATION_DAY_CONFLICT": "Có ngày và chiều trùng với đăng ký đã duyệt. Kiểm tra lại lịch của học sinh.",
+        "STUDENT_NOT_ACTIVE": "Học sinh không còn hoạt động. Kiểm tra hồ sơ trước khi duyệt."
     },
     "controls": {
         "retry": "Thử lại",

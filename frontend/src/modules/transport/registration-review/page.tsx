@@ -1,66 +1,52 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import useSWR from "swr";
+import { useId, useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
 import { ErrorNotice } from "@/components/error-notice";
 import { ListPage } from "@/components/custom/list-page";
 import { Button } from "@/components/ui/button";
 import { currentUser } from "@/modules/system/auth/contracts";
 import { getSchoolContext } from "@/modules/system/schools/contracts";
-import {
-    demoSchool,
-    readReviewSession,
-    reviewQueue,
-    reviewSessionKey,
-    type ReviewSession,
-} from "./demo";
+import { registrationApi, type ReviewScope } from "./contracts";
+import { readReviewDraft, reviewDraftKey, saveReviewDraft } from "./drafts";
 import { ReviewList } from "./list";
-import { ReviewDetails } from "./detail";
+import { ReviewDetails, type Decision } from "./detail";
 import {
+    approvalAssignments,
     assignDays,
-    finishReview,
-    ReviewError,
     type ReviewRegistration,
 } from "./review";
-import { registrationListPath } from "./paths";
 
 type View =
     | { id: string; initialStatus?: never }
     | { id?: never; initialStatus: ReviewRegistration["status"] };
-
-async function loadScope() {
+async function loadScope(): Promise<ReviewScope | null> {
     const [{ user }, school] = await Promise.all([
         currentUser(),
         getSchoolContext(),
     ]);
-    if (
-        user.role !== "ADMIN" ||
-        user.schoolId !== school.id ||
-        school.name !== demoSchool.name ||
-        school.timezone !== demoSchool.timezone
-    )
-        return null;
+    if (user.role !== "ADMIN" || user.schoolId !== school.id) return null;
     return {
-        reviewer: user.name,
         schoolId: school.id,
+        accountId: user.id,
         timezone: school.timezone,
-        sessionKey: reviewSessionKey(school.id, user.id),
     };
 }
-
 export function ReviewPage(view: View) {
-    const { data, error, isLoading, mutate } = useSWR(
-        "registration-review-scope",
-        loadScope,
-    );
-    if (error || isLoading)
+    const scope = useSWR(["registration-review-scope", useId()], loadScope, {
+        revalidateOnMount: true,
+        dedupingInterval: 0,
+    });
+    if (scope.error || scope.isLoading || (scope.isValidating && !scope.data))
         return (
             <ListPage title="Đăng ký xe">
-                {error ? (
+                {scope.error ? (
                     <>
-                        <ErrorNotice error={error} />
-                        <Button variant="outline" onClick={() => void mutate()}>
+                        <ErrorNotice error={scope.error} />
+                        <Button
+                            variant="outline"
+                            onClick={() => void scope.mutate()}
+                        >
                             Thử lại
                         </Button>
                     </>
@@ -69,114 +55,96 @@ export function ReviewPage(view: View) {
                 )}
             </ListPage>
         );
-    if (!data)
+    if (!scope.data)
         return (
             <ListPage title="Đăng ký xe">
-                <p>Chức năng dành cho quản trị trường demo.</p>
+                <p>Chức năng dành cho quản trị trường.</p>
             </ListPage>
         );
-    return (
-        <ReviewWorkspace
-            key={data.sessionKey + ":" + (view.id ?? view.initialStatus)}
-            view={view}
-            scope={data}
+    const key = scope.data.schoolId + ":" + scope.data.accountId;
+    return view.id === undefined ? (
+        <ReviewList
+            key={key + view.initialStatus}
+            scope={scope.data}
+            initialStatus={view.initialStatus}
         />
+    ) : (
+        <ReviewDetail key={key + view.id} id={view.id} scope={scope.data} />
     );
 }
 
-function ReviewWorkspace({
-    view,
-    scope,
-}: {
-    view: View;
-    scope: NonNullable<Awaited<ReturnType<typeof loadScope>>>;
-}) {
-    const { sessionKey, reviewer, schoolId, timezone } = scope;
-    const [session, setSession] = useState(() => readReviewSession(sessionKey));
-    const queue = reviewQueue(session);
-    if (view.id === undefined)
+function ReviewDetail({ id, scope }: { id: string; scope: ReviewScope }) {
+    const { mutate } = useSWRConfig();
+    const registration = useSWR(
+        ["service-registration", scope.schoolId, scope.accountId, id],
+        () => registrationApi.get(id),
+    );
+    const draftKey = reviewDraftKey(scope.schoolId, scope.accountId, id);
+    const [draft, setDraft] = useState(() => readReviewDraft(draftKey));
+    if (!registration.data)
         return (
-            <ReviewList
-                registrations={queue}
-                initialStatus={view.initialStatus}
-                timezone={timezone}
-            />
-        );
-    const id = view.id;
-    const row = queue.find((registration) => registration.id === id);
-    if (!row)
-        return (
-            <ListPage title="Không tìm thấy đăng ký">
-                <Button variant="outline" asChild>
-                    <Link href={registrationListPath}>
-                        Về danh sách đăng ký
-                    </Link>
-                </Button>
+            <ListPage title="Chi tiết đăng ký">
+                {registration.error ? (
+                    <>
+                        <ErrorNotice error={registration.error} />
+                        <Button
+                            variant="outline"
+                            onClick={() => void registration.mutate()}
+                        >
+                            Thử lại
+                        </Button>
+                    </>
+                ) : (
+                    <p role="status">Đang tải đăng ký xe…</p>
+                )}
             </ListPage>
         );
-
-    function update(
-        transform: (
-            latest: ReviewSession,
-            registration: ReviewRegistration,
-            registrations: ReviewRegistration[],
-        ) => ReviewSession,
-    ) {
-        const latest = readReviewSession(sessionKey);
-        const registrations = reviewQueue(latest);
-        const current = registrations.find(
-            (registration) => registration.id === id,
-        );
-        if (!current || current.status !== "PENDING") {
-            setSession(latest);
-            throw new ReviewError("Đăng ký đã được xử lý.");
+    const row = registration.data;
+    async function decide(decision: Decision) {
+        try {
+            const result =
+                decision.kind === "reject"
+                    ? await registrationApi.reject(id, {
+                          reviewNote: decision.reason,
+                      })
+                    : await registrationApi.approve(id, {
+                          assignments: approvalAssignments(
+                              row,
+                              draft,
+                              decision.stops,
+                          ),
+                      });
+            saveReviewDraft(draftKey, null);
+            setDraft({});
+            await registration.mutate(result, { revalidate: false });
+            void mutate(
+                (key) =>
+                    Array.isArray(key) &&
+                    key[0] === "service-registrations" &&
+                    key[1] === scope.schoolId &&
+                    key[2] === scope.accountId,
+                undefined,
+                { revalidate: true },
+            ).catch(() => undefined);
+        } catch (error) {
+            // Reconcile a concurrent review or a lost response with server state.
+            void registration.mutate().catch(() => undefined);
+            throw error;
         }
-        const next = transform(latest, current, registrations);
-        window.sessionStorage.setItem(sessionKey, JSON.stringify(next));
-        setSession(next);
     }
-
     return (
         <ReviewDetails
             registration={row}
-            registrations={queue}
-            schoolId={schoolId}
-            timezone={timezone}
-            draft={session.drafts[id] ?? {}}
-            onAssign={(days, pointId) =>
-                update((latest) => ({
-                    ...latest,
-                    drafts: {
-                        ...latest.drafts,
-                        [id]: assignDays(
-                            latest.drafts[id] ?? {},
-                            days,
-                            pointId,
-                        ),
-                    },
-                }))
-            }
-            onDecision={(decision) =>
-                update((latest, current, registrations) => {
-                    const result = finishReview(
-                        current,
-                        decision.kind === "reject"
-                            ? decision
-                            : {
-                                  ...decision,
-                                  draft: latest.drafts[id] ?? {},
-                                  registrations,
-                              },
-                        { reviewer, reviewedAt: new Date().toISOString() },
-                    );
-                    const drafts = { ...latest.drafts };
-                    delete drafts[id];
-                    return {
-                        drafts,
-                        results: { ...latest.results, [id]: result },
-                    };
-                })
-            }
+            registrations={[]}
+            draft={draft}
+            schoolId={scope.schoolId}
+            timezone={scope.timezone}
+            onAssign={(days, pointId) => {
+                const next = assignDays(draft, days, pointId);
+                setDraft(next);
+                saveReviewDraft(draftKey, next);
+            }}
+            onDecision={decide}
         />
     );
 }

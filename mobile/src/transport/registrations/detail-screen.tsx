@@ -1,10 +1,13 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { registrationErrorMessage } from './api';
+import type { RegistrationSession } from './session';
 
 import { AppText } from '@/components/app-text';
 import { Stack } from '@/components/stack';
-import { Alert, Button, Card, EmptyState } from '@/components/ui';
+import { Alert, Card } from '@/components/ui';
 
-import type { Registration } from '../../../../fixtures/transport/contract';
+import type { Registration } from './contracts';
 import { groupRegistrationStops } from './detail-days';
 import { directionLabels, formatCivilDate, serviceDirections } from './draft';
 import { useRegistrationSession } from './registration-provider';
@@ -22,29 +25,60 @@ function returnToList() {
 export function RegistrationDetailScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const state = useRegistrationSession();
-  const registration =
-    state && 'ready' in state && typeof id === 'string'
-      ? state.ready.find(id)
-      : undefined;
-
+  if (state?.ready && typeof id === 'string')
+    return <RegistrationDetail key={id} session={state.ready} id={id} />;
   return (
     <RegistrationPage title="Chi tiết đăng ký" onBack={returnToList}>
-      {registration ? (
-        <Detail registration={registration} />
-      ) : state && 'ready' in state ? (
-        <Card>
-          <EmptyState
-            title="Không tìm thấy đăng ký"
-            description="Mở danh sách để xem các đăng ký của bạn."
-            action={
-              <Button variant="secondary" onPress={returnToList}>
-                Về danh sách
-              </Button>
-            }
-          />
-        </Card>
+      <RegistrationLoadState error={state?.error} onRetry={state?.retry} />
+    </RegistrationPage>
+  );
+}
+
+function RegistrationDetail({
+  session,
+  id,
+}: {
+  session: RegistrationSession;
+  id: string;
+}) {
+  const [result, setResult] = useState<{
+    key?: string;
+    data?: Registration;
+    error?: string;
+  }>({});
+  const [attempt, setAttempt] = useState(0);
+  const requestKey = id + ':' + attempt;
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setResult({ key: requestKey });
+      void session.get(id).then(
+        (data) => {
+          if (active) setResult({ key: requestKey, data });
+        },
+        (error) => {
+          if (active)
+            setResult({
+              key: requestKey,
+              error: registrationErrorMessage(error),
+            });
+        },
+      );
+      return () => {
+        active = false;
+      };
+    }, [id, requestKey, session]),
+  );
+  const current = result.key === requestKey ? result : undefined;
+  return (
+    <RegistrationPage title="Chi tiết đăng ký" onBack={returnToList}>
+      {current?.data ? (
+        <Detail registration={current.data} />
       ) : (
-        <RegistrationLoadState error={state?.error} />
+        <RegistrationLoadState
+          error={current?.error}
+          onRetry={() => setAttempt((value) => value + 1)}
+        />
       )}
     </RegistrationPage>
   );
@@ -63,7 +97,7 @@ function Detail({ registration }: { registration: Registration }) {
             <RegistrationStatus status={registration.status} />
           </Stack>
           <AppText variant="compact" tone="muted">
-            {[registration.student.code, direction].filter(Boolean).join(' · ')}
+            {[registration.student.code, direction].filter(Boolean).join(', ')}
           </AppText>
           {period ? <AppText variant="compact">{period}</AppText> : null}
         </Stack>

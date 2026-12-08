@@ -12,10 +12,10 @@ import {
 import { AppText } from '@/components/app-text';
 import { Screen } from '@/components/screen';
 import { Stack } from '@/components/stack';
-import { Alert, StatusBadge } from '@/components/ui';
+import { Alert, Button, StatusBadge } from '@/components/ui';
 import { colors, radius, spacing, theme } from '@/constants/theme';
 
-import type { Registration } from '../../../../fixtures/transport/contract';
+import type { Registration } from './contracts';
 import { directionLabels, formatCivilDate, serviceDirections } from './draft';
 
 export function RegistrationPage({
@@ -80,11 +80,24 @@ export function RegistrationPage({
   );
 }
 
-export function RegistrationLoadState({ error }: { error?: string }) {
+export function RegistrationLoadState({
+  error,
+  onRetry,
+}: {
+  error?: string;
+  onRetry?: () => void;
+}) {
   return error ? (
-    <Alert severity="danger" title="Chưa tải được dữ liệu">
-      {error}
-    </Alert>
+    <Stack gap="sm">
+      <Alert severity="danger" title="Chưa tải được dữ liệu">
+        {error}
+      </Alert>
+      {onRetry ? (
+        <Button variant="secondary" onPress={onRetry}>
+          Thử lại
+        </Button>
+      ) : null}
+    </Stack>
   ) : (
     <Stack direction="row" gap="sm" align="center">
       <ActivityIndicator color={colors.primary} />

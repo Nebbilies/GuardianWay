@@ -1,5 +1,10 @@
-import { Link, router, useLocalSearchParams } from 'expo-router';
-import { useSyncExternalStore } from 'react';
+import {
+  Link,
+  router,
+  useFocusEffect,
+  useLocalSearchParams,
+} from 'expo-router';
+import { useCallback, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
 import { AppText } from '@/components/app-text';
@@ -21,29 +26,36 @@ export function RegistrationListScreen() {
   return (
     <RegistrationPage
       title="Đăng ký xe"
-      schoolName={state && 'ready' in state ? state.ready.schoolName : null}
+      schoolName={state?.ready ? state.ready.schoolName : null}
       tabbed
     >
-      {state && 'ready' in state ? (
+      {state?.ready ? (
         <RegistrationList session={state.ready} />
       ) : (
-        <RegistrationLoadState error={state?.error} />
+        <RegistrationLoadState error={state?.error} onRetry={state?.retry} />
       )}
     </RegistrationPage>
   );
 }
 
 function RegistrationList({ session }: { session: RegistrationSession }) {
-  const rows = useSyncExternalStore(
+  const {
+    registrations: rows,
+    refreshing,
+    error,
+  } = useSyncExternalStore(
     session.subscribe,
     session.getSnapshot,
     session.getSnapshot,
   );
+  useFocusEffect(
+    useCallback(() => {
+      void session.refresh();
+    }, [session]),
+  );
   const { submitted } = useLocalSearchParams<{ submitted?: string }>();
   const justSubmitted =
-    typeof submitted === 'string' &&
-    submitted.startsWith('local-') &&
-    session.find(submitted);
+    typeof submitted === 'string' && session.find(submitted);
 
   return (
     <>
@@ -52,7 +64,23 @@ function RegistrationList({ session }: { session: RegistrationSession }) {
           Bạn có thể theo dõi kết quả trong danh sách.
         </Alert>
       ) : null}
-      <Button fullWidth onPress={() => router.push('/registrations/new')}>
+      {error ? (
+        <Alert severity="danger" title="Chưa cập nhật được đăng ký">
+          {error}
+        </Alert>
+      ) : null}
+      <Button
+        variant="secondary"
+        loading={refreshing}
+        onPress={() => void session.refresh()}
+      >
+        Tải lại
+      </Button>
+      <Button
+        fullWidth
+        disabled={!session.students.length || !!error}
+        onPress={() => router.push('/registrations/new')}
+      >
         Tạo đăng ký
       </Button>
       {rows.length ? (
@@ -95,7 +123,7 @@ function RegistrationList({ session }: { session: RegistrationSession }) {
                           <RegistrationStatus status={row.status} />
                         </Stack>
                         <AppText variant="compact" tone="muted">
-                          {[period, direction].filter(Boolean).join(' · ')}
+                          {[period, direction].filter(Boolean).join(', ')}
                         </AppText>
                       </Stack>
                       <AppText tone="muted" accessible={false}>

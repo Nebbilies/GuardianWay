@@ -1,6 +1,14 @@
 import { createRequire } from 'node:module';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authApi } from '../../src/auth/auth-api';
+import { createRegistrationApi } from '../../src/transport/registrations/api';
+import {
+  decodeLinkedStudents,
+  decodeServicePoints,
+  decodeRegistration,
+  decodeRegistrationPage,
+  type RegistrationInput,
+} from '../../src/transport/registrations/contracts';
 import {
   decodeAuthSession,
   decodeCurrentUser,
@@ -9,23 +17,18 @@ import {
 } from '../../src/auth/auth-contract';
 type Case = {
   id: string;
-  request: { path: string; method: string; body?: Record<string, string> };
+  request: { path: string; method: string; body?: Record<string, unknown> };
   response: { status: number; body: unknown };
 };
 const requireFromTest = createRequire(import.meta.url);
-const { loadCases, consumed } = requireFromTest(
+const { loadCases, consumed, clientCases } = requireFromTest(
   '../../../scripts/contract-cases.cjs',
 ) as {
   loadCases: () => { cases: Case[] };
+  clientCases: (app: string) => string[];
   consumed: (app: string, ids: string[]) => void;
 };
-const ids = [
-  'auth.mobile.login',
-  'auth.mobile.refresh',
-  'auth.mobile.logout',
-  'auth.me',
-  'problem.credentials',
-];
+const ids = clientCases('mobile');
 const records = loadCases().cases.filter((record) => ids.includes(record.id));
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -48,20 +51,61 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
     );
     vi.stubGlobal('fetch', fetch);
     let result: unknown, expected: unknown;
+    const registrations = createRegistrationApi((path, init = {}) =>
+      globalThis.fetch('http://provider.test' + path, init),
+    );
     switch (record.id) {
+      case 'registrations.parent.students':
+        result = await registrations.students();
+        expected = decodeLinkedStudents(record.response.body);
+        break;
+      case 'registrations.parent.points':
+        result = await registrations.servicePoints();
+        expected = decodeServicePoints(record.response.body);
+        break;
+      case 'registrations.list':
+        result = await registrations.list();
+        expected = decodeRegistrationPage(record.response.body);
+        break;
+      case 'registrations.detail':
+      case 'registrations.parent.reviewed':
+        result = await registrations.get(record.request.path.split('/')[3]!);
+        expected = decodeRegistration(record.response.body);
+        break;
+      case 'registrations.parent.submit':
+      case 'registrations.parent.address-submit':
+        result = await registrations.submit(
+          record.request.body as RegistrationInput,
+        );
+        expected = decodeRegistration(record.response.body);
+        break;
+      case 'registrations.parent.forbidden':
+        result = await registrations
+          .submit(record.request.body as RegistrationInput)
+          .catch((error) => error);
+        expect(result).toMatchObject({
+          status: 403,
+          code: 'AUTHORIZATION_ERROR',
+        });
+        expected = result;
+        break;
       case 'auth.mobile.login':
         result = await authApi.login(
-          record.request.body!.email!,
-          record.request.body!.password!,
+          String(record.request.body!.email),
+          String(record.request.body!.password),
         );
         expected = decodeAuthSession(record.response.body);
         break;
       case 'auth.mobile.refresh':
-        result = await authApi.refresh(record.request.body!.refreshToken!);
+        result = await authApi.refresh(
+          String(record.request.body!.refreshToken),
+        );
         expected = decodeAuthSession(record.response.body);
         break;
       case 'auth.mobile.logout':
-        result = await authApi.logout(record.request.body!.refreshToken!);
+        result = await authApi.logout(
+          String(record.request.body!.refreshToken),
+        );
         expected = decodeLogout(record.response.body);
         break;
       case 'auth.me':
@@ -72,7 +116,9 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
     expect(result).toEqual(expected);
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(new URL(url).pathname).toBe(record.request.path);
+    expect(new URL(url).pathname + new URL(url).search).toBe(
+      record.request.path,
+    );
     expect(init.method ?? 'GET').toBe(record.request.method);
     expect(init.body ? JSON.parse(String(init.body)) : undefined).toEqual(
       record.request.body,
