@@ -11,15 +11,16 @@ export function createApiClient({
   fetchImpl = fetch,
 }: ApiClientOptions) {
   return async function apiRequest(path: string, init: RequestInit = {}) {
-    const { accessToken, user, status } = store.getState();
+    const { accessToken, user, status, sessionGeneration } = store.getState();
     if (!accessToken || !user || status !== 'signedIn') {
       throw new HttpError(401, 'Phiên đăng nhập không hợp lệ');
     }
 
-    const assertAccount = () => {
+    const assertSession = () => {
       const current = store.getState();
       if (
         current.status !== 'signedIn' ||
+        current.sessionGeneration !== sessionGeneration ||
         current.user?.id !== user.id ||
         current.user.schoolId !== user.schoolId ||
         current.user.role !== user.role
@@ -29,7 +30,7 @@ export function createApiClient({
       return current;
     };
     const send = (token: string) => {
-      if (assertAccount().accessToken !== token) {
+      if (assertSession().accessToken !== token) {
         throw new HttpError(401, 'Phiên đăng nhập không hợp lệ');
       }
       const headers = new Headers(init.headers);
@@ -38,7 +39,7 @@ export function createApiClient({
     };
 
     const response = await send(accessToken);
-    assertAccount();
+    assertSession();
     if (response.status !== 401) {
       return response;
     }
@@ -47,20 +48,20 @@ export function createApiClient({
       const refreshedAccessToken = await store
         .getState()
         .refreshAccessToken(accessToken);
-      assertAccount();
+      assertSession();
       if (!refreshedAccessToken) {
         await store.getState().signOut();
         return response;
       }
 
       const retryResponse = await send(refreshedAccessToken);
-      assertAccount();
+      assertSession();
       if (retryResponse.status === 401) {
         await store.getState().signOut();
       }
       return retryResponse;
     } catch (error) {
-      assertAccount();
+      assertSession();
       if (error instanceof HttpError && error.status === 401) {
         return response;
       }

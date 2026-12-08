@@ -135,6 +135,28 @@ describe('auth store', () => {
     expect(store.getState().status).toBe('signedIn');
   });
 
+  it('does not apply a stale restoration result over a later login', async () => {
+    const { api, storage, store } = setup();
+    storage.getRefreshToken.mockResolvedValue('refresh-old');
+    api.refresh.mockResolvedValue(makeSession('PARENT', 'restored'));
+    const me = deferred<{ user: ReturnType<typeof makeSession>['user'] }>();
+    api.me.mockReturnValue(me.promise);
+    const restore = store.getState().restoreSession();
+    await vi.waitFor(() => expect(api.me).toHaveBeenCalledOnce());
+    const next = makeSession('PARENT', 'new-login');
+    next.user.id = 'user-2';
+    api.login.mockResolvedValue(next);
+    await store.getState().signIn('other@example.com', 'password');
+    me.resolve({ user: makeSession('PARENT', 'restored').user });
+    await restore;
+    expect(store.getState()).toMatchObject({
+      status: 'signedIn',
+      user: { id: 'user-2' },
+      accessToken: 'access-new-login',
+      refreshToken: 'refresh-new-login',
+    });
+  });
+
   it('revokes and rejects roles outside driver and parent', async () => {
     const { api, storage, store } = setup();
     api.login.mockResolvedValue(makeSession('ADMIN', 'admin'));

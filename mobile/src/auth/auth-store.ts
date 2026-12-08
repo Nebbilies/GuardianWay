@@ -57,7 +57,7 @@ function isUnauthorized(error: unknown) {
 }
 
 export function createAuthStore({ api, storage }: AuthStoreDependencies) {
-  const refreshRequests = new Map<string, Promise<string | null>>();
+  const refreshRequests = new Map<number, Promise<string | null>>();
   // Keep secure storage writes and in-memory session changes in the same order.
   let sessionUpdate: Promise<unknown> = Promise.resolve();
   function updateSession<T>(change: () => Promise<T>) {
@@ -101,12 +101,12 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
 
     const applySession = (
       session: AuthSessionResponse,
-      expectedRefreshToken?: string,
+      expectedGeneration?: number,
     ) =>
       updateSession(async () => {
         if (
-          expectedRefreshToken !== undefined &&
-          get().refreshToken !== expectedRefreshToken
+          expectedGeneration !== undefined &&
+          get().sessionGeneration !== expectedGeneration
         )
           return null;
         if (!isSupportedRole(session.user)) {
@@ -125,10 +125,13 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
           throw error;
         }
         set({
-          status: get().status === 'restoring' ? 'restoring' : 'signedIn',
+          status:
+            expectedGeneration !== undefined && get().status === 'restoring'
+              ? 'restoring'
+              : 'signedIn',
           sessionGeneration:
             get().sessionGeneration +
-            (expectedRefreshToken === undefined ? 1 : 0),
+            (expectedGeneration === undefined ? 1 : 0),
           user: session.user,
           accessToken: session.session.accessToken,
           refreshToken: session.session.refreshToken,
@@ -152,38 +155,43 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
       ) {
         throw new HttpError(401, 'Phiên đăng nhập không hợp lệ');
       }
-      return applySession(session, current.refreshToken);
+      return applySession(session, current.sessionGeneration);
     };
 
     return {
       ...initialState,
 
       async restoreSession() {
+        const generation = get().sessionGeneration;
         set({ status: 'restoring', restoreError: null });
         try {
           const storedRefreshToken = await storage.getRefreshToken();
+          if (get().sessionGeneration !== generation) return;
           if (!storedRefreshToken) {
-            resetSession();
+            await clearStoredSession(generation);
             return;
           }
 
           set({ refreshToken: storedRefreshToken });
           const accessToken = await get().refreshAccessToken();
+          if (get().sessionGeneration !== generation) return;
           if (!accessToken) {
-            resetSession();
+            await clearStoredSession(generation);
             return;
           }
 
           const { user } = await api.me(accessToken);
+          if (get().sessionGeneration !== generation) return;
           if (!isSupportedRole(user)) {
-            await clearStoredSession(get().sessionGeneration);
+            await clearStoredSession(generation);
             return;
           }
           set({ user, status: 'signedIn', restoreError: null });
         } catch (error) {
+          if (get().sessionGeneration !== generation) return;
           if (isUnauthorized(error) || error instanceof UnsupportedRoleError) {
             if (get().status !== 'signedOut' || get().refreshToken !== null) {
-              await clearStoredSession(get().sessionGeneration);
+              await clearStoredSession(generation);
             }
             return;
           }
@@ -222,12 +230,12 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
           return accessToken;
         }
         if (!refreshToken) return null;
-        let request = refreshRequests.get(refreshToken);
+        let request = refreshRequests.get(sessionGeneration);
         if (!request) {
           request = refresh().finally(() => {
-            refreshRequests.delete(refreshToken);
+            refreshRequests.delete(sessionGeneration);
           });
-          refreshRequests.set(refreshToken, request);
+          refreshRequests.set(sessionGeneration, request);
         }
         try {
           return await request;

@@ -109,6 +109,24 @@ describe('authenticated API client', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
+  it('retries a delayed 401 after rotation within the initiating login', async () => {
+    const delayed = deferred<Response>();
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce(response(200));
+    const { api, client, store } = setup(fetchImpl);
+    await store.getState().signIn('parent@example.com', 'password');
+    const request = client('/api/service-registrations');
+    await store.getState().refreshAccessToken('access-old');
+    delayed.resolve(response(401));
+    await expect(request).resolves.toMatchObject({ status: 200 });
+    expect(api.refresh).toHaveBeenCalledOnce();
+    expect(
+      new Headers(fetchImpl.mock.calls[1][1]?.headers).get('Authorization'),
+    ).toBe('Bearer access-new');
+  });
+
   it('does not retry the original request more than once', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -129,6 +147,7 @@ describe('authenticated API client', () => {
   it.each([
     ['another account', 'user-2', 'school-1'],
     ['another school', 'user-1', 'school-2'],
+    ['another login for the same account', 'user-1', 'school-1'],
   ])(
     'does not retry a delayed 401 after switching to %s',
     async (_, id, schoolId) => {
@@ -153,24 +172,27 @@ describe('authenticated API client', () => {
     },
   );
 
-  it('discards an old refresh result without replacing or signing out the new account', async () => {
-    const pendingRefresh = deferred<ReturnType<typeof makeSession>>();
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response(401));
-    const { api, client, store, storage } = setup(fetchImpl);
-    await store.getState().signIn('parent@example.com', 'password');
-    api.refresh.mockReturnValue(pendingRefresh.promise);
-    const request = client('/api/service-registrations', { method: 'POST' });
-    await vi.waitFor(() => expect(api.refresh).toHaveBeenCalledOnce());
-    api.login.mockResolvedValue(makeSession('access-b', 'refresh-b', 'user-2'));
-    await store.getState().signIn('other@example.com', 'password');
-    pendingRefresh.resolve(makeSession('access-a-new', 'refresh-a-new'));
+  it.each(['user-1', 'user-2'])(
+    'discards an old refresh result without replacing or signing out a new login for %s',
+    async (userId) => {
+      const pendingRefresh = deferred<ReturnType<typeof makeSession>>();
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(response(401));
+      const { api, client, store, storage } = setup(fetchImpl);
+      await store.getState().signIn('parent@example.com', 'password');
+      api.refresh.mockReturnValue(pendingRefresh.promise);
+      const request = client('/api/service-registrations', { method: 'POST' });
+      await vi.waitFor(() => expect(api.refresh).toHaveBeenCalledOnce());
+      api.login.mockResolvedValue(makeSession('access-b', 'refresh-b', userId));
+      await store.getState().signIn('other@example.com', 'password');
+      pendingRefresh.resolve(makeSession('access-a-new', 'refresh-a-new'));
 
-    await expect(request).rejects.toMatchObject({ status: 401 });
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(store.getState().accessToken).toBe('access-b');
-    expect(storage.setRefreshToken).toHaveBeenLastCalledWith('refresh-b');
-    expect(api.logout).not.toHaveBeenCalled();
-  });
+      await expect(request).rejects.toMatchObject({ status: 401 });
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(store.getState().accessToken).toBe('access-b');
+      expect(storage.setRefreshToken).toHaveBeenLastCalledWith('refresh-b');
+      expect(api.logout).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not sign out the new account when the initiating refresh is rejected', async () => {
     let rejectRefresh!: (error: unknown) => void;
