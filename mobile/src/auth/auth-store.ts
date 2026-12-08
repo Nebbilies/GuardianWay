@@ -14,6 +14,7 @@ type AuthApi = typeof authApi;
 
 type AuthState = {
   status: SessionStatus;
+  sessionGeneration: number;
   user: AuthUser | null;
   accessToken: string | null;
   refreshToken: string | null;
@@ -35,6 +36,7 @@ export class UnsupportedRoleError extends Error {
 
 const initialState = {
   status: 'restoring' as SessionStatus,
+  sessionGeneration: 0,
   user: null,
   accessToken: null,
   refreshToken: null,
@@ -65,7 +67,12 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
   }
 
   return create<AuthState>((set, get) => {
-    const resetSession = () => set({ ...initialState, status: 'signedOut' });
+    const resetSession = () =>
+      set({
+        ...initialState,
+        status: 'signedOut',
+        sessionGeneration: get().sessionGeneration + 1,
+      });
 
     const clearSession = async () => {
       try {
@@ -74,13 +81,9 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
         resetSession();
       }
     };
-    const clearStoredSession = (expectedRefreshToken?: string) =>
+    const clearStoredSession = (expectedGeneration: number) =>
       updateSession(async () => {
-        if (
-          expectedRefreshToken !== undefined &&
-          get().refreshToken !== expectedRefreshToken
-        )
-          return;
+        if (get().sessionGeneration !== expectedGeneration) return;
         await clearSession();
       });
 
@@ -123,6 +126,9 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
         }
         set({
           status: get().status === 'restoring' ? 'restoring' : 'signedIn',
+          sessionGeneration:
+            get().sessionGeneration +
+            (expectedRefreshToken === undefined ? 1 : 0),
           user: session.user,
           accessToken: session.session.accessToken,
           refreshToken: session.session.refreshToken,
@@ -170,14 +176,14 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
 
           const { user } = await api.me(accessToken);
           if (!isSupportedRole(user)) {
-            await clearStoredSession();
+            await clearStoredSession(get().sessionGeneration);
             return;
           }
           set({ user, status: 'signedIn', restoreError: null });
         } catch (error) {
           if (isUnauthorized(error) || error instanceof UnsupportedRoleError) {
             if (get().status !== 'signedOut' || get().refreshToken !== null) {
-              await clearStoredSession();
+              await clearStoredSession(get().sessionGeneration);
             }
             return;
           }
@@ -196,18 +202,18 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
       },
 
       async signOut() {
-        const refreshToken = get().refreshToken;
+        const { refreshToken, sessionGeneration } = get();
         const revocation = refreshToken
           ? api.logout(refreshToken).catch(() => undefined)
           : Promise.resolve();
-        await clearStoredSession(refreshToken ?? undefined);
+        await clearStoredSession(sessionGeneration);
         if (refreshToken) {
           await revocation;
         }
       },
 
       async refreshAccessToken(rejectedAccessToken) {
-        const { accessToken, refreshToken } = get();
+        const { accessToken, refreshToken, sessionGeneration } = get();
         if (
           rejectedAccessToken &&
           accessToken &&
@@ -227,7 +233,7 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
           return await request;
         } catch (error) {
           if (isUnauthorized(error)) {
-            await clearStoredSession(refreshToken);
+            await clearStoredSession(sessionGeneration);
           }
           throw error;
         }

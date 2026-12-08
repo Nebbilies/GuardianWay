@@ -52,6 +52,12 @@ function setup() {
   return { api, storage, store };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((ready) => (resolve = ready));
+  return { promise, resolve };
+}
+
 describe('auth store', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -244,6 +250,77 @@ describe('auth store', () => {
       refreshToken: 'refresh-other',
     });
     expect(storage.setRefreshToken).toHaveBeenLastCalledWith('refresh-other');
+  });
+
+  it('changes the login generation on login and logout but keeps it during token rotation', async () => {
+    const { api, store } = setup();
+    const initialGeneration = store.getState().sessionGeneration;
+    api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+    await store.getState().signIn('guardian@example.com', 'password');
+    const loginGeneration = store.getState().sessionGeneration;
+    expect(loginGeneration).not.toBe(initialGeneration);
+    api.refresh.mockResolvedValue(makeSession('PARENT', 'rotated'));
+    await store.getState().refreshAccessToken('access-login');
+    expect(store.getState().sessionGeneration).toBe(loginGeneration);
+    await store.getState().signOut();
+    const logoutGeneration = store.getState().sessionGeneration;
+    expect(logoutGeneration).not.toBe(loginGeneration);
+    await store.getState().signIn('guardian@example.com', 'password');
+    expect(store.getState().sessionGeneration).not.toBe(logoutGeneration);
+    expect(store.getState().sessionGeneration).not.toBe(loginGeneration);
+  });
+
+  it('clears a login when its refresh token rotates while logout is queued', async () => {
+    const { api, storage, store } = setup();
+    api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+    await store.getState().signIn('guardian@example.com', 'password');
+    const write = deferred<void>();
+    storage.setRefreshToken.mockImplementation((token) =>
+      token === 'refresh-rotated' ? write.promise : Promise.resolve(),
+    );
+    api.refresh.mockResolvedValue(makeSession('PARENT', 'rotated'));
+    const refresh = store.getState().refreshAccessToken('access-login');
+    await vi.waitFor(() =>
+      expect(storage.setRefreshToken).toHaveBeenCalledWith('refresh-rotated'),
+    );
+    const logout = store.getState().signOut();
+    write.resolve();
+    await Promise.all([refresh, logout]);
+    expect(store.getState()).toMatchObject({
+      status: 'signedOut',
+      accessToken: null,
+      refreshToken: null,
+      user: null,
+    });
+    expect(storage.clearRefreshToken).toHaveBeenCalledOnce();
+  });
+
+  it('does not clear an independent later login when an old logout reaches the queue', async () => {
+    const { api, storage, store } = setup();
+    api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+    await store.getState().signIn('guardian@example.com', 'password');
+    const write = deferred<void>();
+    storage.setRefreshToken.mockImplementation((token) =>
+      token === 'refresh-rotated' ? write.promise : Promise.resolve(),
+    );
+    api.refresh.mockResolvedValue(makeSession('PARENT', 'rotated'));
+    const refresh = store.getState().refreshAccessToken('access-login');
+    await vi.waitFor(() =>
+      expect(storage.setRefreshToken).toHaveBeenCalledWith('refresh-rotated'),
+    );
+    api.login.mockResolvedValue(makeSession('PARENT', 'next-login'));
+    const login = store.getState().signIn('guardian@example.com', 'password');
+    await Promise.resolve();
+    const logout = store.getState().signOut();
+    write.resolve();
+    await Promise.all([refresh, login, logout]);
+    expect(store.getState()).toMatchObject({
+      status: 'signedIn',
+      accessToken: 'access-next-login',
+      refreshToken: 'refresh-next-login',
+    });
+    expect(storage.clearRefreshToken).not.toHaveBeenCalled();
+    expect(api.logout).not.toHaveBeenCalledWith('refresh-next-login');
   });
 });
 
