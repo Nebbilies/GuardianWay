@@ -8,7 +8,7 @@ export const directionLabels: Record<Direction, string> = {
 export const serviceDirections = ['PICKUP', 'DROPOFF'] as const;
 
 const millisecondsPerDay = 86_400_000;
-const maxDemoDayDirectionRows = 1000;
+const maxRegistrationDayDirectionRows = 1000;
 
 type RequestedPoint = { stopId: string; address: string };
 
@@ -100,9 +100,14 @@ export function prepareDraft(
   }
   if (!directions.length) errors.directions = 'Chọn ít nhất một chiều.';
   for (const direction of directions) {
-    if (!draft.points[direction].stopId) {
+    const point = draft.points[direction];
+    if (!point.stopId && !point.address.trim()) {
       errors[direction] =
-        direction === 'PICKUP' ? 'Chọn điểm đón.' : 'Chọn điểm trả.';
+        direction === 'PICKUP'
+          ? 'Chọn điểm hoặc nhập địa chỉ đón.'
+          : 'Chọn điểm hoặc nhập địa chỉ trả.';
+    } else if (point.address.trim().length > 500) {
+      errors[direction] = 'Địa chỉ chỉ được tối đa 500 ký tự.';
     }
   }
   if (!start || !end || Object.keys(errors).length)
@@ -116,7 +121,7 @@ export function prepareDraft(
       errors: { period: 'Khoảng ngày không có ngày đi xe đã chọn.' },
     };
   }
-  if (rowCount > maxDemoDayDirectionRows) {
+  if (rowCount > maxRegistrationDayDirectionRows) {
     return {
       ok: false,
       errors: {

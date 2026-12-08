@@ -11,6 +11,16 @@ function day(
 }
 
 describe('registration detail dates', () => {
+  it('keeps distinct requested addresses visible when no stop was selected', () => {
+    const days = [
+      { ...day('2026-11-23', 'PICKUP'), requestedAddress: '12 Đường Bến' },
+      { ...day('2026-11-24', 'PICKUP'), requestedAddress: '18 Đường Bến' },
+    ];
+    expect(groupRegistrationStops(days, 'PICKUP', 2)).toMatchObject([
+      { requested: '12 Đường Bến', displayDates: ['2026-11-23'] },
+      { requested: '18 Đường Bến', displayDates: ['2026-11-24'] },
+    ]);
+  });
   it('shows separate dates when each direction has one stop group on different days', () => {
     const days = [day('2026-11-23', 'PICKUP'), day('2026-11-24', 'DROPOFF')];
 
