@@ -332,7 +332,7 @@ describe('auth store', () => {
     expect(api.logout).toHaveBeenCalledWith('refresh-rotated');
   });
 
-  it('does not clear an independent later login when an old logout reaches the queue', async () => {
+  it('revokes the old logout token without clearing an independent later login', async () => {
     const { api, storage, store } = setup();
     api.login.mockResolvedValue(makeSession('PARENT', 'login'));
     await store.getState().signIn('guardian@example.com', 'password');
@@ -357,7 +357,12 @@ describe('auth store', () => {
       refreshToken: 'refresh-next-login',
     });
     expect(storage.clearRefreshToken).not.toHaveBeenCalled();
+    expect(api.logout).toHaveBeenCalledWith('refresh-login');
+    expect(api.logout).toHaveBeenCalledOnce();
     expect(api.logout).not.toHaveBeenCalledWith('refresh-next-login');
+    expect(storage.setRefreshToken).toHaveBeenLastCalledWith(
+      'refresh-next-login',
+    );
   });
 
   it.each(['unsupported role', 'secure storage failure'])(

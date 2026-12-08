@@ -90,8 +90,11 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
         resetSession();
       }
     };
-    const clearStoredSession = async (expectedGeneration: number) => {
-      let refreshToken: string | null = null;
+    const clearStoredSession = async (
+      expectedGeneration: number,
+      initialRefreshToken: string | null = null,
+    ) => {
+      let refreshToken = initialRefreshToken;
       try {
         await updateSession(async () => {
           if (get().sessionGeneration !== expectedGeneration) return;
@@ -216,8 +219,8 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
       },
 
       async signOut() {
-        const generation = get().sessionGeneration;
-        await clearStoredSession(generation);
+        const { sessionGeneration, refreshToken } = get();
+        await clearStoredSession(sessionGeneration, refreshToken);
       },
 
       async refreshAccessToken(rejectedAccessToken) {
