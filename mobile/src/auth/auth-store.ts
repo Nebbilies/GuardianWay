@@ -55,18 +55,34 @@ function isUnauthorized(error: unknown) {
 }
 
 export function createAuthStore({ api, storage }: AuthStoreDependencies) {
-  let refreshRequest: Promise<string | null> | null = null;
+  const refreshRequests = new Map<string, Promise<string | null>>();
+  // Keep secure storage writes and in-memory session changes in the same order.
+  let sessionUpdate: Promise<unknown> = Promise.resolve();
+  function updateSession<T>(change: () => Promise<T>) {
+    const pending = sessionUpdate.then(change, change);
+    sessionUpdate = pending.catch(() => undefined);
+    return pending;
+  }
 
   return create<AuthState>((set, get) => {
     const resetSession = () => set({ ...initialState, status: 'signedOut' });
 
-    const clearStoredSession = async () => {
+    const clearSession = async () => {
       try {
         await storage.clearRefreshToken();
       } finally {
         resetSession();
       }
     };
+    const clearStoredSession = (expectedRefreshToken?: string) =>
+      updateSession(async () => {
+        if (
+          expectedRefreshToken !== undefined &&
+          get().refreshToken !== expectedRefreshToken
+        )
+          return;
+        await clearSession();
+      });
 
     const rejectUnsupportedRole = async (
       session: AuthSessionResponse,
@@ -76,51 +92,61 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
       } catch {
         // Local rejection must not depend on the network.
       }
-      await clearStoredSession();
+      await clearSession();
       throw new UnsupportedRoleError();
     };
 
-    const applySession = async (session: AuthSessionResponse) => {
-      if (!isSupportedRole(session.user)) {
-        await rejectUnsupportedRole(session);
-      }
-
-      try {
-        await storage.setRefreshToken(session.session.refreshToken);
-      } catch (error) {
-        try {
-          await api.logout(session.session.refreshToken);
-        } catch {
-          // Revoke best-effort if local secure storage is unavailable.
+    const applySession = (
+      session: AuthSessionResponse,
+      expectedRefreshToken?: string,
+    ) =>
+      updateSession(async () => {
+        if (
+          expectedRefreshToken !== undefined &&
+          get().refreshToken !== expectedRefreshToken
+        )
+          return null;
+        if (!isSupportedRole(session.user)) {
+          await rejectUnsupportedRole(session);
         }
-        await clearStoredSession();
-        throw error;
-      }
-      set({
-        status: get().status === 'restoring' ? 'restoring' : 'signedIn',
-        user: session.user,
-        accessToken: session.session.accessToken,
-        refreshToken: session.session.refreshToken,
-        restoreError: null,
-      });
-      return session.session.accessToken;
-    };
 
-    const refresh = async (rejectedAccessToken?: string) => {
+        try {
+          await storage.setRefreshToken(session.session.refreshToken);
+        } catch (error) {
+          try {
+            await api.logout(session.session.refreshToken);
+          } catch {
+            // Revoke best-effort if local secure storage is unavailable.
+          }
+          await clearSession();
+          throw error;
+        }
+        set({
+          status: get().status === 'restoring' ? 'restoring' : 'signedIn',
+          user: session.user,
+          accessToken: session.session.accessToken,
+          refreshToken: session.session.refreshToken,
+          restoreError: null,
+        });
+        return session.session.accessToken;
+      });
+
+    const refresh = async () => {
       const current = get();
-      if (
-        rejectedAccessToken &&
-        current.accessToken &&
-        current.accessToken !== rejectedAccessToken
-      ) {
-        return current.accessToken;
-      }
       if (!current.refreshToken) {
         return null;
       }
 
       const session = await api.refresh(current.refreshToken);
-      return applySession(session);
+      if (
+        current.user &&
+        (session.user.id !== current.user.id ||
+          session.user.schoolId !== current.user.schoolId ||
+          session.user.role !== current.user.role)
+      ) {
+        throw new HttpError(401, 'Phiên đăng nhập không hợp lệ');
+      }
+      return applySession(session, current.refreshToken);
     };
 
     return {
@@ -174,26 +200,34 @@ export function createAuthStore({ api, storage }: AuthStoreDependencies) {
         const revocation = refreshToken
           ? api.logout(refreshToken).catch(() => undefined)
           : Promise.resolve();
-        await clearStoredSession();
+        await clearStoredSession(refreshToken ?? undefined);
         if (refreshToken) {
           await revocation;
         }
       },
 
       async refreshAccessToken(rejectedAccessToken) {
-        if (!refreshRequest) {
-          refreshRequest = refresh(rejectedAccessToken).finally(() => {
-            refreshRequest = null;
+        const { accessToken, refreshToken } = get();
+        if (
+          rejectedAccessToken &&
+          accessToken &&
+          accessToken !== rejectedAccessToken
+        ) {
+          return accessToken;
+        }
+        if (!refreshToken) return null;
+        let request = refreshRequests.get(refreshToken);
+        if (!request) {
+          request = refresh().finally(() => {
+            refreshRequests.delete(refreshToken);
           });
+          refreshRequests.set(refreshToken, request);
         }
         try {
-          return await refreshRequest;
+          return await request;
         } catch (error) {
-          if (
-            isUnauthorized(error) &&
-            (get().status !== 'signedOut' || get().refreshToken !== null)
-          ) {
-            await clearStoredSession();
+          if (isUnauthorized(error)) {
+            await clearStoredSession(refreshToken);
           }
           throw error;
         }

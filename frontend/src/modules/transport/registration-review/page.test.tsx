@@ -1,4 +1,5 @@
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -93,6 +94,7 @@ function mockApi({
     records = [structuredClone(pending)],
     review,
     failList = () => false,
+    failDetail = () => false,
     context = school,
     points = () => [point],
 }: {
@@ -103,6 +105,7 @@ function mockApi({
         body: Record<string, unknown>,
     ) => Promise<Response>;
     failList?: () => boolean;
+    failDetail?: () => boolean;
     context?: typeof school;
     points?: () => Stop[];
 } = {}) {
@@ -139,7 +142,13 @@ function mockApi({
         }
         const row = records.find((row) => path.split("/")[3] === row.id);
         if (!row) return Response.json({ code: "NOT_FOUND" }, { status: 404 });
-        if (init.method === "GET") return Response.json(row);
+        if (init.method === "GET")
+            return failDetail()
+                ? Response.json(
+                      { code: "SERVICE_UNAVAILABLE" },
+                      { status: 503 },
+                  )
+                : Response.json(row);
         const action = path.split("/")[4],
             body = JSON.parse(String(init.body));
         if (review) return review(row, action, body);
@@ -287,7 +296,9 @@ describe("live registration workspace", () => {
     });
     it("keeps rejection pending until the server confirms, blocks double submits and preserves the reason on failure", async () => {
         let release!: (response: Response) => void;
+        let failedDetail = false;
         const api = mockApi({
+            failDetail: () => failedDetail,
             review: () =>
                 new Promise((resolve) => {
                     release = resolve;
@@ -310,20 +321,40 @@ describe("live registration workspace", () => {
         expect(
             screen.getByRole("button", { name: "Đang lưu…" }),
         ).toBeDisabled();
-        release(
-            Response.json({ code: "SERVICE_UNAVAILABLE" }, { status: 503 }),
-        );
+        await act(async () => {
+            failedDetail = true;
+            release(
+                Response.json({ code: "SERVICE_UNAVAILABLE" }, { status: 503 }),
+            );
+        });
         expect(
-            await screen.findByText(
-                "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau.",
-            ),
-        ).toBeInTheDocument();
+            screen.getByRole("button", { name: "Xác nhận từ chối" }),
+        ).toBeEnabled();
         expect(screen.getByRole("textbox", { name: /Lý do/ })).toHaveValue(
             "Ngoài phạm vi",
         );
         expect(
             api.fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
         ).toHaveLength(1);
+        expect(
+            api.fetch.mock.calls.filter(
+                ([url, init]) =>
+                    url.endsWith("/service-registrations/" + pending.id) &&
+                    init?.method === "GET",
+            ),
+        ).toHaveLength(2);
+    });
+    it("shows the full error view when the initial detail load fails", async () => {
+        let failed = true;
+        mockApi({ failDetail: () => failed });
+        show({ id: pending.id });
+        expect(await screen.findByRole("alert")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Từ chối" })).toBeNull();
+        failed = false;
+        fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
+        expect(
+            await screen.findByRole("button", { name: "Từ chối" }),
+        ).toBeInTheDocument();
     });
     it("persists a rejection reason and reads the rejected record from the server", async () => {
         const api = mockApi();

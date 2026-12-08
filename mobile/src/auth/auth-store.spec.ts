@@ -217,6 +217,34 @@ describe('auth store', () => {
     ]);
     expect(api.refresh).toHaveBeenCalledOnce();
   });
+
+  it('keeps a new login after an older refresh token write finishes', async () => {
+    const { api, storage, store } = setup();
+    api.login.mockResolvedValue(makeSession('PARENT', 'login'));
+    await store.getState().signIn('guardian@example.com', 'password');
+    let finishWrite!: () => void;
+    storage.setRefreshToken.mockImplementation((token) =>
+      token === 'refresh-rotated'
+        ? new Promise<void>((resolve) => (finishWrite = resolve))
+        : Promise.resolve(),
+    );
+    api.refresh.mockResolvedValue(makeSession('PARENT', 'rotated'));
+    const refresh = store.getState().refreshAccessToken('access-login');
+    await vi.waitFor(() => expect(finishWrite).toBeTypeOf('function'));
+    const next = makeSession('PARENT', 'other');
+    next.user.id = 'user-2';
+    api.login.mockResolvedValue(next);
+    const login = store.getState().signIn('other@example.com', 'password');
+    await Promise.resolve();
+    finishWrite();
+    await Promise.all([refresh, login]);
+    expect(store.getState()).toMatchObject({
+      user: { id: 'user-2' },
+      accessToken: 'access-other',
+      refreshToken: 'refresh-other',
+    });
+    expect(storage.setRefreshToken).toHaveBeenLastCalledWith('refresh-other');
+  });
 });
 
 it('revokes a newly created session when secure storage cannot save its refresh token', async () => {

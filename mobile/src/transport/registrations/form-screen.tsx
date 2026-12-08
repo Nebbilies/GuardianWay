@@ -1,7 +1,8 @@
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Pressable, StyleSheet } from 'react-native';
 
+import { useAuthStore } from '@/auth/auth-store';
 import { AppText } from '@/components/app-text';
 import { Stack } from '@/components/stack';
 import { Alert, Button, Card, EmptyState, TextField } from '@/components/ui';
@@ -39,27 +40,18 @@ function returnToList() {
 
 export function RegistrationFormScreen() {
   const state = useRegistrationSession();
-  if (state?.ready && state.ready.students.length) {
-    return <RegistrationForm session={state.ready} />;
+  const accountKey = useAuthStore((auth) =>
+    auth.status === 'signedIn' && auth.user?.role === 'PARENT'
+      ? JSON.stringify([auth.user.schoolId, auth.user.id])
+      : null,
+  );
+  if (state?.ready && accountKey) {
+    return <RegistrationForm key={accountKey} session={state.ready} />;
   }
 
   return (
     <RegistrationPage title="Tạo đăng ký" onBack={returnToList}>
-      {state?.ready ? (
-        <Card>
-          <EmptyState
-            title="Chưa có học sinh có quyền đăng ký"
-            description="Liên hệ nhà trường để kiểm tra quyền đăng ký xe cho học sinh."
-            action={
-              <Button variant="secondary" onPress={returnToList}>
-                Về danh sách
-              </Button>
-            }
-          />
-        </Card>
-      ) : (
-        <RegistrationLoadState error={state?.error} onRetry={state?.retry} />
-      )}
+      <RegistrationLoadState error={state?.error} onRetry={state?.retry} />
     </RegistrationPage>
   );
 }
@@ -71,6 +63,43 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
   const [submitting, setSubmitting] = useState(false);
   const [picker, setPicker] = useState<Picker>();
   const inFlight = useRef(false);
+  const snapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot,
+  );
+
+  if (!session.students.length) {
+    return (
+      <RegistrationPage title="Tạo đăng ký" onBack={returnToList}>
+        {snapshot.error ? (
+          <RegistrationLoadState
+            error={snapshot.error}
+            onRetry={() => void session.refresh()}
+          />
+        ) : (
+          <Card>
+            <EmptyState
+              title="Chưa có học sinh có quyền đăng ký"
+              description="Liên hệ nhà trường để kiểm tra quyền đăng ký xe cho học sinh."
+            />
+          </Card>
+        )}
+        {!snapshot.error ? (
+          <Button
+            variant="secondary"
+            loading={snapshot.refreshing}
+            onPress={() => void session.refresh()}
+          >
+            Tải lại
+          </Button>
+        ) : null}
+        <Button variant="secondary" onPress={returnToList}>
+          Về danh sách
+        </Button>
+      </RegistrationPage>
+    );
+  }
 
   const selectedStudent = session.students.find(
     (student) => student.id === draft.studentId,
@@ -180,6 +209,12 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
 
   return (
     <RegistrationPage title="Tạo đăng ký" onBack={returnToList} footer={footer}>
+      {snapshot.error ? (
+        <RegistrationLoadState
+          error={snapshot.error}
+          onRetry={() => void session.refresh()}
+        />
+      ) : null}
       <SelectField
         label="Học sinh"
         value={selectedStudent?.name}

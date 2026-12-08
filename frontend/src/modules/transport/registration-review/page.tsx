@@ -81,7 +81,7 @@ function ReviewDetail({ id, scope }: { id: string; scope: ReviewScope }) {
     );
     const draftKey = reviewDraftKey(scope.schoolId, scope.accountId, id);
     const [draft, setDraft] = useState(() => readReviewDraft(draftKey));
-    if (registration.error || !registration.data)
+    if (!registration.data)
         return (
             <ListPage title="Chi tiết đăng ký">
                 {registration.error ? (
