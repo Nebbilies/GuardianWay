@@ -220,6 +220,27 @@ export const assignmentRepository = {
             select: { id: true },
         });
     },
+    async assignedDaysForStudents(
+        schoolId: string,
+        studentIds: string[],
+        serviceDate: Date,
+        direction: string,
+        database: Database,
+    ) {
+        if (studentIds.length === 0) {
+            return [];
+        }
+        return database.registrationDay.findMany({
+            where: {
+                schoolId,
+                serviceDate,
+                direction,
+                assignedRouteId: { not: null },
+                registrationIdRef: { schoolId, studentId: { in: studentIds } },
+            },
+            select: { registrationIdRef: { select: { studentId: true } } },
+        });
+    },
     update(
         database: Database,
         schoolId: string,

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "pg";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import request from "supertest";
 import type { Express } from "express";
 import prisma from "../../src/config/prisma";
@@ -280,6 +282,108 @@ describe("BL-063: approved daily student route assignments", () => {
             direction,
         });
     }
+
+    async function rawDay(
+        studentId: string,
+        target: Target | null,
+        serviceDate = date,
+        direction: Direction = "PICKUP",
+    ) {
+        return prisma.serviceRegistration.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                studentId,
+                status: "APPROVED",
+                submittedById: fx.parentA.id,
+                submittedAt: new Date(),
+                reviewedById: fx.adminA.id,
+                reviewedAt: new Date(),
+                RegistrationDayByRegistrationId: {
+                    create: {
+                        serviceDate: new Date(`${serviceDate}T00:00Z`),
+                        direction,
+                        approvedStopId: fx.stopA.id,
+                        assignedRouteId: target?.routeId ?? null,
+                        assignedPlannedStopId: target?.plannedStopId ?? null,
+                        assignmentVersion: target ? 1 : 0,
+                    },
+                },
+            },
+        });
+    }
+
+    it("batches route-student conflicts instead of querying each passenger", async () => {
+        const target = await route();
+        const students = [fx.studentA, await newStudent(), await newStudent()];
+        for (const student of students) {
+            const day = await demand({ studentId: student.id });
+            expect((await assign(day.id, target)).status).toBe(200);
+        }
+        const observed = new PrismaClient({
+            adapter: new PrismaPg({
+                connectionString: process.env.DATABASE_URL,
+            }),
+            log: [{ emit: "event", level: "query" }],
+        });
+        const reads: string[] = [];
+        observed.$on("query", (event) => {
+            if (event.query.includes('FROM "public"."registration_day"')) {
+                reads.push(event.query);
+            }
+        });
+        try {
+            const rows = await observed.$transaction(
+                (database) =>
+                    listEffectiveRouteAssignments(
+                        fx.schoolA.id,
+                        {
+                            routeId: target.routeId,
+                            serviceDate: date,
+                            direction: "PICKUP",
+                        },
+                        database,
+                    ),
+                { isolationLevel: "RepeatableRead" },
+            );
+            expect(rows).toHaveLength(students.length);
+            expect(
+                reads,
+                "one route-membership read and one batch conflict read",
+            ).toHaveLength(2);
+        } finally {
+            await observed.$disconnect();
+        }
+    });
+
+    it.each(["same route", "another route"] as const)(
+        "rejects duplicate student allocations (%s) during export",
+        async (location) => {
+            const target = await route();
+            const other = location === "same route" ? target : await route();
+            const first = await demand();
+            const second = await demand({ studentId: (await newStudent()).id });
+            expect((await assign(first.id, target)).status).toBe(200);
+            expect((await assign(second.id, target)).status).toBe(200);
+            // Deliberately inconsistent historical data bypasses the assignment write guard.
+            await rawDay(second.studentId, other);
+            await expect(effective(target)).rejects.toMatchObject({
+                code: "STALE_ROUTE_ASSIGNMENT",
+            });
+        },
+    );
+
+    it("ignores other dates, directions and unassigned days when detecting export conflicts", async () => {
+        const target = await route();
+        const dropoff = await route({ direction: "DROPOFF" });
+        const day = await demand();
+        expect((await assign(day.id, target)).status).toBe(200);
+        await rawDay(day.studentId, target, "2026-09-02");
+        await rawDay(day.studentId, dropoff, date, "DROPOFF");
+        await rawDay(day.studentId, null);
+        expect(await effective(target)).toMatchObject([
+            { registrationDayId: day.id },
+        ]);
+    });
 
     it.each(["ReadUncommitted", "ReadCommitted"] as const)(
         "rejects supplied %s transactions after the caller has already read data",

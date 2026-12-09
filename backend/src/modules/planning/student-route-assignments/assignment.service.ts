@@ -593,6 +593,21 @@ async function effectiveAssignments(
             "ROUTE_CAPACITY_EXCEEDED",
         );
     }
+    const assignedDays = await assignmentRepository.assignedDaysForStudents(
+        schoolId,
+        [...new Set(rows.map((row) => row.registrationIdRef.studentId))],
+        date,
+        filter.direction,
+        database,
+    );
+    const assignmentCounts = new Map<string, number>();
+    for (const day of assignedDays) {
+        const studentId = day.registrationIdRef.studentId;
+        assignmentCounts.set(
+            studentId,
+            (assignmentCounts.get(studentId) ?? 0) + 1,
+        );
+    }
     const results = [];
     for (const row of rows) {
         const info = rideInfo(route, row.assignedPlannedStopId!);
@@ -600,12 +615,7 @@ async function effectiveAssignments(
             row.registrationIdRef.status !== "APPROVED" ||
             eligibility(row) ||
             (info.rideWarning && !row.assignmentWarningAcceptanceReason) ||
-            (await assignmentRepository.findStudentConflict(
-                schoolId,
-                row.registrationIdRef.studentId,
-                row,
-                database,
-            ))
+            (assignmentCounts.get(row.registrationIdRef.studentId) ?? 0) > 1
         ) {
             throw new ConflictError(
                 "An assigned demand is no longer eligible; review the route allocations",
