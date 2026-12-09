@@ -70,6 +70,14 @@ import {
     planSchema,
 } from "../modules/planning/route-plans";
 import {
+    assignmentBody,
+    assignmentQuery,
+    assignmentRoutesQuery,
+    assignmentUnassignBody,
+    assignmentSchema,
+    assignmentRouteSchema,
+} from "../modules/planning/student-route-assignments";
+import {
     scheduleBody,
     scheduleQuery,
     scheduleSchema,
@@ -462,6 +470,45 @@ export function buildOpenApi() {
     trips("post", "/{id}/cancel", "Cancel trip", tripDetailSchema, {
         body: cancelBody,
     });
+    const assignments = group(
+        "Student route assignments",
+        "/api/student-route-assignments",
+        school,
+    );
+    assignments(
+        "get",
+        "",
+        "List approved daily demands and their route assignments",
+        pageResponseSchema(assignmentSchema),
+        { query: assignmentQuery },
+    );
+    assignments(
+        "get",
+        "/routes",
+        "List matching approved routes and available seats",
+        pageResponseSchema(assignmentRouteSchema),
+        { query: assignmentRoutesQuery },
+    );
+    assignments(
+        "put",
+        "/{registrationDayId}",
+        "Assign or reassign a student to an approved route",
+        assignmentSchema,
+        {
+            body: assignmentBody,
+            note: "Requires the current assignment version. Reassignment needs a reason; ride warnings need justification. Returns 409 for stale versions, duplicate student allocations, unapproved demand/plans, or exhausted capacity; 400 for invalid route, stop, date, direction, or justification; 404 for an inaccessible source day.",
+        },
+    );
+    assignments(
+        "post",
+        "/{registrationDayId}/unassign",
+        "Release an allocation while retaining approved demand",
+        assignmentSchema,
+        {
+            body: assignmentUnassignBody,
+            note: "Requires the current assignment version and a reason. Can release stale allocations for inactive/deleted students. Returns 409 for stale versions and 404 for an inaccessible source day.",
+        },
+    );
     const examples = transportExamples();
     const registrations = group(
         "Service registrations",

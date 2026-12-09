@@ -19,6 +19,11 @@ const ROUTES: RouteCase[] = [
     { method: "get", path: "/api/users", allowed: ["admin"] },
     { method: "get", path: "/api/buses", allowed: ["admin"] },
     { method: "get", path: "/api/route-plans", allowed: ["admin"] },
+    {
+        method: "get",
+        path: "/api/student-route-assignments?serviceDate=2026-09-01&direction=PICKUP",
+        allowed: ["admin"],
+    },
     { method: "get", path: "/api/bus-stops", allowed: ["admin"] },
     { method: "get", path: "/api/bus-trips", allowed: ["admin"] },
     { method: "get", path: "/api/students", allowed: ["admin"] },
