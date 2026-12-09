@@ -24,9 +24,13 @@ async function seed(connectionString) {
                     if (
                         !(await tx[record.model].findUnique({
                             where: record.where,
+                            select: { id: true },
                         }))
                     ) {
-                        await tx[record.model].create({ data });
+                        await tx[record.model].create({
+                            data,
+                            select: { id: true },
+                        });
                         if (record.model === "trip") {
                             newTrips.add(data.id);
                         }

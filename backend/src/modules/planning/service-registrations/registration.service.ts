@@ -12,6 +12,7 @@ import {
     type Principal,
 } from "../../../http/principal";
 import { dateText, dateValue } from "../../../utils/school-time";
+import { pageResult } from "../../../http/contracts/pagination";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import {
     listLinkedStudentsForParent,
@@ -27,6 +28,7 @@ import {
 } from "./registration.contracts";
 import {
     registrationRepository,
+    type DemandRow,
     type RegistrationRecord,
 } from "./registration.repository";
 
@@ -448,7 +450,7 @@ export const registrationService = {
 
 export async function listApprovedDemands(
     schoolId: string,
-    filter: { serviceDate: string; direction: "PICKUP" | "DROPOFF" },
+    filter: DemandFilter,
     database?: Database,
 ) {
     const rows = await registrationRepository.listApprovedDemands(
@@ -459,7 +461,13 @@ export async function listApprovedDemands(
         },
         database,
     );
-    return rows.map((row) => ({
+    return rows.map(approvedDemand);
+}
+
+type DemandFilter = { serviceDate: string; direction: "PICKUP" | "DROPOFF" };
+
+function approvedDemand(row: DemandRow) {
+    return {
         registrationDayId: row.id,
         registrationId: row.registrationId,
         serviceDate: dateText(row.serviceDate),
@@ -473,5 +481,44 @@ export async function listApprovedDemands(
         approvedStopId: row.approvedStopId!,
         approvedStop: row.approvedStopIdRef!,
         approvalStopSnapshot: row.approvalStopSnapshot,
-    }));
+    };
+}
+
+export async function pageApprovedDemands(
+    schoolId: string,
+    filter: DemandFilter,
+    page: { page: number; limit: number },
+    database: Database,
+) {
+    const scope = { ...filter, serviceDate: dateValue(filter.serviceDate) };
+    const rows = await registrationRepository.listApprovedDemands(
+        schoolId,
+        scope,
+        database,
+        page,
+    );
+    const count = await registrationRepository.countApprovedDemands(
+        schoolId,
+        scope,
+        database,
+    );
+    return pageResult(rows.map(approvedDemand), count, page);
+}
+
+export async function requireApprovedDemand(
+    schoolId: string,
+    id: string,
+    database: Database,
+) {
+    const row = await registrationRepository.findDemand(schoolId, id, database);
+    if (!row) {
+        throw new NotFoundError("Registration day not found");
+    }
+    if (row.registrationIdRef.status !== "APPROVED" || !row.approvedStopIdRef) {
+        throw new ConflictError(
+            "Registration day has not been approved",
+            "ASSIGNMENT_DEMAND_NOT_APPROVED",
+        );
+    }
+    return approvedDemand(row);
 }

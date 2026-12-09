@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { preview, scenarios } from "../../../../fixtures/transport/preview";
 export function FixturePreview() {
     const [index, select] = useState(0);
@@ -18,6 +19,9 @@ export function FixturePreview() {
             <h1 className="text-2xl font-semibold">
                 Fixture đăng ký và vận hành chuyến
             </h1>
+            <Link className="underline" href="/fixtures/passenger-assignments">
+                Fixture bố trí học sinh
+            </Link>
             <label className="block">
                 Tình huống
                 <select

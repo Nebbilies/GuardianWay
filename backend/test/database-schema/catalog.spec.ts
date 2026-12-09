@@ -27,13 +27,13 @@ describe("approved schema-next database contract", () => {
         );
     });
 
-    it("has 530 domain columns and exactly 182 restrictive foreign keys", async () => {
+    it("has 533 domain columns and exactly 182 restrictive foreign keys", async () => {
         const columns =
             await db.query(`SELECT count(*)::int AS count FROM information_schema.columns
             WHERE table_schema = 'public' AND table_name IN (
                 SELECT tablename FROM pg_tables WHERE schemaname = 'public'
                 AND tablename NOT IN ('_prisma_migrations','spatial_ref_sys'))`);
-        expect(columns.rows[0].count).toBe(530);
+        expect(columns.rows[0].count).toBe(533);
         const fks =
             await db.query(`SELECT c.confdeltype, c.confupdtype FROM pg_constraint c
             JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace

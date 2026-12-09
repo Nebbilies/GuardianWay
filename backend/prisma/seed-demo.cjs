@@ -80,6 +80,7 @@ async function seedSchoolData(database, schoolId, adminId, userPassword) {
             }
         }
     }
+    await database.$queryRaw`SELECT backfill_planned_passenger_dates(${schoolId}::uuid)`;
 }
 async function seedDemo(
     client,

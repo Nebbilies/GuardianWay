@@ -36,6 +36,12 @@ import {
 } from "@/modules/system/school-policies/contracts";
 import { planApi, planSchema } from "@/modules/planning/route-plans/contracts";
 import {
+    assignmentApi,
+    assignmentListResponse,
+    assignmentResponse,
+    type AssignmentInput,
+} from "@/modules/planning/route-plans/assignment-contracts";
+import {
     scheduleApi,
     scheduleSchema,
 } from "@/modules/planning/schedules/contracts";
@@ -99,6 +105,8 @@ const schemas: Record<string, z.ZodType> = {
     "policies.create": policySchema,
     "plans.create": planSchema,
     "plans.approve": planSchema,
+    "assignments.list": assignmentListResponse,
+    "assignments.save": assignmentResponse,
     "schedules.create": scheduleSchema,
     "schedules.activate": scheduleSchema,
     "trips.create": tripDetailSchema,
@@ -120,6 +128,21 @@ function studentId(record: Case) {
 async function invoke(record: Case) {
     const input = record.request.body;
     switch (record.id) {
+        case "assignments.list": {
+            const query = new URL(record.request.path, "http://provider.test")
+                .searchParams;
+            return assignmentApi.list(
+                resourceId(record),
+                query.get("serviceDate")!,
+                Number(query.get("page")),
+            );
+        }
+        case "assignments.save":
+            return assignmentApi.save(
+                resourceId(record),
+                record.request.path.split("/")[5]!,
+                input as AssignmentInput,
+            );
         case "registrations.list":
             return registrationApi.list({ page: 1, limit: 100 });
         case "registrations.detail":

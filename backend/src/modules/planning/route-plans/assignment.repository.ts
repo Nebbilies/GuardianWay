@@ -1,0 +1,96 @@
+import { Prisma } from "@prisma/client";
+import type { Database } from "../../../config/database";
+
+type Scope = { schoolId: string; serviceDate: Date; direction: string };
+const assignmentInclude = {
+    routeIdRef: { select: { id: true, routeCode: true, label: true } },
+    plannedStopIdRef: true,
+    planVersionIdRef: { select: { versionNo: true } },
+} satisfies Prisma.PlannedPassengerInclude;
+export type AssignmentRecord = Prisma.PlannedPassengerGetPayload<{
+    include: typeof assignmentInclude;
+}>;
+export class ConcurrentAssignmentWrite extends Error {}
+
+export const assignmentRepository = {
+    current(db: Database, scope: Scope, studentIds: string[]) {
+        return db.plannedPassenger.findMany({
+            where: { ...scope, endedAt: null, studentId: { in: studentIds } },
+            include: assignmentInclude,
+        });
+    },
+    loads(db: Database, scope: Scope, routeIds: string[]) {
+        return db.plannedPassenger.groupBy({
+            by: ["routeId"],
+            where: { ...scope, endedAt: null, routeId: { in: routeIds } },
+            _count: { _all: true },
+        });
+    },
+    trips(db: Database, scope: Scope, routeIds: string[]) {
+        return db.trip.findMany({
+            where: {
+                ...scope,
+                scheduleIdRef: {
+                    schoolId: scope.schoolId,
+                    routeId: { in: routeIds },
+                },
+            },
+            select: {
+                id: true,
+                status: true,
+                startedAt: true,
+                scheduleIdRef: { select: { routeId: true } },
+            },
+            orderBy: [{ plannedStartAt: "asc" }, { id: "asc" }],
+        });
+    },
+    stop(db: Database, schoolId: string, id: string) {
+        return db.plannedStop.findFirst({
+            where: { schoolId, id },
+            select: { id: true },
+        });
+    },
+    async create(
+        db: Database,
+        data: Prisma.PlannedPassengerUncheckedCreateInput,
+        source: Prisma.PlanDemandUncheckedCreateInput,
+    ) {
+        try {
+            const demand = await db.planDemand.upsert({
+                where: {
+                    planVersionId_registrationDayId: {
+                        planVersionId: source.planVersionId,
+                        registrationDayId: source.registrationDayId,
+                    },
+                },
+                create: source,
+                update: {},
+            });
+            if (
+                demand.schoolId !== source.schoolId ||
+                demand.studentId !== source.studentId ||
+                demand.stopId !== source.stopId
+            ) {
+                return null;
+            }
+            return await db.plannedPassenger.create({
+                data: { ...data, sourceDemandId: demand.id },
+                include: assignmentInclude,
+            });
+        } catch (error) {
+            if (
+                error instanceof Prisma.PrismaClientKnownRequestError &&
+                error.code === "P2002"
+            ) {
+                throw new ConcurrentAssignmentWrite();
+            }
+            throw error;
+        }
+    },
+    end(db: Database, schoolId: string, id: string) {
+        return db.plannedPassenger.update({
+            where: { id, schoolId },
+            data: { endedAt: new Date() },
+        });
+    },
+};

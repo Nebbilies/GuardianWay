@@ -4,6 +4,32 @@ import type { Database } from "../../../config/database";
 import { listOptions, pageResult } from "../../../http/contracts/pagination";
 import type { RegistrationQuery } from "./registration.contracts";
 
+const demandInclude = {
+    registrationIdRef: {
+        select: {
+            status: true,
+            studentId: true,
+            studentIdRef: {
+                select: { id: true, studentCode: true, fullName: true },
+            },
+        },
+    },
+    approvedStopIdRef: { select: { id: true, code: true, name: true } },
+} satisfies Prisma.RegistrationDayInclude;
+export type DemandRow = Prisma.RegistrationDayGetPayload<{
+    include: typeof demandInclude;
+}>;
+type DemandScope = { serviceDate: Date; direction: "PICKUP" | "DROPOFF" };
+
+function approvedDemandWhere(schoolId: string, filter: DemandScope) {
+    return {
+        schoolId,
+        ...filter,
+        approvedStopId: { not: null },
+        registrationIdRef: { schoolId, status: "APPROVED" },
+    } satisfies Prisma.RegistrationDayWhereInput;
+}
+
 const registrationInclude = {
     studentIdRef: {
         select: { id: true, studentCode: true, fullName: true },
@@ -224,39 +250,31 @@ export const registrationRepository = {
 
     listApprovedDemands(
         schoolId: string,
-        filter: { serviceDate: Date; direction: "PICKUP" | "DROPOFF" },
+        filter: DemandScope,
         database: Database = prisma,
+        page?: { page: number; limit: number },
     ) {
         return database.registrationDay.findMany({
-            where: {
-                schoolId,
-                serviceDate: filter.serviceDate,
-                direction: filter.direction,
-                approvedStopId: { not: null },
-                registrationIdRef: {
-                    schoolId,
-                    status: "APPROVED",
-                },
-            },
+            where: approvedDemandWhere(schoolId, filter),
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-            include: {
-                registrationIdRef: {
-                    select: {
-                        id: true,
-                        studentId: true,
-                        studentIdRef: {
-                            select: {
-                                id: true,
-                                studentCode: true,
-                                fullName: true,
-                            },
-                        },
-                    },
-                },
-                approvedStopIdRef: {
-                    select: { id: true, code: true, name: true },
-                },
-            },
+            skip: page && (page.page - 1) * page.limit,
+            take: page?.limit,
+            include: demandInclude,
+        });
+    },
+    countApprovedDemands(
+        schoolId: string,
+        filter: DemandScope,
+        database: Database,
+    ) {
+        return database.registrationDay.count({
+            where: approvedDemandWhere(schoolId, filter),
+        });
+    },
+    findDemand(schoolId: string, id: string, database: Database) {
+        return database.registrationDay.findFirst({
+            where: { schoolId, id, registrationIdRef: { schoolId } },
+            include: demandInclude,
         });
     },
 };
