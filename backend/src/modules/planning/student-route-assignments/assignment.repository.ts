@@ -53,6 +53,12 @@ export type AssignmentDemand = Prisma.RegistrationDayGetPayload<{
 }>;
 
 export const assignmentRepository = {
+    async transactionIsolation(database: Database) {
+        const [row] = await database.$queryRaw<{ isolationLevel: string }[]>`
+            SELECT current_setting('transaction_isolation') AS "isolationLevel"
+        `;
+        return row.isolationLevel;
+    },
     findDemand(schoolId: string, id: string, database: Database = prisma) {
         return database.registrationDay.findFirst({
             where: { schoolId, id },

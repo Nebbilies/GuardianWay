@@ -1,6 +1,7 @@
 import { transaction, type Database } from "../../../config/database";
 import {
     ConflictError,
+    InternalError,
     NotFoundError,
     ValidationError,
 } from "../../../errors/http-errors";
@@ -521,6 +522,11 @@ export const assignmentService = {
     },
 };
 
+/**
+ * Read route and allocation data from one consistent snapshot.
+ * A supplied database must be an active RepeatableRead or Serializable transaction;
+ * weaker isolation is rejected. Otherwise, a RepeatableRead transaction is created.
+ */
 export async function listEffectiveRouteAssignments(
     schoolId: string,
     filter: {
@@ -530,13 +536,20 @@ export async function listEffectiveRouteAssignments(
     },
     database?: Database,
 ) {
-    return database
-        ? effectiveAssignments(schoolId, filter, database)
-        : transaction(
-              (connection) =>
-                  effectiveAssignments(schoolId, filter, connection),
-              "RepeatableRead",
-          );
+    if (database) {
+        const isolation =
+            await assignmentRepository.transactionIsolation(database);
+        if (isolation !== "repeatable read" && isolation !== "serializable") {
+            throw new InternalError(
+                "Effective route assignments require a RepeatableRead or Serializable transaction",
+            );
+        }
+        return effectiveAssignments(schoolId, filter, database);
+    }
+    return transaction(
+        (connection) => effectiveAssignments(schoolId, filter, connection),
+        "RepeatableRead",
+    );
 }
 
 async function effectiveAssignments(

@@ -281,6 +281,69 @@ describe("BL-063: approved daily student route assignments", () => {
         });
     }
 
+    it.each(["ReadUncommitted", "ReadCommitted"] as const)(
+        "rejects supplied %s transactions after the caller has already read data",
+        async (isolationLevel) => {
+            const target = await route();
+            await expect(
+                prisma.$transaction(
+                    async (database) => {
+                        await database.student.findUniqueOrThrow({
+                            where: { id: fx.studentA.id },
+                        });
+                        return listEffectiveRouteAssignments(
+                            fx.schoolA.id,
+                            {
+                                routeId: target.routeId,
+                                serviceDate: date,
+                                direction: "PICKUP",
+                            },
+                            database,
+                        );
+                    },
+                    { isolationLevel },
+                ),
+            ).rejects.toThrow("RepeatableRead or Serializable");
+        },
+    );
+
+    it.each(["RepeatableRead", "Serializable"] as const)(
+        "keeps supplied %s reads on one snapshot across a concurrent assignment",
+        async (isolationLevel) => {
+            const day = await demand();
+            const target = await route();
+            const filter = {
+                routeId: target.routeId,
+                serviceDate: date,
+                direction: "PICKUP" as const,
+            };
+            await prisma.$transaction(
+                async (database) => {
+                    expect(
+                        await listEffectiveRouteAssignments(
+                            fx.schoolA.id,
+                            filter,
+                            database,
+                        ),
+                    ).toEqual([]);
+                    const assigned = await assign(day.id, target);
+                    expect(assigned.status, assigned.text).toBe(200);
+                    expect(
+                        await listEffectiveRouteAssignments(
+                            fx.schoolA.id,
+                            filter,
+                            database,
+                        ),
+                    ).toEqual([]);
+                },
+                { isolationLevel },
+            );
+            expect(await effective(target)).toMatchObject([
+                { registrationDayId: day.id },
+            ]);
+        },
+    );
+
     it("submits, approves, assigns and exports a real demand without rewriting its plan or approval", async () => {
         const day = await demand({ submit: true });
         const target = await route();
