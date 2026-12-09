@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -73,14 +73,61 @@ describe("independent migration history", () => {
         ).toThrow();
     });
 
-    it("rebuilds the same constraints in a second empty database", async () => {
+    it("upgrades a seeded database while preserving passenger history and constraints", async () => {
         await db.query("CREATE DATABASE guardianway_schema_demo");
         const second = new URL(inject("schemaDatabaseUrl"));
         second.pathname = "/guardianway_schema_demo";
-        cli(["migrate", "deploy"], second.toString());
         const other = new Client({ connectionString: second.toString() });
         await other.connect();
         try {
+            for (const migration of [
+                "20261116000000_schema_baseline",
+                "20261122000000_scope_operational_references",
+            ]) {
+                await other.query(
+                    readFileSync(
+                        path.join(
+                            "prisma/migrations",
+                            migration,
+                            "migration.sql",
+                        ),
+                        "utf8",
+                    ),
+                );
+            }
+            const { seed } = await import("./fixtures/sql-seed.cjs");
+            await seed(second.toString());
+            const before = await other.query(
+                "SELECT id, planned_passenger_id FROM trip_passenger ORDER BY id",
+            );
+            await other.query(
+                readFileSync(
+                    "prisma/migrations/20261209000000_date_planned_passengers/migration.sql",
+                    "utf8",
+                ),
+            );
+            const rows = await other.query(
+                "SELECT service_date::text, direction FROM planned_passenger WHERE service_date IS NOT NULL ORDER BY direction",
+            );
+            expect(rows.rows).toEqual([
+                { service_date: "2026-11-16", direction: "DROPOFF" },
+            ]);
+            expect(
+                (
+                    await other.query(
+                        "SELECT id, planned_passenger_id FROM trip_passenger ORDER BY id",
+                    )
+                ).rows,
+            ).toEqual(before.rows);
+            await expect(
+                other.query(`INSERT INTO planned_passenger
+                (school_id, route_id, student_id, planned_stop_id, source_demand_id, service_date, direction, estimated_ride_seconds, plan_version_id)
+                SELECT school_id, route_id, student_id, planned_stop_id, source_demand_id, service_date, direction,
+                    estimated_ride_seconds, plan_version_id FROM planned_passenger WHERE service_date IS NOT NULL`),
+            ).rejects.toMatchObject({
+                code: "23505",
+                constraint: "ux_current_planned_passenger",
+            });
             expect(await catalog(other)).toEqual(await catalog(db));
         } finally {
             await other.end();

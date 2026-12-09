@@ -4,6 +4,35 @@ import { requestMetadata } from "../../../http/request";
 import { idParams } from "../../../http/normalization";
 import { planApprovalBody, planQuery } from "./plan.contracts";
 import { planService } from "./plan.service";
+import {
+    assignmentBody,
+    assignmentParams,
+    assignmentQuery,
+} from "./assignment.contracts";
+import { listAssignments, saveAssignment } from "./assignment.service";
+
+export async function listPassengerAssignments(req: Request, res: Response) {
+    res.json(
+        await listAssignments(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            assignmentQuery.parse(req.query),
+        ),
+    );
+}
+
+export async function savePassengerAssignment(req: Request, res: Response) {
+    const { id, registrationDayId } = assignmentParams.parse(req.params);
+    res.json(
+        await saveAssignment(
+            authenticatedActor(req),
+            id,
+            registrationDayId,
+            assignmentBody.parse(req.body),
+            requestMetadata(req),
+        ),
+    );
+}
 export async function list(req: Request, res: Response) {
     res.json(
         await planService.list(

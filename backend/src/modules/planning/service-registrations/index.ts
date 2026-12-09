@@ -5,7 +5,11 @@ export {
     registrationRejectBody,
     registrationStatus,
 } from "./registration.contracts";
-export { listApprovedDemands } from "./registration.service";
+export {
+    listApprovedDemands,
+    pageApprovedDemands,
+    requireApprovedDemand,
+} from "./registration.service";
 export {
     registrationSchema,
     registrationDaySchema,

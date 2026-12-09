@@ -30,6 +30,10 @@ import {
 import { driverSchema } from "../../src/modules/records/drivers/driver.responses";
 import { policySchema } from "../../src/modules/system/school-policies/policy.responses";
 import { planSchema } from "../../src/modules/planning/route-plans/plan.responses";
+import {
+    assignmentListResponse,
+    assignmentResponse,
+} from "../../src/modules/planning/route-plans";
 import { scheduleSchema } from "../../src/modules/planning/schedules/schedule.responses";
 import { tripDetailSchema } from "../../src/modules/operations/trips/trip.responses";
 import { auditSchema } from "../../src/modules/system/audit/audit.responses";
@@ -92,7 +96,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         platform = await loginAs(app, fx.superAdmin.email);
     async function capture<T extends z.ZodType>(
         id: string,
-        method: "get" | "post" | "patch",
+        method: "get" | "post" | "patch" | "put",
         path: string,
         body: unknown,
         schema: T,
@@ -535,6 +539,29 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         "/api/route-plans/" + plan.body.id + "/approve",
         { approvalToken: plan.body.approvalToken },
         planSchema,
+        200,
+    );
+    const assignments = `/api/route-plans/${approved.body.id}/passenger-assignments`;
+    await capture(
+        "assignments.list",
+        "get",
+        `${assignments}?serviceDate=2026-12-20&page=1`,
+        undefined,
+        assignmentListResponse,
+        200,
+    );
+    await capture(
+        "assignments.save",
+        "put",
+        `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP")!.id}`,
+        {
+            expectedAssignmentId: null,
+            target: {
+                routeId: approved.body.routes[0]!.id,
+                plannedStopId: approved.body.routes[0]!.stops[0]!.id,
+            },
+        },
+        assignmentResponse,
         200,
     );
     const schedule = await capture(

@@ -596,6 +596,9 @@ model PlannedPassenger {
   studentId                         String          @map("student_id") @db.Uuid
   plannedStopId                     String          @map("planned_stop_id") @db.Uuid
   sourceDemandId                    String?         @map("source_demand_id") @db.Uuid
+  serviceDate                       DateTime?       @map("service_date") @db.Date
+  direction                         String?         @map("direction") @db.Text
+  endedAt                           DateTime?       @map("ended_at") @db.Timestamptz(3)
   estimatedRideSeconds              Int             @map("estimated_ride_seconds")
   createdAt                         DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                         DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -609,7 +612,6 @@ model PlannedPassenger {
   TripPassengerByPlannedPassengerId TripPassenger[] @relation("TripPassenger_plannedPassengerId")
 
   @@unique([schoolId, id], map: "uq_planned_passenger_school_id_id")
-  @@unique([planVersionId, studentId], map: "uq_planned_passenger_plan_version_id_student_id")
   @@map("planned_passenger")
 }
 

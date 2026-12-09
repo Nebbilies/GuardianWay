@@ -68,6 +68,10 @@ import {
     planApprovalBody,
     planQuery,
     planSchema,
+    assignmentBody,
+    assignmentQuery,
+    assignmentResponse,
+    assignmentListResponse,
 } from "../modules/planning/route-plans";
 import {
     scheduleBody,
@@ -433,6 +437,25 @@ export function buildOpenApi() {
     plans("post", "/{id}/approve", "Approve route plan", planSchema, {
         body: planApprovalBody,
     });
+    plans(
+        "get",
+        "/{id}/passenger-assignments",
+        "List approved demand and passenger assignments",
+        assignmentListResponse,
+        {
+            query: assignmentQuery,
+        },
+    );
+    plans(
+        "put",
+        "/{id}/passenger-assignments/{registrationDayId}",
+        "Assign, move or remove a planned passenger",
+        assignmentResponse,
+        {
+            body: assignmentBody,
+            note: "Use the current assignment ID to confirm a move or removal. For a move, use the destination plan ID in the URL. For removal, use the assignment's planVersionId in the URL and send a null target.",
+        },
+    );
     const schedules = versioned(
         "Schedules",
         "/api/recurring-schedules",

@@ -217,7 +217,15 @@ export function PlansPage() {
                                     >
                                         Duyệt
                                     </Button>
-                                ) : null}
+                                ) : (
+                                    <Button size="sm" variant="outline" asChild>
+                                        <Link
+                                            href={`/admin/routes/${plan.id}/passenger-assignments`}
+                                        >
+                                            Bố trí học sinh
+                                        </Link>
+                                    </Button>
+                                )}
                             </div>
                         ),
                     },
