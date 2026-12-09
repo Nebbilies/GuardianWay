@@ -446,6 +446,18 @@ export const registrationService = {
     },
 };
 
+export async function lockRegistrationDay(
+    database: Database,
+    schoolId: string,
+    id: string,
+) {
+    const day = await registrationRepository.lockDay(database, schoolId, id);
+    if (!day) {
+        throw new NotFoundError("Registration day not found");
+    }
+    return day;
+}
+
 export async function listApprovedDemands(
     schoolId: string,
     filter: { serviceDate: string; direction: "PICKUP" | "DROPOFF" },

@@ -17,7 +17,8 @@ export async function lockStudent(
     database: Database,
     schoolId: string,
     id: string,
+    includeDeleted = false,
 ) {
     await studentRepository.lock(database, schoolId, id);
-    return requireStudent(schoolId, id, database);
+    return requireStudent(schoolId, id, database, includeDeleted);
 }

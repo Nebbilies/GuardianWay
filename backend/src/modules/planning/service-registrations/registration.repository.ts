@@ -35,6 +35,25 @@ export type RegistrationRecord = Prisma.ServiceRegistrationGetPayload<{
 }>;
 
 export const registrationRepository = {
+    async lockDay(database: Database, schoolId: string, id: string) {
+        const source = await database.registrationDay.findFirst({
+            where: { schoolId, id },
+            select: { registrationId: true },
+        });
+        if (!source) {
+            return null;
+        }
+        await database.$queryRaw`SELECT id FROM service_registration WHERE school_id = ${schoolId}::uuid AND id = ${source.registrationId}::uuid FOR UPDATE`;
+        await database.$queryRaw`SELECT id FROM registration_day WHERE school_id = ${schoolId}::uuid AND id = ${id}::uuid FOR UPDATE`;
+        return database.registrationDay.findFirst({
+            where: { schoolId, id },
+            include: {
+                registrationIdRef: {
+                    select: { status: true, studentId: true },
+                },
+            },
+        });
+    },
     async lock(database: Database, schoolId: string, id: string) {
         await database.$queryRaw`SELECT id FROM service_registration WHERE school_id = ${schoolId}::uuid AND id = ${id}::uuid FOR UPDATE`;
     },
