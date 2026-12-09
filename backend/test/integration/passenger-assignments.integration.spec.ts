@@ -207,6 +207,68 @@ it("rejects wrong points and serializes concurrent writes for the last seat", as
     expect((await list()).body.routes[0].assignedCount).toBe(3);
 });
 
+it("locks a registration day with a completed trip when its legacy assignment has no dated row", async () => {
+    const date = "2026-11-16";
+    const [student] = (await list(date)).body.data;
+    // Model a legacy assignment that the backfill could not date.
+    await prisma.plannedPassenger.delete({
+        where: { id: student.assignment.id, schoolId },
+    });
+    const revision = await request(app)
+        .post(`/api/route-plans/${id("plan-am")}/versions`)
+        .set("Cookie", cookies)
+        .send({
+            referenceDate: date,
+            effectiveFrom: date,
+            direction: "PICKUP",
+            policyVersionId: id("policy"),
+            routes: [
+                {
+                    routeCode: "DON01",
+                    label: "Đón sáng",
+                    vehicleId: id("bus-1"),
+                    distanceMetres: 5200,
+                    durationSeconds: 1500,
+                    stops: [
+                        { stopId: id("stop-0"), plannedTime: "07:00" },
+                        { stopId: id("stop-1"), plannedTime: "07:25" },
+                    ],
+                },
+            ],
+        })
+        .expect(201);
+    const planPath = `/api/route-plans/${revision.body.id}`;
+    const approved = await request(app)
+        .post(`${planPath}/approve`)
+        .set("Cookie", cookies)
+        .send({ approvalToken: revision.body.approvalToken })
+        .expect(200);
+    const [route] = approved.body.routes;
+    const assignments = `${planPath}/passenger-assignments`;
+    const saved = await request(app)
+        .put(`${assignments}/${student.registrationDayId}`)
+        .set("Cookie", cookies)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: route.id, plannedStopId: route.stops[0].id },
+        })
+        .expect(409);
+    expect(saved.body.code).toBe("ASSIGNMENT_TRIP_STARTED");
+    const view = await request(app)
+        .get(`${assignments}?serviceDate=${date}`)
+        .set("Cookie", cookies)
+        .expect(200);
+    expect(
+        view.body.data.find(
+            (row: { registrationDayId: string }) =>
+                row.registrationDayId === student.registrationDayId,
+        ),
+    ).toMatchObject({
+        assignment: null,
+        trips: [{ id: id("trip-am-16"), started: true, status: "COMPLETED" }],
+    });
+});
+
 it("keeps the original assignment through approval and requires an explicit move", async () => {
     const view = await list();
     const [student] = view.body.data;

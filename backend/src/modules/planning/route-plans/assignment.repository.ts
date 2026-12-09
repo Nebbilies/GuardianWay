@@ -26,20 +26,39 @@ export const assignmentRepository = {
             _count: { _all: true },
         });
     },
-    trips(db: Database, scope: Scope, routeIds: string[]) {
+    trips(
+        db: Database,
+        scope: Scope,
+        routeIds: string[],
+        registrationDayIds: string[],
+    ) {
+        const linkedPassengers = {
+            schoolId: scope.schoolId,
+            registrationDayId: { in: registrationDayIds },
+        };
         return db.trip.findMany({
             where: {
                 ...scope,
-                scheduleIdRef: {
-                    schoolId: scope.schoolId,
-                    routeId: { in: routeIds },
-                },
+                OR: [
+                    {
+                        scheduleIdRef: {
+                            schoolId: scope.schoolId,
+                            routeId: { in: routeIds },
+                        },
+                    },
+                    { TripPassengerByTripId: { some: linkedPassengers } },
+                ],
             },
             select: {
                 id: true,
                 status: true,
                 startedAt: true,
                 scheduleIdRef: { select: { routeId: true } },
+                TripPassengerByTripId: {
+                    where: linkedPassengers,
+                    select: { registrationDayId: true },
+                    distinct: ["registrationDayId"],
+                },
             },
             orderBy: [{ plannedStartAt: "asc" }, { id: "asc" }],
         });

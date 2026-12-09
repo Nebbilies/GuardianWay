@@ -118,19 +118,29 @@ export async function listAssignments(
             scope,
             demand.data.map((row) => row.studentId),
         );
-        const trips = await repository.trips(db, scope, [
-            ...new Set([...routeIds, ...current.map((row) => row.routeId)]),
-        ]);
+        const trips = await repository.trips(
+            db,
+            scope,
+            [...new Set([...routeIds, ...current.map((row) => row.routeId)])],
+            demand.data.map((row) => row.registrationDayId),
+        );
         const byStudent = new Map(current.map((row) => [row.studentId, row]));
         const loadByRoute = new Map(
             loads.map((row) => [row.routeId, row._count._all]),
         );
         const tripsByRoute = new Map<string, ReturnType<typeof tripView>[]>();
+        const tripsByDay = new Map<string, ReturnType<typeof tripView>[]>();
         for (const trip of trips) {
             const { routeId } = trip.scheduleIdRef;
+            const view = tripView(trip);
             const views = tripsByRoute.get(routeId) ?? [];
-            views.push(tripView(trip));
+            views.push(view);
             tripsByRoute.set(routeId, views);
+            for (const { registrationDayId } of trip.TripPassengerByTripId) {
+                const linked = tripsByDay.get(registrationDayId) ?? [];
+                linked.push(view);
+                tripsByDay.set(registrationDayId, linked);
+            }
         }
         return {
             serviceDate: query.serviceDate,
@@ -144,14 +154,22 @@ export async function listAssignments(
             metadata: demand.metadata,
             data: demand.data.map((row) => {
                 const assignment = byStudent.get(row.studentId);
+                const routeTrips = assignment
+                    ? (tripsByRoute.get(assignment.routeId) ?? [])
+                    : [];
+                const linkedTrips = tripsByDay.get(row.registrationDayId) ?? [];
+                const affectedTrips = new Map(
+                    [...routeTrips, ...linkedTrips].map((trip) => [
+                        trip.id,
+                        trip,
+                    ]),
+                );
                 return {
                     registrationDayId: row.registrationDayId,
                     student: row.student,
                     approvedStop: row.approvedStop,
                     assignment: assignmentView(assignment),
-                    trips: assignment
-                        ? (tripsByRoute.get(assignment.routeId) ?? [])
-                        : [],
+                    trips: [...affectedTrips.values()],
                 };
             }),
             routes: plan.routes.map((route) => ({
@@ -221,9 +239,12 @@ export async function saveAssignment(
 
                 const before = assignmentView(current);
                 if (!target) {
-                    const trips = await repository.trips(db, scope, [
-                        current!.routeId,
-                    ]);
+                    const trips = await repository.trips(
+                        db,
+                        scope,
+                        [current!.routeId],
+                        [registrationDayId],
+                    );
                     if (trips.some((trip) => tripView(trip).started)) {
                         throw new ConflictError(
                             "An affected trip has started",
@@ -286,6 +307,7 @@ export async function saveAssignment(
                     db,
                     scope,
                     current ? [current.routeId, route.id] : [route.id],
+                    [registrationDayId],
                 );
                 if (trips.some((trip) => tripView(trip).started)) {
                     throw new ConflictError(

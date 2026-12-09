@@ -453,7 +453,7 @@ export function buildOpenApi() {
         assignmentResponse,
         {
             body: assignmentBody,
-            note: "Use the current assignment ID to confirm a move or removal. A null target removes the assignment.",
+            note: "Use the current assignment ID to confirm a move or removal. For a move, use the destination plan ID in the URL. For removal, use the assignment's planVersionId in the URL and send a null target.",
         },
     );
     const schedules = versioned(
