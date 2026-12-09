@@ -27,18 +27,18 @@ describe("approved schema-next database contract", () => {
         );
     });
 
-    it("has 530 domain columns and exactly 182 restrictive foreign keys", async () => {
+    it("has 536 domain columns and exactly 185 restrictive foreign keys", async () => {
         const columns =
             await db.query(`SELECT count(*)::int AS count FROM information_schema.columns
             WHERE table_schema = 'public' AND table_name IN (
                 SELECT tablename FROM pg_tables WHERE schemaname = 'public'
                 AND tablename NOT IN ('_prisma_migrations','spatial_ref_sys'))`);
-        expect(columns.rows[0].count).toBe(530);
+        expect(columns.rows[0].count).toBe(536);
         const fks =
             await db.query(`SELECT c.confdeltype, c.confupdtype FROM pg_constraint c
             JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
             WHERE n.nspname = 'public' AND c.contype = 'f'`);
-        expect(fks.rows).toHaveLength(182);
+        expect(fks.rows).toHaveLength(185);
         expect(
             fks.rows.every(
                 (row) => row.confdeltype === "r" && row.confupdtype === "r",
@@ -47,6 +47,27 @@ describe("approved schema-next database contract", () => {
     });
 
     it.each([
+        [
+            "fk_registration_day_assigned_route_id",
+            "registration_day",
+            "planned_route",
+            "school_id, assigned_route_id",
+            "school_id, id",
+        ],
+        [
+            "fk_registration_day_assigned_planned_stop_id",
+            "registration_day",
+            "planned_stop",
+            "school_id, assigned_planned_stop_id, assigned_route_id",
+            "school_id, id, route_id",
+        ],
+        [
+            "fk_registration_day_assignment_updated_by_id",
+            "registration_day",
+            "user_account",
+            "school_id, assignment_updated_by_id",
+            "school_id, id",
+        ],
         [
             "fk_planned_passenger_planned_stop_id",
             "planned_passenger",

@@ -283,4 +283,105 @@ describe("schema-next data integrity", () => {
         );
         expect(before.rows[0].initial_vehicle_id).toBe(data("vehicle").id);
     });
+
+    async function assignmentDay(changes: Record<string, unknown> = {}) {
+        const registration = await clone(
+            db,
+            "service_registration",
+            data("serviceRegistration").id,
+        );
+        return clone(db, "registration_day", data("registrationDay").id, {
+            registration_id: registration.id,
+            ...changes,
+        });
+    }
+
+    it("defaults approved days to unassigned without discarding their approval snapshot", async () => {
+        const row = await assignmentDay();
+        expect(row).toMatchObject({
+            assigned_route_id: null,
+            assigned_planned_stop_id: null,
+            assignment_version: 0,
+            assignment_updated_by_id: null,
+            assignment_updated_at: null,
+            assignment_warning_acceptance_reason: null,
+        });
+        const source = await db.query(
+            "SELECT approved_stop_id, approval_stop_snapshot FROM registration_day WHERE id=$1",
+            [data("registrationDay").id],
+        );
+        expect(row.approved_stop_id).toEqual(source.rows[0].approved_stop_id);
+        expect(row.approval_stop_snapshot).toEqual(
+            source.rows[0].approval_stop_snapshot,
+        );
+    });
+
+    it("rejects partial assignments, negative versions, foreign-school targets and foreign route stops", async () => {
+        await expect(
+            assignmentDay({ assignment_version: -1 }),
+        ).rejects.toMatchObject({
+            code: "23514",
+            constraint: "ck_registration_day_assignment_version",
+        });
+        await expect(
+            assignmentDay({ assigned_route_id: data("plannedRoute").id }),
+        ).rejects.toMatchObject({
+            code: "23514",
+            constraint: "ck_registration_day_assignment_pair",
+        });
+        const otherRoute = await clone(
+            db,
+            "planned_route",
+            data("plannedRoute").id,
+            { route_code: randomUUID() },
+        );
+        await expect(
+            assignmentDay({
+                assigned_route_id: otherRoute.id,
+                assigned_planned_stop_id: data("plannedStop").id,
+            }),
+        ).rejects.toMatchObject({
+            code: "23503",
+            constraint: "fk_registration_day_assigned_planned_stop_id",
+        });
+        const foreignActor = await clone(
+            db,
+            "user_account",
+            data("userAccount").id,
+            { school_id: schoolB, email: `${randomUUID()}@schema.test` },
+        );
+        const foreignStudent = await clone(db, "student", data("student").id, {
+            school_id: schoolB,
+            student_code: randomUUID(),
+        });
+        const foreignRegistration = await clone(
+            db,
+            "service_registration",
+            data("serviceRegistration").id,
+            {
+                school_id: schoolB,
+                student_id: foreignStudent.id,
+                submitted_by_id: foreignActor.id,
+                reviewed_by_id: foreignActor.id,
+            },
+        );
+        await expect(
+            clone(db, "registration_day", data("registrationDay").id, {
+                school_id: schoolB,
+                registration_id: foreignRegistration.id,
+                requested_stop_id: null,
+                approved_stop_id: null,
+                assigned_route_id: data("plannedRoute").id,
+                assigned_planned_stop_id: data("plannedStop").id,
+            }),
+        ).rejects.toMatchObject({ code: "23503" });
+        await expect(
+            assignmentDay({
+                assignment_updated_by_id: foreignActor.id,
+            }),
+        ).rejects.toMatchObject({
+            code: "23503",
+            constraint: "fk_registration_day_assignment_updated_by_id",
+        });
+    });
 });

@@ -97,54 +97,55 @@ model SchoolPolicyVersion {
 }
 
 model UserAccount {
-  id                                   String                  @id(map: "pk_user_account") @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  schoolId                             String?                 @map("school_id") @db.Uuid
-  email                                String                  @map("email") @db.Text
-  displayName                          String                  @map("display_name") @db.Text
-  phone                                String?                 @map("phone") @db.Text
-  passwordHash                         String?                 @map("password_hash") @db.Text
-  role                                 String                  @map("role") @db.Text
-  status                               String                  @map("status") @db.Text
-  activatedAt                          DateTime?               @map("activated_at") @db.Timestamptz(3)
-  createdAt                            DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                            DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  deletedAt                            DateTime?               @map("deleted_at") @db.Timestamptz(3)
-  SchoolPolicyVersionByApprovedById    SchoolPolicyVersion[]   @relation("SchoolPolicyVersion_approvedById")
-  schoolIdRef                          School?                 @relation("UserAccount_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_account_school_id")
-  UserInviteByAccountId                UserInvite[]            @relation("UserInvite_accountId")
-  UserInviteByInvitedById              UserInvite[]            @relation("UserInvite_invitedById")
-  RefreshTokenByAccountId              RefreshToken[]          @relation("RefreshToken_accountId")
-  AuditLogByActorId                    AuditLog[]              @relation("AuditLog_actorId")
-  DriverProfileByAccountId             DriverProfile[]         @relation("DriverProfile_accountId")
-  GuardianLinkByGuardianAccountId      GuardianLink[]          @relation("GuardianLink_guardianAccountId")
-  GuardianLinkByConfirmedById          GuardianLink[]          @relation("GuardianLink_confirmedById")
-  StudentCardAssignmentByAssignedById  StudentCardAssignment[] @relation("StudentCardAssignment_assignedById")
-  StudentCardAssignmentByRevokedById   StudentCardAssignment[] @relation("StudentCardAssignment_revokedById")
-  ServiceRegistrationBySubmittedById   ServiceRegistration[]   @relation("ServiceRegistration_submittedById")
-  ServiceRegistrationByReviewedById    ServiceRegistration[]   @relation("ServiceRegistration_reviewedById")
-  AbsenceRequestBySubmittedById        AbsenceRequest[]        @relation("AbsenceRequest_submittedById")
-  AbsenceRequestByProcessedById        AbsenceRequest[]        @relation("AbsenceRequest_processedById")
-  StopChangeRequestBySubmittedById     StopChangeRequest[]     @relation("StopChangeRequest_submittedById")
-  StopChangeRequestByReviewedById      StopChangeRequest[]     @relation("StopChangeRequest_reviewedById")
-  PlanVersionByCreatedById             PlanVersion[]           @relation("PlanVersion_createdById")
-  PlanVersionByApprovedById            PlanVersion[]           @relation("PlanVersion_approvedById")
-  PlanFindingByAcceptedById            PlanFinding[]           @relation("PlanFinding_acceptedById")
-  RecurringScheduleByCreatedById       RecurringSchedule[]     @relation("RecurringSchedule_createdById")
-  TripByStartedById                    Trip[]                  @relation("Trip_startedById")
-  TripByCancelledById                  Trip[]                  @relation("Trip_cancelledById")
-  TripStopByChangedById                TripStop[]              @relation("TripStop_changedById")
-  TripPassengerByChangedById           TripPassenger[]         @relation("TripPassenger_changedById")
-  TripAssignmentByAssignedById         TripAssignment[]        @relation("TripAssignment_assignedById")
-  StudentTransferByConfirmedById       StudentTransfer[]       @relation("StudentTransfer_confirmedById")
-  AttendanceEventByRecordedById        AttendanceEvent[]       @relation("AttendanceEvent_recordedById")
-  AttendanceRevisionByCorrectedById    AttendanceRevision[]    @relation("AttendanceRevision_correctedById")
-  StudentTripResolutionByResolvedById  StudentTripResolution[] @relation("StudentTripResolution_resolvedById")
-  TripReconciliationByPerformedById    TripReconciliation[]    @relation("TripReconciliation_performedById")
-  TripReconciliationByVehicleCheckById TripReconciliation[]    @relation("TripReconciliation_vehicleCheckById")
-  TrackingSessionBySourceAccountId     TrackingSession[]       @relation("TrackingSession_sourceAccountId")
-  NotificationByActorId                Notification[]          @relation("Notification_actorId")
-  NotificationRecipientByAccountId     NotificationRecipient[] @relation("NotificationRecipient_accountId")
-  PushEndpointByAccountId              PushEndpoint[]          @relation("PushEndpoint_accountId")
+  id                                     String                  @id(map: "pk_user_account") @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  schoolId                               String?                 @map("school_id") @db.Uuid
+  email                                  String                  @map("email") @db.Text
+  displayName                            String                  @map("display_name") @db.Text
+  phone                                  String?                 @map("phone") @db.Text
+  passwordHash                           String?                 @map("password_hash") @db.Text
+  role                                   String                  @map("role") @db.Text
+  status                                 String                  @map("status") @db.Text
+  activatedAt                            DateTime?               @map("activated_at") @db.Timestamptz(3)
+  createdAt                              DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                              DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt                              DateTime?               @map("deleted_at") @db.Timestamptz(3)
+  SchoolPolicyVersionByApprovedById      SchoolPolicyVersion[]   @relation("SchoolPolicyVersion_approvedById")
+  schoolIdRef                            School?                 @relation("UserAccount_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_user_account_school_id")
+  UserInviteByAccountId                  UserInvite[]            @relation("UserInvite_accountId")
+  UserInviteByInvitedById                UserInvite[]            @relation("UserInvite_invitedById")
+  RefreshTokenByAccountId                RefreshToken[]          @relation("RefreshToken_accountId")
+  AuditLogByActorId                      AuditLog[]              @relation("AuditLog_actorId")
+  DriverProfileByAccountId               DriverProfile[]         @relation("DriverProfile_accountId")
+  GuardianLinkByGuardianAccountId        GuardianLink[]          @relation("GuardianLink_guardianAccountId")
+  GuardianLinkByConfirmedById            GuardianLink[]          @relation("GuardianLink_confirmedById")
+  StudentCardAssignmentByAssignedById    StudentCardAssignment[] @relation("StudentCardAssignment_assignedById")
+  StudentCardAssignmentByRevokedById     StudentCardAssignment[] @relation("StudentCardAssignment_revokedById")
+  ServiceRegistrationBySubmittedById     ServiceRegistration[]   @relation("ServiceRegistration_submittedById")
+  ServiceRegistrationByReviewedById      ServiceRegistration[]   @relation("ServiceRegistration_reviewedById")
+  RegistrationDayByAssignmentUpdatedById RegistrationDay[]       @relation("RegistrationDay_assignmentUpdatedById")
+  AbsenceRequestBySubmittedById          AbsenceRequest[]        @relation("AbsenceRequest_submittedById")
+  AbsenceRequestByProcessedById          AbsenceRequest[]        @relation("AbsenceRequest_processedById")
+  StopChangeRequestBySubmittedById       StopChangeRequest[]     @relation("StopChangeRequest_submittedById")
+  StopChangeRequestByReviewedById        StopChangeRequest[]     @relation("StopChangeRequest_reviewedById")
+  PlanVersionByCreatedById               PlanVersion[]           @relation("PlanVersion_createdById")
+  PlanVersionByApprovedById              PlanVersion[]           @relation("PlanVersion_approvedById")
+  PlanFindingByAcceptedById              PlanFinding[]           @relation("PlanFinding_acceptedById")
+  RecurringScheduleByCreatedById         RecurringSchedule[]     @relation("RecurringSchedule_createdById")
+  TripByStartedById                      Trip[]                  @relation("Trip_startedById")
+  TripByCancelledById                    Trip[]                  @relation("Trip_cancelledById")
+  TripStopByChangedById                  TripStop[]              @relation("TripStop_changedById")
+  TripPassengerByChangedById             TripPassenger[]         @relation("TripPassenger_changedById")
+  TripAssignmentByAssignedById           TripAssignment[]        @relation("TripAssignment_assignedById")
+  StudentTransferByConfirmedById         StudentTransfer[]       @relation("StudentTransfer_confirmedById")
+  AttendanceEventByRecordedById          AttendanceEvent[]       @relation("AttendanceEvent_recordedById")
+  AttendanceRevisionByCorrectedById      AttendanceRevision[]    @relation("AttendanceRevision_correctedById")
+  StudentTripResolutionByResolvedById    StudentTripResolution[] @relation("StudentTripResolution_resolvedById")
+  TripReconciliationByPerformedById      TripReconciliation[]    @relation("TripReconciliation_performedById")
+  TripReconciliationByVehicleCheckById   TripReconciliation[]    @relation("TripReconciliation_vehicleCheckById")
+  TrackingSessionBySourceAccountId       TrackingSession[]       @relation("TrackingSession_sourceAccountId")
+  NotificationByActorId                  Notification[]          @relation("Notification_actorId")
+  NotificationRecipientByAccountId       NotificationRecipient[] @relation("NotificationRecipient_accountId")
+  PushEndpointByAccountId                PushEndpoint[]          @relation("PushEndpoint_accountId")
 
   @@unique([email], map: "uq_user_account_email")
   @@unique([schoolId, id], map: "uq_user_account_school_id_id")
@@ -372,12 +373,21 @@ model RegistrationDay {
   requestedStopId                      String?             @map("requested_stop_id") @db.Uuid
   approvedStopId                       String?             @map("approved_stop_id") @db.Uuid
   approvalStopSnapshot                 Json?               @map("approval_stop_snapshot") @db.JsonB
+  assignedRouteId                      String?             @map("assigned_route_id") @db.Uuid
+  assignedPlannedStopId                String?             @map("assigned_planned_stop_id") @db.Uuid
+  assignmentVersion                    Int                 @default(0) @map("assignment_version")
+  assignmentUpdatedById                String?             @map("assignment_updated_by_id") @db.Uuid
+  assignmentUpdatedAt                  DateTime?           @map("assignment_updated_at") @db.Timestamptz(3)
+  assignmentWarningAcceptanceReason    String?             @map("assignment_warning_acceptance_reason") @db.Text
   createdAt                            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                            DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   schoolIdRef                          School              @relation("RegistrationDay_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_school_id")
   registrationIdRef                    ServiceRegistration @relation("RegistrationDay_registrationId", fields: [schoolId, registrationId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_registration_id")
   requestedStopIdRef                   Stop?               @relation("RegistrationDay_requestedStopId", fields: [schoolId, requestedStopId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_requested_stop_id")
   approvedStopIdRef                    Stop?               @relation("RegistrationDay_approvedStopId", fields: [schoolId, approvedStopId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_approved_stop_id")
+  assignedRouteIdRef                   PlannedRoute?       @relation("RegistrationDay_assignedRouteId", fields: [schoolId, assignedRouteId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_assigned_route_id")
+  assignedPlannedStopIdRef             PlannedStop?        @relation("RegistrationDay_assignedPlannedStopId", fields: [schoolId, assignedPlannedStopId, assignedRouteId], references: [schoolId, id, routeId], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_assigned_planned_stop_id")
+  assignmentUpdatedByIdRef             UserAccount?        @relation("RegistrationDay_assignmentUpdatedById", fields: [schoolId, assignmentUpdatedById], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_registration_day_assignment_updated_by_id")
   AbsenceRequestByRegistrationDayId    AbsenceRequest[]    @relation("AbsenceRequest_registrationDayId")
   StopChangeRequestByRegistrationDayId StopChangeRequest[] @relation("StopChangeRequest_registrationDayId")
   PlanDemandByRegistrationDayId        PlanDemand[]        @relation("PlanDemand_registrationDayId")
@@ -386,6 +396,7 @@ model RegistrationDay {
   @@unique([registrationId, serviceDate, direction], map: "uq_registration_day_registration_id_service_date_direction")
   @@unique([schoolId, id], map: "uq_registration_day_school_id_id")
   @@index([schoolId, serviceDate, direction, registrationId], map: "ix_registration_day_1")
+  @@index([schoolId, assignedRouteId, serviceDate, direction], map: "ix_registration_day_assignment")
   @@map("registration_day")
 }
 
@@ -542,24 +553,25 @@ model PlanDemand {
 }
 
 model PlannedRoute {
-  id                         String              @id(map: "pk_planned_route") @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  schoolId                   String              @map("school_id") @db.Uuid
-  planVersionId              String              @map("plan_version_id") @db.Uuid
-  routeCode                  String              @map("route_code") @db.Text
-  label                      String              @map("label") @db.Text
-  vehicleId                  String              @map("vehicle_id") @db.Uuid
-  capacitySnapshot           Int                 @map("capacity_snapshot")
-  distanceMetres             Float               @map("distance_metres") @db.DoublePrecision
-  durationSeconds            Int                 @map("duration_seconds")
-  createdAt                  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                  DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  schoolIdRef                School              @relation("PlannedRoute_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_route_school_id")
-  planVersionIdRef           PlanVersion         @relation("PlannedRoute_planVersionId", fields: [schoolId, planVersionId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_route_plan_version_id")
-  vehicleIdRef               Vehicle             @relation("PlannedRoute_vehicleId", fields: [schoolId, vehicleId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_route_vehicle_id")
-  PlannedStopByRouteId       PlannedStop[]       @relation("PlannedStop_routeId")
-  PlannedPassengerByRouteId  PlannedPassenger[]  @relation("PlannedPassenger_routeId")
-  PlanFindingByRouteId       PlanFinding[]       @relation("PlanFinding_routeId")
-  RecurringScheduleByRouteId RecurringSchedule[] @relation("RecurringSchedule_routeId")
+  id                               String              @id(map: "pk_planned_route") @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  schoolId                         String              @map("school_id") @db.Uuid
+  planVersionId                    String              @map("plan_version_id") @db.Uuid
+  routeCode                        String              @map("route_code") @db.Text
+  label                            String              @map("label") @db.Text
+  vehicleId                        String              @map("vehicle_id") @db.Uuid
+  capacitySnapshot                 Int                 @map("capacity_snapshot")
+  distanceMetres                   Float               @map("distance_metres") @db.DoublePrecision
+  durationSeconds                  Int                 @map("duration_seconds")
+  createdAt                        DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                        DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  schoolIdRef                      School              @relation("PlannedRoute_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_route_school_id")
+  planVersionIdRef                 PlanVersion         @relation("PlannedRoute_planVersionId", fields: [schoolId, planVersionId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_route_plan_version_id")
+  vehicleIdRef                     Vehicle             @relation("PlannedRoute_vehicleId", fields: [schoolId, vehicleId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_route_vehicle_id")
+  PlannedStopByRouteId             PlannedStop[]       @relation("PlannedStop_routeId")
+  PlannedPassengerByRouteId        PlannedPassenger[]  @relation("PlannedPassenger_routeId")
+  PlanFindingByRouteId             PlanFinding[]       @relation("PlanFinding_routeId")
+  RecurringScheduleByRouteId       RecurringSchedule[] @relation("RecurringSchedule_routeId")
+  RegistrationDayByAssignedRouteId RegistrationDay[]   @relation("RegistrationDay_assignedRouteId")
 
   @@unique([planVersionId, routeCode], map: "uq_planned_route_plan_version_id_route_code")
   @@unique([schoolId, id], map: "uq_planned_route_school_id_id")
@@ -568,20 +580,21 @@ model PlannedRoute {
 }
 
 model PlannedStop {
-  id                              String             @id(map: "pk_planned_stop") @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
-  schoolId                        String             @map("school_id") @db.Uuid
-  routeId                         String             @map("route_id") @db.Uuid
-  stopId                          String             @map("stop_id") @db.Uuid
-  sequenceNo                      Int                @map("sequence_no")
-  plannedTime                     DateTime           @map("planned_time") @db.Time(0)
-  stopSnapshot                    Json               @map("stop_snapshot") @db.JsonB
-  createdAt                       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                       DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  schoolIdRef                     School             @relation("PlannedStop_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_stop_school_id")
-  routeIdRef                      PlannedRoute       @relation("PlannedStop_routeId", fields: [schoolId, routeId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_stop_route_id")
-  stopIdRef                       Stop               @relation("PlannedStop_stopId", fields: [schoolId, stopId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_stop_stop_id")
-  PlannedPassengerByPlannedStopId PlannedPassenger[] @relation("PlannedPassenger_plannedStopId")
-  TripStopByPlannedStopId         TripStop[]         @relation("TripStop_plannedStopId")
+  id                                     String             @id(map: "pk_planned_stop") @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  schoolId                               String             @map("school_id") @db.Uuid
+  routeId                                String             @map("route_id") @db.Uuid
+  stopId                                 String             @map("stop_id") @db.Uuid
+  sequenceNo                             Int                @map("sequence_no")
+  plannedTime                            DateTime           @map("planned_time") @db.Time(0)
+  stopSnapshot                           Json               @map("stop_snapshot") @db.JsonB
+  createdAt                              DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                              DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  schoolIdRef                            School             @relation("PlannedStop_schoolId", fields: [schoolId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_stop_school_id")
+  routeIdRef                             PlannedRoute       @relation("PlannedStop_routeId", fields: [schoolId, routeId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_stop_route_id")
+  stopIdRef                              Stop               @relation("PlannedStop_stopId", fields: [schoolId, stopId], references: [schoolId, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_planned_stop_stop_id")
+  PlannedPassengerByPlannedStopId        PlannedPassenger[] @relation("PlannedPassenger_plannedStopId")
+  TripStopByPlannedStopId                TripStop[]         @relation("TripStop_plannedStopId")
+  RegistrationDayByAssignedPlannedStopId RegistrationDay[]  @relation("RegistrationDay_assignedPlannedStopId")
 
   @@unique([routeId, sequenceNo], map: "uq_planned_stop_route_id_sequence_no")
   @@unique([schoolId, id], map: "uq_planned_stop_school_id_id")
@@ -1008,8 +1021,8 @@ model TripReconciliation {
   NotificationByOriginReconciliationId Notification[]       @relation("Notification_originReconciliationId")
 
   @@unique([schoolId, id], map: "uq_trip_reconciliation_school_id_id")
-  @@index([schoolId, tripId, evaluatedAt(sort: Desc)], map: "ix_trip_reconciliation_1")
   @@unique([schoolId, id, tripId], map: "uq_trip_reconciliation_school_id_trip")
+  @@index([schoolId, tripId, evaluatedAt(sort: Desc)], map: "ix_trip_reconciliation_1")
   @@map("trip_reconciliation")
 }
 
