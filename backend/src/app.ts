@@ -153,12 +153,7 @@ app.use(
     authorize(["SCHOOL_ADMIN"]),
     scheduleRouter,
 );
-app.use(
-    "/api/bus-trips",
-    authenticate,
-    authorize(["SCHOOL_ADMIN"]),
-    tripRouter,
-);
+app.use("/api/bus-trips", authenticate, tripRouter);
 app.use(
     "/api/service-registrations",
     authenticate,

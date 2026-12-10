@@ -85,6 +85,8 @@ import {
     tripQuery,
     tripSchema,
     tripDetailSchema,
+    manifestSchema,
+    manifestRegenerationBody,
 } from "../modules/operations/trips";
 import { z } from "zod";
 import { activationBody, invitationBody } from "../modules/system/accounts";
@@ -94,7 +96,6 @@ import {
 } from "../http/contracts/pagination";
 import { reasonBody } from "../http/normalization";
 import { problemSchema } from "../http/contracts/problem";
-import { manifest, transportExamples } from "./transport-examples";
 
 type Options = {
     body?: z.ZodType;
@@ -485,7 +486,6 @@ export function buildOpenApi() {
     trips("post", "/{id}/cancel", "Cancel trip", tripDetailSchema, {
         body: cancelBody,
     });
-    const examples = transportExamples();
     const registrations = group(
         "Service registrations",
         "/api/service-registrations",
@@ -565,11 +565,21 @@ export function buildOpenApi() {
     );
     group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN", "assigned DRIVER"])(
         "get",
-        "/{tripId}/passengers",
-        "Read trip passenger manifest (fixture)",
-        manifest,
+        "/{id}/passengers",
+        "Read saved trip passenger manifest",
+        manifestSchema,
         {
-            fixtureExamples: examples.manifests,
+            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership.",
+        },
+    );
+    group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/passengers/regenerate",
+        "Regenerate a planned trip passenger manifest",
+        manifestSchema,
+        {
+            body: manifestRegenerationBody,
+            note: "Requires the current expectedDataVersion. Unchanged prepared manifests preserve IDs, timestamps and version. Started trips or operational overlays cannot be regenerated.",
         },
     );
     const ops = group("Service", "", []);

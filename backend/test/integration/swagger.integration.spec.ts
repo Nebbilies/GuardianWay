@@ -35,28 +35,22 @@ it("publishes mounted operations and groups transport fixtures by module", async
         }
     }
     expect(mounted).toContain("post /api/auth/token/login");
-    const fixturePaths = new Set(["/api/bus-trips/{tripId}/passengers"]);
-    for (const path of fixturePaths) {
-        const operation = spec.paths[path].get;
-        expect(operation["x-fixture-only"]).toBe(true);
-        expect(operation.tags).toEqual([
-            path.includes("bus-trips") ? "Trips" : "Service registrations",
-        ]);
-        expect(
-            Object.keys(
-                operation.responses["200"].content["application/json"].examples,
-            ).length,
-        ).toBeGreaterThan(1);
-    }
+    const manifestRead = spec.paths["/api/bus-trips/{id}/passengers"].get;
+    expect(manifestRead["x-fixture-only"]).not.toBe(true);
+    expect(manifestRead.tags).toEqual(["Trips"]);
+    expect(manifestRead.description).toContain(
+        "Access: SCHOOL_ADMIN or assigned DRIVER.",
+    );
+    expect(
+        spec.paths["/api/bus-trips/{id}/passengers/regenerate"].post
+            .description,
+    ).toContain("Access: SCHOOL_ADMIN.");
     const documented = [];
     for (const [path, item] of Object.entries(spec.paths)) {
         if (!path.startsWith("/api/")) {
             continue;
         }
         for (const method of Object.keys(item as Record<string, unknown>)) {
-            if (method === "get" && fixturePaths.has(path)) {
-                continue;
-            }
             documented.push(method + " " + path);
         }
     }

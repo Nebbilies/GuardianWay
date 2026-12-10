@@ -47,6 +47,7 @@ async function seed(connectionString) {
                                 completedAt: new Date(record.data.evaluatedAt),
                                 closedReconciliationId: record.data.id,
                             },
+                            select: { id: true },
                         });
                     }
                 }

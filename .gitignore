@@ -2,6 +2,7 @@
 .git
 .env
 node_modules
+/artifacts/
 dist
 .claude!/docs/superpowers/
 /backend/generated/database-client/

@@ -96,6 +96,7 @@ export const tripRepository = {
                 schoolId,
                 id,
                 status: "PLANNED",
+                startedAt: null,
                 dataVersion: expectedDataVersion,
             },
             data: { ...data, dataVersion: { increment: 1 } },

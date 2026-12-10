@@ -704,6 +704,7 @@ model Trip {
   status                        String                  @map("status") @db.Text
   dataVersion                   Int                     @map("data_version")
   startedAt                     DateTime?               @map("started_at") @db.Timestamptz(3)
+  passengerManifestPreparedAt   DateTime?               @map("passenger_manifest_prepared_at") @db.Timestamptz(3)
   startedById                   String?                 @map("started_by_id") @db.Uuid
   schoolDepartedAt              DateTime?               @map("school_departed_at") @db.Timestamptz(3)
   departureCheckedVersion       Int?                    @map("departure_checked_version")

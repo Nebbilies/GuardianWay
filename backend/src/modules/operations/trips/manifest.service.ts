@@ -1,0 +1,495 @@
+import { Prisma } from "@prisma/client";
+import type { TripPassenger, TripStop } from "@prisma/client";
+import {
+    transaction,
+    requireSerializableTransaction,
+    type Database,
+} from "../../../config/database";
+import {
+    AuthorizationError,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+} from "../../../errors/http-errors";
+import {
+    requireSchoolAdmin,
+    requireSchoolRoles,
+    type Principal,
+} from "../../../http/principal";
+import { dateText } from "../../../utils/school-time";
+import {
+    listEffectiveRouteAssignments,
+    requireApprovedRoute,
+    stopSnapshotSchema,
+} from "../../planning/route-plans";
+import { requireVehicle } from "../../records/vehicles";
+import { recordAudit, type RequestMetadata } from "../../system/audit";
+import { manifestRegenerationBody } from "./manifest.contracts";
+import { manifestRepository as repository } from "./manifest.repository";
+import { tripRepository } from "./trip.repository";
+
+type Trip = NonNullable<Awaited<ReturnType<typeof tripRepository.find>>>;
+
+export async function manifestTransaction<T>(
+    work: (db: Database) => Promise<T>,
+): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await transaction(work, "Serializable");
+        } catch (error) {
+            const meta =
+                error instanceof Prisma.PrismaClientKnownRequestError
+                    ? error.meta
+                    : undefined;
+            // Raw row locks report SQLSTATE 40001/40P01 as P2010; ORM writes
+            // report the same retryable transaction failures as P2034.
+            const adapterError = meta?.driverAdapterError as
+                { cause?: { originalCode?: string } } | undefined;
+            const rawStates = [meta?.code, adapterError?.cause?.originalCode];
+            const retryable =
+                error instanceof Prisma.PrismaClientKnownRequestError &&
+                (error.code === "P2034" ||
+                    (error.code === "P2010" &&
+                        rawStates.some(
+                            (state) => state === "40001" || state === "40P01",
+                        )));
+            if (!retryable) {
+                throw error;
+            }
+            if (attempt === 3) {
+                throw new ConflictError(
+                    "Assignments or trip changed concurrently; reload and retry",
+                    "MANIFEST_CONCURRENT_CHANGE",
+                );
+            }
+        }
+    }
+}
+
+export function requirePlannedTrip(trip: Trip, expectedDataVersion: number) {
+    if (trip.status !== "PLANNED" || trip.startedAt !== null) {
+        throw new ConflictError(
+            "Only never-started planned trips can be changed",
+            "TRIP_NOT_PLANNED",
+        );
+    }
+    if (trip.dataVersion !== expectedDataVersion) {
+        throw new ConflictError(
+            "Trip changed; reload before continuing",
+            "TRIP_VERSION_CONFLICT",
+        );
+    }
+}
+
+export async function lockManifestTrip(
+    db: Database,
+    schoolId: string,
+    id: string,
+) {
+    await repository.lock(db, schoolId, id);
+    const trip = await tripRepository.find(schoolId, id, db);
+    if (!trip) {
+        throw new NotFoundError("Trip not found");
+    }
+    return trip;
+}
+
+export function manifestChangeInstant(
+    rows: { effectiveFrom: Date; effectiveTo: Date | null }[],
+) {
+    return new Date(
+        rows.reduce(
+            (time, row) =>
+                Math.max(
+                    time,
+                    row.effectiveFrom.getTime() + 1,
+                    row.effectiveTo ? row.effectiveTo.getTime() + 1 : time,
+                ),
+            Date.now(),
+        ),
+    );
+}
+
+export async function requireNoManifestOperationalChanges(
+    db: Database,
+    trip: Trip,
+) {
+    if (await repository.operationalChanges(db, trip.schoolId, trip.id)) {
+        throw new ConflictError(
+            "This manifest has operational changes requiring their own reconciliation",
+            "MANIFEST_HAS_OPERATIONAL_CHANGES",
+        );
+    }
+}
+
+async function tripBasis(db: Database, trip: Trip) {
+    const schedule = await repository.basis(db, trip.schoolId, trip.scheduleId);
+    if (!schedule || schedule.direction !== trip.direction) {
+        throw new ConflictError(
+            "Trip schedule context is inconsistent",
+            "MANIFEST_SOURCE_INVALID",
+        );
+    }
+    try {
+        return {
+            schedule,
+            ...(await requireApprovedRoute(
+                trip.schoolId,
+                schedule.routeId,
+                db,
+            )),
+        };
+    } catch (error) {
+        if (error instanceof ConflictError) {
+            throw new ConflictError(
+                "Trip route no longer has an approved basis",
+                "MANIFEST_SOURCE_INVALID",
+            );
+        }
+        throw error;
+    }
+}
+
+export async function requireManifestCapacity(
+    db: Database,
+    trip: Trip,
+    count: number,
+    vehicleId = trip.initialVehicleId,
+) {
+    const { route } = await tripBasis(db, trip);
+    if (!vehicleId) {
+        throw new ConflictError(
+            "Trip requires a selected vehicle",
+            "MANIFEST_SOURCE_INVALID",
+        );
+    }
+    const vehicle = await requireVehicle(
+        trip.schoolId,
+        vehicleId,
+        db,
+        true,
+    ).catch((error: unknown) => {
+        if (error instanceof ValidationError) {
+            throw new ConflictError(
+                "The selected trip vehicle is no longer eligible",
+                "MANIFEST_SOURCE_INVALID",
+            );
+        }
+        throw error;
+    });
+    if (count > Math.min(route.capacitySnapshot, vehicle.studentCapacity)) {
+        throw new ConflictError(
+            "Passenger count exceeds the selected trip vehicle or approved route capacity",
+            "MANIFEST_CAPACITY_EXCEEDED",
+        );
+    }
+}
+
+async function readSaved(db: Database, trip: Trip) {
+    const passengers = await repository.passengers(db, trip.schoolId, trip.id);
+    const events = await repository.attendance(db, trip.schoolId, trip.id);
+    const attendance = new Map<
+        string,
+        { kind: "BOARD" | "ALIGHT"; occurredAt: Date }[]
+    >();
+    for (const event of events) {
+        if (event.eventKind !== "BOARD" && event.eventKind !== "ALIGHT") {
+            continue;
+        }
+        const values = attendance.get(event.studentId) ?? [];
+        values.push({ kind: event.eventKind, occurredAt: event.occurredAt });
+        attendance.set(event.studentId, values);
+    }
+    const views = passengers.map((row) => {
+        const student = row.studentIdRef,
+            stop = row.tripStopIdRef;
+        const snapshot = stopSnapshotSchema.parse(stop.stopSnapshot);
+        return {
+            id: row.id,
+            student: {
+                id: student.id,
+                code: student.studentCode,
+                name: student.fullName,
+            },
+            stop: { id: stop.stopId, code: snapshot.code, name: snapshot.name },
+            registrationDayId: row.registrationDayId,
+            plannedPassengerId: row.plannedPassengerId,
+            tripStopId: stop.id,
+            versionNo: row.versionNo,
+            disposition: row.disposition,
+            sequenceNo: stop.sequenceNo,
+            plannedAt: stop.plannedAt,
+            attendance: attendance.get(student.id) ?? [],
+        };
+    });
+    views.sort(
+        (a, b) =>
+            a.sequenceNo - b.sequenceNo ||
+            a.student.code.localeCompare(b.student.code) ||
+            a.id.localeCompare(b.id),
+    );
+    return {
+        trip: {
+            id: trip.id,
+            serviceDate: dateText(trip.serviceDate),
+            direction: trip.direction,
+            status: trip.status,
+            completedAt: trip.completedAt,
+            cancellationReason: trip.cancellationReason,
+            dataVersion: trip.dataVersion,
+            passengerManifestPrepared:
+                trip.passengerManifestPreparedAt !== null,
+            passengerManifestPreparedAt: trip.passengerManifestPreparedAt,
+        },
+        passengers: views,
+    };
+}
+
+async function authorizeDriver(db: Database, actor: Principal, trip: Trip) {
+    if (actor.role !== "DRIVER") {
+        return;
+    }
+    const denied = () =>
+        new AuthorizationError("This trip is not assigned to this driver");
+    const drivers = await repository.drivers(
+        db,
+        trip.schoolId,
+        actor.accountId,
+    );
+    if (drivers.length !== 1) {
+        throw denied();
+    }
+    const rows = await repository.assignments(db, trip.schoolId, trip.id);
+    let driverId: string | null = null;
+    if (
+        !rows.length &&
+        !trip.startedAt &&
+        trip.status !== "OPEN" &&
+        trip.status !== "COMPLETED"
+    ) {
+        driverId = trip.initialDriverId;
+    } else if (rows.length) {
+        const ordered = [...rows].reverse();
+        if (
+            ordered.some(
+                (row, index) =>
+                    index > 0 &&
+                    (!ordered[index - 1]!.effectiveTo ||
+                        ordered[index - 1]!.effectiveTo! > row.effectiveFrom),
+            )
+        ) {
+            throw denied();
+        }
+        if (trip.status === "COMPLETED" || trip.status === "CANCELLED") {
+            driverId = rows[0]!.driverId;
+        } else {
+            const now = new Date();
+            const active = rows.filter(
+                (row) =>
+                    row.effectiveFrom <= now &&
+                    (!row.effectiveTo || row.effectiveTo > now),
+            );
+            if (active.length === 1) {
+                driverId = active[0]!.driverId;
+            }
+        }
+    }
+    if (driverId !== drivers[0]!.id) {
+        throw denied();
+    }
+}
+
+// Shared by initial creation, explicit regeneration, and BL-017 immediately before start.
+// The caller owns the Serializable transaction; this function never commits it.
+export async function prepareTripManifest(
+    db: Database,
+    actor: Principal,
+    tripId: string,
+    options: {
+        expectedDataVersion: number;
+        initial?: boolean;
+        reason?: string;
+    },
+    metadata: RequestMetadata = {},
+) {
+    const { schoolId } = requireSchoolRoles(actor, ["SCHOOL_ADMIN", "DRIVER"]);
+    await requireSerializableTransaction(db);
+    const trip = await lockManifestTrip(db, schoolId, tripId);
+    requirePlannedTrip(trip, options.expectedDataVersion);
+    await authorizeDriver(db, actor, trip);
+    await requireNoManifestOperationalChanges(db, trip);
+    const { schedule } = await tripBasis(db, trip);
+    const assignments = await listEffectiveRouteAssignments(
+        schoolId,
+        {
+            routeId: schedule.routeId,
+            serviceDate: dateText(trip.serviceDate),
+            direction: trip.direction as "PICKUP" | "DROPOFF",
+        },
+        db,
+    );
+    const targets = assignments.map((assignment) => {
+        const stops = trip.stops.filter(
+            (stop) =>
+                stop.plannedStopId === assignment.plannedStopId &&
+                stop.stopId === assignment.approvedStopId,
+        );
+        if (stops.length !== 1) {
+            throw new ConflictError(
+                "Assignment cannot map to exactly one current trip stop",
+                "MANIFEST_STOP_MISMATCH",
+            );
+        }
+        return { ...assignment, tripStopId: stops[0]!.id };
+    });
+    await requireManifestCapacity(db, trip, targets.length);
+    const history = await repository.history(db, schoolId, trip.id);
+    const current = history.filter((row) => !row.effectiveTo);
+    const same = (row: TripPassenger, target: (typeof targets)[number]) =>
+        row.studentId === target.studentId &&
+        row.registrationDayId === target.registrationDayId &&
+        row.plannedPassengerId === target.plannedPassengerId &&
+        row.tripStopId === target.tripStopId &&
+        row.disposition === "EXPECTED";
+    const removed = current.filter(
+        (row) => !targets.some((target) => same(row, target)),
+    );
+    const added = targets.filter(
+        (target) => !current.some((row) => same(row, target)),
+    );
+    if (trip.passengerManifestPreparedAt && !removed.length && !added.length) {
+        return readSaved(db, trip);
+    }
+    const at = manifestChangeInstant(history);
+    for (const row of removed) {
+        await repository.close(db, schoolId, trip.id, row.id, at);
+    }
+    const addedIds: string[] = [];
+    for (const target of added) {
+        const previous = history.find(
+            (row) => row.studentId === target.studentId,
+        );
+        const row = await repository.create(db, {
+            schoolId,
+            tripId: trip.id,
+            studentId: target.studentId,
+            registrationDayId: target.registrationDayId,
+            plannedPassengerId: target.plannedPassengerId,
+            tripStopId: target.tripStopId,
+            versionNo: (previous?.versionNo ?? 0) + 1,
+            previousPassengerId: previous?.id,
+            disposition: "EXPECTED",
+            effectiveFrom: at,
+            changedById: actor.accountId,
+            changeReason: options.reason,
+        });
+        addedIds.push(row.id);
+    }
+    const result = await repository.mark(
+        db,
+        schoolId,
+        trip.id,
+        trip.dataVersion,
+        at,
+        options.initial === true,
+    );
+    if (result.count !== 1) {
+        throw new ConflictError(
+            "Trip changed; reload before continuing",
+            "TRIP_VERSION_CONFLICT",
+        );
+    }
+    await recordAudit(
+        db,
+        actor,
+        {
+            action: trip.passengerManifestPreparedAt
+                ? "trip.manifest_regenerated"
+                : "trip.manifest_prepared",
+            subjectKind: "TRIP",
+            subjectReference: trip.id,
+            reason: options.reason,
+            before: {
+                dataVersion: trip.dataVersion,
+                passengerCount: current.length,
+            },
+            after: {
+                dataVersion: trip.dataVersion + (options.initial ? 0 : 1),
+                passengerCount: targets.length,
+                addedPassengerIds: addedIds,
+                closedPassengerIds: removed.map((row) => row.id),
+                plannedPassengerIds: targets.map(
+                    (row) => row.plannedPassengerId,
+                ),
+                registrationDayIds: targets.map((row) => row.registrationDayId),
+            },
+        },
+        metadata,
+    );
+    return readSaved(db, (await tripRepository.find(schoolId, trip.id, db))!);
+}
+
+export async function rebindManifestStops(
+    db: Database,
+    actor: Principal,
+    trip: Trip,
+    replacements: Map<string, TripStop>,
+    at: Date,
+    history: TripPassenger[],
+) {
+    for (const row of history.filter((item) => !item.effectiveTo)) {
+        const stop = replacements.get(row.tripStopId);
+        if (!stop) {
+            throw new ConflictError(
+                "Passenger references an unexpected trip stop",
+                "MANIFEST_STOP_MISMATCH",
+            );
+        }
+        await repository.close(db, trip.schoolId, trip.id, row.id, at);
+        await repository.create(db, {
+            schoolId: row.schoolId,
+            tripId: row.tripId,
+            studentId: row.studentId,
+            registrationDayId: row.registrationDayId,
+            plannedPassengerId: row.plannedPassengerId,
+            tripStopId: stop.id,
+            versionNo: row.versionNo + 1,
+            previousPassengerId: row.id,
+            disposition: row.disposition,
+            absenceRequestId: row.absenceRequestId,
+            stopChangeRequestId: row.stopChangeRequestId,
+            effectiveFrom: at,
+            changedById: actor.accountId,
+            changeReason: "Preparation start time changed",
+        });
+    }
+}
+
+export const manifestService = {
+    async get(actor: Principal, id: string) {
+        const { schoolId } = requireSchoolRoles(actor, [
+            "SCHOOL_ADMIN",
+            "DRIVER",
+        ]);
+        return transaction(async (db) => {
+            const trip = await tripRepository.find(schoolId, id, db);
+            if (!trip) {
+                throw new NotFoundError("Trip not found");
+            }
+            await authorizeDriver(db, actor, trip);
+            return readSaved(db, trip);
+        }, "RepeatableRead");
+    },
+    async regenerate(
+        actor: Principal,
+        id: string,
+        input: unknown,
+        metadata: RequestMetadata,
+    ) {
+        requireSchoolAdmin(actor);
+        const options = manifestRegenerationBody.parse(input);
+        return manifestTransaction((db) =>
+            prepareTripManifest(db, actor, id, options, metadata),
+        );
+    },
+};

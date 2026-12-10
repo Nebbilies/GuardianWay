@@ -50,6 +50,10 @@ import {
     tripDetailSchema,
 } from "@/modules/operations/trips/contracts";
 import { listAudit, auditSchema } from "@/modules/system/audit/contracts";
+import {
+    manifestApi,
+    manifestSchema,
+} from "@/modules/operations/trips/manifest-contracts";
 import { landingProofSchema } from "@/modules/public-reporting/contracts";
 import { getLandingProof } from "@/app/(landing)/_lib/get-landing-proof";
 import {
@@ -112,6 +116,10 @@ const schemas: Record<string, z.ZodType> = {
     "trips.create": tripDetailSchema,
     "trips.update": tripDetailSchema,
     "trips.cancel": tripDetailSchema,
+    "manifests.populated": manifestSchema,
+    "manifests.empty": manifestSchema,
+    "manifests.noop": manifestSchema,
+    "manifests.changed": manifestSchema,
     "audit.list": pageSchema(auditSchema),
     "public.landing": landingProofSchema,
     "registrations.list": pageSchema(registrationSchema),
@@ -128,6 +136,15 @@ function studentId(record: Case) {
 async function invoke(record: Case) {
     const input = record.request.body;
     switch (record.id) {
+        case "manifests.populated":
+        case "manifests.empty":
+        case "problem.manifests.forbidden":
+            return manifestApi.get(resourceId(record));
+        case "manifests.noop":
+        case "manifests.changed":
+        case "problem.manifests.version":
+        case "problem.manifests.started":
+            return manifestApi.regenerate(resourceId(record), input);
         case "assignments.list": {
             const query = new URL(record.request.path, "http://provider.test")
                 .searchParams;

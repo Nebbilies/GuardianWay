@@ -13,6 +13,33 @@ export type AssignmentRecord = Prisma.PlannedPassengerGetPayload<{
 export class ConcurrentAssignmentWrite extends Error {}
 
 export const assignmentRepository = {
+    effective(db: Database, scope: Scope, routeId: string) {
+        return db.plannedPassenger.findMany({
+            where: { ...scope, routeId, endedAt: null },
+            include: {
+                studentIdRef: true,
+                plannedStopIdRef: true,
+                sourceDemandIdRef: {
+                    include: {
+                        registrationDayIdRef: {
+                            include: { registrationIdRef: true },
+                        },
+                    },
+                },
+            },
+            orderBy: { id: "asc" },
+        });
+    },
+    async lockStudents(db: Database, schoolId: string, ids: string[]) {
+        if (!ids.length) {
+            return;
+        }
+        await db.$queryRaw(Prisma.sql`
+            SELECT id FROM student WHERE school_id = ${schoolId}::uuid
+            AND id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+            ORDER BY id FOR SHARE
+        `);
+    },
     current(db: Database, scope: Scope, studentIds: string[]) {
         return db.plannedPassenger.findMany({
             where: { ...scope, endedAt: null, studentId: { in: studentIds } },

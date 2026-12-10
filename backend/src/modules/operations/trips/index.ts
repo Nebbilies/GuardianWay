@@ -1,2 +1,5 @@
 export { tripBody, tripPatch, cancelBody, tripQuery } from "./trip.contracts";
 export { tripSchema, tripDetailSchema } from "./trip.responses";
+export { manifestSchema } from "./manifest.responses";
+export { manifestRegenerationBody } from "./manifest.contracts";
+export { prepareTripManifest } from "./manifest.service";

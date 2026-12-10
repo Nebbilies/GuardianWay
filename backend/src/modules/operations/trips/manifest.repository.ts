@@ -1,0 +1,113 @@
+import type { Prisma } from "@prisma/client";
+import type { Database } from "../../../config/database";
+
+export const manifestRepository = {
+    lock(db: Database, schoolId: string, tripId: string) {
+        return db.$queryRaw`SELECT id FROM trip WHERE school_id = ${schoolId}::uuid AND id = ${tripId}::uuid FOR UPDATE`;
+    },
+    basis(db: Database, schoolId: string, scheduleId: string) {
+        return db.recurringSchedule.findFirst({
+            where: { schoolId, id: scheduleId },
+            select: { routeId: true, direction: true },
+        });
+    },
+    history(db: Database, schoolId: string, tripId: string) {
+        return db.tripPassenger.findMany({
+            where: { schoolId, tripId },
+            orderBy: [{ versionNo: "desc" }, { id: "asc" }],
+        });
+    },
+    passengers(db: Database, schoolId: string, tripId: string) {
+        return db.tripPassenger.findMany({
+            where: { schoolId, tripId, effectiveTo: null },
+            include: {
+                studentIdRef: {
+                    select: { id: true, studentCode: true, fullName: true },
+                },
+                tripStopIdRef: true,
+            },
+        });
+    },
+    attendance(db: Database, schoolId: string, tripId: string) {
+        return db.attendanceEvent.findMany({
+            where: { schoolId, tripId },
+            orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
+            select: { studentId: true, eventKind: true, occurredAt: true },
+        });
+    },
+    drivers(db: Database, schoolId: string, accountId: string) {
+        return db.driverProfile.findMany({
+            where: {
+                schoolId,
+                accountId,
+                deletedAt: null,
+            },
+            select: { id: true },
+        });
+    },
+    assignments(db: Database, schoolId: string, tripId: string) {
+        return db.tripAssignment.findMany({
+            where: { schoolId, tripId },
+            orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }],
+        });
+    },
+    async operationalChanges(db: Database, schoolId: string, tripId: string) {
+        const where = { schoolId, tripId };
+        const counts = await Promise.all([
+            db.attendanceEvent.count({ where }),
+            db.studentTripResolution.count({ where }),
+            db.tripReconciliation.count({ where }),
+            db.tripPassenger.count({
+                where: {
+                    ...where,
+                    OR: [
+                        { absenceRequestId: { not: null } },
+                        { stopChangeRequestId: { not: null } },
+                        { disposition: { not: "EXPECTED" } },
+                    ],
+                },
+            }),
+            db.tripStop.count({
+                where: { ...where, changeRequestId: { not: null } },
+            }),
+        ]);
+        return counts.some(Boolean);
+    },
+    close(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        id: string,
+        at: Date,
+    ) {
+        return db.tripPassenger.updateMany({
+            where: { schoolId, tripId, id, effectiveTo: null },
+            data: { effectiveTo: at },
+        });
+    },
+    create(db: Database, data: Prisma.TripPassengerUncheckedCreateInput) {
+        return db.tripPassenger.create({ data });
+    },
+    mark(
+        db: Database,
+        schoolId: string,
+        id: string,
+        version: number,
+        at: Date,
+        initial: boolean,
+    ) {
+        return db.trip.updateMany({
+            where: {
+                schoolId,
+                id,
+                status: "PLANNED",
+                startedAt: null,
+                dataVersion: version,
+            },
+            data: {
+                passengerManifestPreparedAt: at,
+                ...(initial ? {} : { dataVersion: { increment: 1 } }),
+            },
+        });
+    },
+};
