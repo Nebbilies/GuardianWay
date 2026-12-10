@@ -56,6 +56,7 @@ async function build(
         direction?: "PICKUP" | "DROPOFF";
         count?: number;
         create?: boolean;
+        siblingRoute?: boolean;
     } = {},
 ) {
     const direction = options.direction ?? "PICKUP";
@@ -84,6 +85,14 @@ async function build(
                   { stopId: terminal.body.id, plannedTime: "15:00" },
                   { stopId: fx.stopA.id, plannedTime: "15:30" },
               ];
+    const siblingVehicle = options.siblingRoute
+        ? await post("/api/buses", {
+              code: "SIBLING",
+              plateNumber: "SIBLING",
+              studentCapacity: 29,
+              status: "AVAILABLE",
+          })
+        : null;
     const draft = await post("/api/route-plans", {
         referenceDate: serviceDate,
         direction,
@@ -99,6 +108,18 @@ async function build(
                 durationSeconds: 3600,
                 stops,
             },
+            ...(siblingVehicle
+                ? [
+                      {
+                          routeCode: "SIBLING",
+                          label: "Sibling route",
+                          vehicleId: siblingVehicle.body.id,
+                          distanceMetres: 10000,
+                          durationSeconds: 3600,
+                          stops,
+                      },
+                  ]
+                : []),
         ],
     });
     const plan = planSchema.parse(
@@ -163,12 +184,20 @@ async function build(
             ).body,
         );
         const dayId = registration.days[0]!.id;
+        const assignmentRoute =
+            options.siblingRoute && index === 1 ? plan.routes[1]! : route;
+        const assignmentPoint = assignmentRoute.stops.find(
+            (stop) => stop.stopId === fx.stopA.id,
+        )!;
         const assigned = await request(app)
             .put(`${assignmentPath}/${dayId}`)
             .set("Cookie", admin)
             .send({
                 expectedAssignmentId: null,
-                target: { routeId: route.id, plannedStopId: point.id },
+                target: {
+                    routeId: assignmentRoute.id,
+                    plannedStopId: assignmentPoint.id,
+                },
             })
             .expect(200);
         demands.push({
@@ -362,7 +391,7 @@ it("rejects stale versions before reconciliation and rolls back the full mutatio
 });
 
 it("excludes other dates, directions, routes, ended allocations and undated legacy rosters", async () => {
-    const c = await build();
+    const c = await build({ count: 2, siblingRoute: true });
     const other = await post("/api/bus-trips", {
         scheduleId: c.schedule.id,
         serviceDate: "2026-09-09",
@@ -381,10 +410,6 @@ it("excludes other dates, directions, routes, ended allocations and undated lega
     const current = await prisma.plannedPassenger.findUniqueOrThrow({
         where: { id: c.demands[0]!.assignmentId! },
     });
-    await prisma.plannedPassenger.update({
-        where: { id: current.id },
-        data: { endedAt: new Date() },
-    });
     const {
         id: ignoredId,
         createdAt: ignoredCreatedAt,
@@ -395,9 +420,23 @@ it("excludes other dates, directions, routes, ended allocations and undated lega
     void ignoredCreatedAt;
     void ignoredUpdatedAt;
     await prisma.plannedPassenger.create({
+        data: { ...data, endedAt: new Date() },
+    });
+    await prisma.plannedPassenger.create({
         data: { ...data, direction: "DROPOFF" },
     });
-    expect((await regenerate(c.trip.id)).body.passengers).toEqual([]);
+    const manifest = manifestSchema.parse((await regenerate(c.trip.id)).body);
+    expect(
+        manifest.passengers.map((row) => ({
+            studentId: row.student.id,
+            plannedPassengerId: row.plannedPassengerId,
+        })),
+    ).toEqual([
+        {
+            studentId: c.demands[0]!.studentId,
+            plannedPassengerId: c.demands[0]!.assignmentId,
+        },
+    ]);
 });
 
 it.each([
