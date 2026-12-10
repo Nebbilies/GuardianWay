@@ -1,5 +1,9 @@
 import { Prisma } from "@prisma/client";
-import { transaction } from "../../../config/database";
+import {
+    transaction,
+    requireSerializableTransaction,
+    type Database,
+} from "../../../config/database";
 import {
     ConflictError,
     NotFoundError,
@@ -20,6 +24,116 @@ import {
 } from "./assignment.repository";
 import { planRepository } from "./plan.repository";
 import { stopSnapshotSchema } from "./plan.responses";
+import { requireApprovedRoute } from "./plan.service";
+import { requireActiveStops } from "../stops";
+
+export async function listEffectiveRouteAssignments(
+    schoolId: string,
+    context: {
+        routeId: string;
+        serviceDate: string;
+        direction: "PICKUP" | "DROPOFF";
+    },
+    database: Database,
+) {
+    await requireSerializableTransaction(database);
+    const invalid = () =>
+        new ConflictError(
+            "Daily assignments contain stale or inconsistent source data",
+            "MANIFEST_SOURCE_INVALID",
+        );
+    const date = dateValue(context.serviceDate);
+    let basis;
+    try {
+        basis = await requireApprovedRoute(schoolId, context.routeId, database);
+    } catch (error) {
+        if (error instanceof ConflictError) {
+            throw invalid();
+        }
+        throw error;
+    }
+    const { plan, route } = basis;
+    if (
+        !plan.effectiveFrom ||
+        plan.direction !== context.direction ||
+        date < plan.effectiveFrom ||
+        (plan.effectiveTo && date > plan.effectiveTo)
+    ) {
+        throw invalid();
+    }
+    const rows = await repository.effective(
+        database,
+        {
+            schoolId,
+            serviceDate: date,
+            direction: context.direction,
+        },
+        route.id,
+    );
+    await repository.lockStudents(
+        database,
+        schoolId,
+        rows.map((row) => row.studentId),
+    );
+    let points;
+    try {
+        points = await requireActiveStops(
+            database,
+            schoolId,
+            rows.map((row) => row.plannedStopIdRef.stopId),
+            true,
+        );
+    } catch (error) {
+        if (error instanceof ValidationError) {
+            throw invalid();
+        }
+        throw error;
+    }
+    return rows.map((row) => {
+        const demand = row.sourceDemandIdRef;
+        const day = demand?.registrationDayIdRef;
+        const registration = day?.registrationIdRef;
+        const plannedStop = row.plannedStopIdRef;
+        const point = points.get(plannedStop.stopId);
+        if (
+            row.planVersionId !== plan.id ||
+            !demand ||
+            !day ||
+            !registration ||
+            demand.schoolId !== schoolId ||
+            demand.planVersionId !== plan.id ||
+            demand.studentId !== row.studentId ||
+            demand.stopId !== plannedStop.stopId ||
+            day.schoolId !== schoolId ||
+            day.serviceDate.getTime() !== date.getTime() ||
+            day.direction !== context.direction ||
+            day.approvedStopId !== plannedStop.stopId ||
+            registration.schoolId !== schoolId ||
+            registration.studentId !== row.studentId ||
+            registration.status !== "APPROVED" ||
+            plannedStop.schoolId !== schoolId ||
+            plannedStop.routeId !== route.id ||
+            !basis.stops.some((stop) => stop.id === plannedStop.id) ||
+            row.studentIdRef.schoolId !== schoolId ||
+            row.studentIdRef.status !== "ACTIVE" ||
+            row.studentIdRef.deletedAt ||
+            !point ||
+            point.kind !== "SERVICE_POINT" ||
+            !(context.direction === "PICKUP"
+                ? point.allowsPickup
+                : point.allowsDropoff)
+        ) {
+            throw invalid();
+        }
+        return {
+            plannedPassengerId: row.id,
+            registrationDayId: day.id,
+            studentId: row.studentId,
+            plannedStopId: row.plannedStopId,
+            approvedStopId: point.id,
+        };
+    });
+}
 
 function planOnDate(
     plan: Awaited<ReturnType<typeof planRepository.find>>,
