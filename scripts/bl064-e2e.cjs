@@ -7,6 +7,7 @@ const path = require("node:path");
 const os = require("node:os");
 const assert = require("node:assert/strict");
 const { spawn, spawnSync, execFileSync } = require("node:child_process");
+const { pipeline } = require("node:stream/promises");
 const { randomBytes } = require("node:crypto");
 const { PostgreSqlContainer } = require("@testcontainers/postgresql");
 const { GenericContainer } = require("testcontainers");
@@ -281,43 +282,49 @@ async function finishRecording() {
         ],
         { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] },
     );
+    children.push(encoder);
     let encoderErrors = "";
     encoder.stderr.on("data", (chunk) => {
         encoderErrors += chunk.toString();
     });
     const completed = new Promise((resolve, reject) => {
-        encoder.on("error", reject);
-        encoder.on("close", resolve);
+        encoder.once("error", reject);
+        encoder.once("close", (code) => {
+            if (code === 0) resolve();
+            else
+                reject(
+                    new Error("Recording encoding failed: " + encoderErrors),
+                );
+        });
+    }).catch((error) => {
+        encoder.stdin.destroy(error);
+        throw error;
     });
-    let index = 0;
-    // Resample actual live frames at 4 fps, holding the last captured screen
-    // between updates. The elapsed test time is preserved in the recording.
-    for (let instant = frames[0].at; instant <= endedAt; instant += 250) {
-        while (index + 1 < frames.length && frames[index + 1].at <= instant)
-            index++;
-        const bytes = fs.readFileSync(
-            path.join(output, "frames-jpeg", frames[index].name),
-        );
-        if (!encoder.stdin.write(bytes))
-            await new Promise((resolve, reject) => {
-                const drained = () => {
-                    encoder.stdin.off("error", failed);
-                    resolve();
-                };
-                const failed = (error) => {
-                    encoder.stdin.off("drain", drained);
-                    reject(error);
-                };
-                encoder.stdin.once("drain", drained);
-                encoder.stdin.once("error", failed);
-            });
-    }
-    encoder.stdin.end();
-    assert.equal(
-        await completed,
-        0,
-        "Recording encoding failed: " + encoderErrors,
-    );
+    await Promise.all([
+        completed,
+        pipeline(
+            (async function* () {
+                let index = 0;
+                // Resample actual live frames at 4 fps, holding the last captured
+                // screen between updates to preserve the elapsed test time.
+                for (
+                    let instant = frames[0].at;
+                    instant <= endedAt;
+                    instant += 250
+                ) {
+                    while (
+                        index + 1 < frames.length &&
+                        frames[index + 1].at <= instant
+                    )
+                        index++;
+                    yield fs.readFileSync(
+                        path.join(output, "frames-jpeg", frames[index].name),
+                    );
+                }
+            })(),
+            encoder.stdin,
+        ),
+    ]);
     assert(
         fs.statSync(video).size > 10000,
         "Recorded video is unexpectedly small",
