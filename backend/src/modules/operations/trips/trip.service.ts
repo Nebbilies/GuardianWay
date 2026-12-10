@@ -24,12 +24,25 @@ import { requireActiveStops } from "../../planning/stops";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { tripRepository } from "./trip.repository";
 import { tripBody, tripPatch, cancelBody, tripQuery } from "./trip.contracts";
+import { manifestRepository } from "./manifest.repository";
+import {
+    manifestTransaction,
+    prepareTripManifest,
+    lockManifestTrip,
+    requirePlannedTrip,
+    requireManifestCapacity,
+    requireNoManifestOperationalChanges,
+    manifestChangeInstant,
+    rebindManifestStops,
+} from "./manifest.service";
 type Trip = NonNullable<Awaited<ReturnType<typeof tripRepository.find>>>;
-function view<T extends { serviceDate: Date }>(row: T) {
+function view<
+    T extends { serviceDate: Date; passengerManifestPreparedAt: Date | null },
+>(row: T) {
     return {
         ...row,
         serviceDate: dateText(row.serviceDate),
-        passengerManifestPrepared: false,
+        passengerManifestPrepared: row.passengerManifestPreparedAt !== null,
     };
 }
 async function schoolTimezone(schoolId: string, database: Database) {
@@ -94,18 +107,7 @@ async function checkPolicy(
     }
 }
 function planned(before: Trip, version: number) {
-    if (before.status !== "PLANNED") {
-        throw new ConflictError(
-            "Only planned trips can be changed",
-            "TRIP_NOT_PLANNED",
-        );
-    }
-    if (before.dataVersion !== version) {
-        throw new ConflictError(
-            "Trip changed; reload before continuing",
-            "TRIP_VERSION_CONFLICT",
-        );
-    }
+    requirePlannedTrip(before, version);
 }
 export const tripService = {
     async list(actor: Principal, query: z.infer<typeof tripQuery>) {
@@ -133,7 +135,7 @@ export const tripService = {
     async create(actor: Principal, input: unknown, metadata: RequestMetadata) {
         const { schoolId } = requireSchoolAdmin(actor),
             data = tripBody.parse(input);
-        return transaction(async (database) => {
+        return manifestTransaction(async (database) => {
             const schedule = await requireActiveSchedule(
                 schoolId,
                 data.scheduleId,
@@ -225,6 +227,13 @@ export const tripService = {
                     changedById: actor.accountId,
                 });
             }
+            await prepareTripManifest(
+                database,
+                actor,
+                row.id,
+                { expectedDataVersion: 1, initial: true },
+                metadata,
+            );
             const after = (await tripRepository.find(
                 schoolId,
                 row.id,
@@ -252,11 +261,8 @@ export const tripService = {
     ) {
         const { schoolId } = requireSchoolAdmin(actor),
             data = tripPatch.parse(input);
-        return transaction(async (database) => {
-            const before = await tripRepository.find(schoolId, id, database);
-            if (!before) {
-                throw new NotFoundError("Trip not found");
-            }
+        return manifestTransaction(async (database) => {
+            const before = await lockManifestTrip(database, schoolId, id);
             planned(before, data.expectedDataVersion);
             const timezone = await schoolTimezone(schoolId, database),
                 date = dateText(before.serviceDate);
@@ -279,7 +285,17 @@ export const tripService = {
                 times,
             );
             if (data.vehicleId) {
-                await requireVehicle(schoolId, data.vehicleId, database);
+                const current = await manifestRepository.passengers(
+                    database,
+                    schoolId,
+                    id,
+                );
+                await requireManifestCapacity(
+                    database,
+                    before,
+                    current.length,
+                    data.vehicleId,
+                );
             }
             if (data.driverId) {
                 await requireDriver(schoolId, data.driverId, database);
@@ -302,14 +318,17 @@ export const tripService = {
                 );
             }
             if (delta) {
-                const at = new Date(
-                    Math.max(
-                        Date.now(),
-                        ...before.stops.map(
-                            (stop) => stop.effectiveFrom.getTime() + 1,
-                        ),
-                    ),
+                await requireNoManifestOperationalChanges(database, before);
+                const history = await manifestRepository.history(
+                    database,
+                    schoolId,
+                    id,
                 );
+                const at = manifestChangeInstant([...before.stops, ...history]);
+                const replacements = new Map<
+                    string,
+                    Awaited<ReturnType<typeof tripRepository.createStop>>
+                >();
                 for (const [index, stop] of before.stops.entries()) {
                     await tripRepository.closeStop(
                         database,
@@ -318,22 +337,34 @@ export const tripService = {
                         stop.id,
                         at,
                     );
-                    await tripRepository.createStop(database, {
-                        schoolId,
-                        tripId: id,
-                        logicalStopKey: stop.logicalStopKey,
-                        versionNo: stop.versionNo + 1,
-                        previousStopId: stop.id,
-                        plannedStopId: stop.plannedStopId,
-                        stopId: stop.stopId,
-                        sequenceNo: stop.sequenceNo,
-                        plannedAt: times[index]!,
-                        stopSnapshot: stop.stopSnapshot!,
-                        effectiveFrom: at,
-                        changedById: actor.accountId,
-                        changeReason: "Preparation start time changed",
-                    });
+                    const replacement = await tripRepository.createStop(
+                        database,
+                        {
+                            schoolId,
+                            tripId: id,
+                            logicalStopKey: stop.logicalStopKey,
+                            versionNo: stop.versionNo + 1,
+                            previousStopId: stop.id,
+                            plannedStopId: stop.plannedStopId,
+                            stopId: stop.stopId,
+                            sequenceNo: stop.sequenceNo,
+                            plannedAt: times[index]!,
+                            stopSnapshot: stop.stopSnapshot!,
+                            effectiveFrom: at,
+                            changedById: actor.accountId,
+                            changeReason: "Preparation start time changed",
+                        },
+                    );
+                    replacements.set(stop.id, replacement);
                 }
+                await rebindManifestStops(
+                    database,
+                    actor,
+                    before,
+                    replacements,
+                    at,
+                    history,
+                );
             }
             const after = (await tripRepository.find(schoolId, id, database))!;
             await recordAudit(
@@ -359,11 +390,8 @@ export const tripService = {
     ) {
         const { schoolId } = requireSchoolAdmin(actor),
             data = cancelBody.parse(input);
-        return transaction(async (database) => {
-            const before = await tripRepository.find(schoolId, id, database);
-            if (!before) {
-                throw new NotFoundError("Trip not found");
-            }
+        return manifestTransaction(async (database) => {
+            const before = await lockManifestTrip(database, schoolId, id);
             planned(before, data.expectedDataVersion);
             const result = await tripRepository.compareAndSet(
                 database,
