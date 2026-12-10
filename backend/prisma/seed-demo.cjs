@@ -81,6 +81,12 @@ async function seedSchoolData(database, schoolId, adminId, userPassword) {
         }
     }
     await database.$queryRaw`SELECT backfill_planned_passenger_dates(${schoolId}::uuid)`;
+    for (const tripId of newTrips) {
+        await database.$executeRaw`UPDATE trip t SET passenger_manifest_prepared_at = evidence.prepared_at
+            FROM (SELECT min(created_at) AS prepared_at FROM trip_passenger
+                WHERE school_id = ${schoolId}::uuid AND trip_id = ${tripId}::uuid) evidence
+            WHERE t.school_id = ${schoolId}::uuid AND t.id = ${tripId}::uuid AND evidence.prepared_at IS NOT NULL`;
+    }
 }
 async function seedDemo(
     client,

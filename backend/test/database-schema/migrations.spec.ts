@@ -128,6 +128,30 @@ describe("independent migration history", () => {
                 code: "23505",
                 constraint: "ux_current_planned_passenger",
             });
+            const preparationEvidence =
+                await other.query(`SELECT t.id, min(p.created_at) AS passenger_manifest_prepared_at
+                FROM trip t LEFT JOIN trip_passenger p ON p.trip_id = t.id AND p.school_id = t.school_id
+                GROUP BY t.id ORDER BY t.id`);
+            await other.query(
+                readFileSync(
+                    "prisma/migrations/20261210000000_trip_manifest_preparation/migration.sql",
+                    "utf8",
+                ),
+            );
+            expect(
+                (
+                    await other.query(
+                        "SELECT id, passenger_manifest_prepared_at FROM trip ORDER BY id",
+                    )
+                ).rows,
+            ).toEqual(preparationEvidence.rows);
+            expect(
+                (
+                    await other.query(
+                        "SELECT id, planned_passenger_id FROM trip_passenger ORDER BY id",
+                    )
+                ).rows,
+            ).toEqual(before.rows);
             expect(await catalog(other)).toEqual(await catalog(db));
         } finally {
             await other.end();
