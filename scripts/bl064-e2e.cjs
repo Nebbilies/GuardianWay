@@ -126,6 +126,10 @@ async function connectBrowser() {
         { windowsHide: true, stdio: "ignore" },
     );
     children.push(processHandle);
+    await new Promise((resolve, reject) => {
+        processHandle.once("spawn", resolve);
+        processHandle.once("error", reject);
+    });
     const portFile = path.join(profile, "DevToolsActivePort");
     for (let attempt = 0; !fs.existsSync(portFile) && attempt < 100; attempt++)
         await delay(100);
