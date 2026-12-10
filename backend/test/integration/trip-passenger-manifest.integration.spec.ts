@@ -672,6 +672,16 @@ it("enforces tenant and role permissions while keeping all other trip routes adm
     const c = await build();
     const driver = await loginAs(app, fx.driverA.email);
     await read(c.trip.id, driver).expect(200);
+    await prisma.driverProfile.update({
+        where: { id: fx.resourcesA.driver.id },
+        data: { status: "UNAVAILABLE" },
+    });
+    await read(c.trip.id, driver).expect(200);
+    await post(
+        "/api/bus-trips",
+        { scheduleId: c.schedule.id, serviceDate: "2026-09-09" },
+        400,
+    );
     await request(app)
         .get(`/api/bus-trips/${c.trip.id}/passengers`)
         .expect(401);
@@ -690,6 +700,15 @@ it("enforces tenant and role permissions while keeping all other trip routes adm
     await prisma.trip.update({
         where: { id: c.trip.id },
         data: { initialDriverId: null },
+    });
+    await read(c.trip.id, driver).expect(403);
+    await prisma.trip.update({
+        where: { id: c.trip.id },
+        data: { initialDriverId: fx.resourcesA.driver.id },
+    });
+    await prisma.driverProfile.update({
+        where: { id: fx.resourcesA.driver.id },
+        data: { deletedAt: new Date() },
     });
     await read(c.trip.id, driver).expect(403);
 });
@@ -779,6 +798,10 @@ it("authorizes the actual reassigned driver and reads stored attendance and hist
     await prisma.student.update({
         where: { id: fx.studentA.id },
         data: { deletedAt: new Date() },
+    });
+    await prisma.driverProfile.update({
+        where: { id: newDriver.id },
+        data: { status: "UNAVAILABLE" },
     });
     const currentDriver = await loginAs(app, newAccount.email);
     const saved = await read(c.trip.id, currentDriver).expect(200);

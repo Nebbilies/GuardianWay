@@ -41,7 +41,6 @@ export const manifestRepository = {
                 schoolId,
                 accountId,
                 deletedAt: null,
-                status: "AVAILABLE",
             },
             select: { id: true },
         });
