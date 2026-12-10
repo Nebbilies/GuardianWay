@@ -323,6 +323,11 @@ it("requires explicit regeneration and continues history when a removed student 
         trip: { dataVersion: 2 },
         passengers: [],
     });
+    const closedAt = new Date(Date.now() + 60_000);
+    await prisma.tripPassenger.update({
+        where: { id: first.id },
+        data: { effectiveTo: closedAt },
+    });
     await allocation(c, true);
     const returned = await regenerate(c.trip.id, 2);
     expect(returned.body.passengers[0]).toMatchObject({
@@ -336,6 +341,9 @@ it("requires explicit regeneration and continues history when a removed student 
     expect(rows[1]!.previousPassengerId).toBe(first.id);
     expect(rows[0]!.effectiveTo!.getTime()).toBeGreaterThan(
         rows[0]!.effectiveFrom.getTime(),
+    );
+    expect(rows[1]!.effectiveFrom.getTime()).toBeGreaterThan(
+        closedAt.getTime(),
     );
     expect(rows[1]!.effectiveTo).toBeNull();
 });

@@ -94,10 +94,17 @@ export async function lockManifestTrip(
     return trip;
 }
 
-export function manifestChangeInstant(rows: { effectiveFrom: Date }[]) {
+export function manifestChangeInstant(
+    rows: { effectiveFrom: Date; effectiveTo: Date | null }[],
+) {
     return new Date(
         rows.reduce(
-            (time, row) => Math.max(time, row.effectiveFrom.getTime() + 1),
+            (time, row) =>
+                Math.max(
+                    time,
+                    row.effectiveFrom.getTime() + 1,
+                    row.effectiveTo ? row.effectiveTo.getTime() + 1 : time,
+                ),
             Date.now(),
         ),
     );
