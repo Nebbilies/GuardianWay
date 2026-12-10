@@ -5,6 +5,8 @@ import { z } from "zod";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import redisClient from "../../src/config/redis";
+import prisma from "../../src/config/prisma";
+import { manifestSchema } from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
 import { pageResponseSchema } from "../../src/http/contracts/pagination";
@@ -550,7 +552,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         assignmentListResponse,
         200,
     );
-    await capture(
+    const savedAssignment = await capture(
         "assignments.save",
         "put",
         `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP")!.id}`,
@@ -572,7 +574,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
             routeId: approved.body.routes[0]!.id,
             effectiveFrom: "2026-09-03",
             effectiveTo: "2026-12-31",
-            weekdays: [1, 2, 3, 4, 5],
+            weekdays: [1, 2, 3, 4, 5, 7],
             plannedStartTime: "06:45",
             defaultVehicleId: vehicle.body.id,
             defaultDriverId: driver.body.driver.id,
@@ -605,6 +607,86 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         { expectedDataVersion: 1, plannedStartTime: "06:50" },
         tripDetailSchema,
         200,
+    );
+    await capture(
+        "manifests.empty",
+        "get",
+        `/api/bus-trips/${trip.body.id}/passengers`,
+        undefined,
+        manifestSchema,
+        200,
+    );
+    const populatedTrip = await request(app)
+        .post("/api/bus-trips")
+        .set("Cookie", admin)
+        .send({ scheduleId: schedule.body.id, serviceDate: "2026-12-20" })
+        .expect(201);
+    const manifestPath = `/api/bus-trips/${populatedTrip.body.id}/passengers`;
+    const populated = await capture(
+        "manifests.populated",
+        "get",
+        manifestPath,
+        undefined,
+        manifestSchema,
+        200,
+    );
+    expect(populated.body.passengers).toHaveLength(1);
+    await capture(
+        "manifests.noop",
+        "post",
+        manifestPath + "/regenerate",
+        { expectedDataVersion: 1 },
+        manifestSchema,
+        200,
+    );
+    await request(app)
+        .put(
+            `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP")!.id}`,
+        )
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: savedAssignment.body.assignment!.id,
+            target: null,
+            reason: "Released for contract verification",
+        })
+        .expect(200);
+    await capture(
+        "manifests.changed",
+        "post",
+        manifestPath + "/regenerate",
+        { expectedDataVersion: 1 },
+        manifestSchema,
+        200,
+    );
+    await capture(
+        "problem.manifests.version",
+        "post",
+        manifestPath + "/regenerate",
+        { expectedDataVersion: 1 },
+        problemSchema,
+        409,
+    );
+    await capture(
+        "problem.manifests.forbidden",
+        "get",
+        manifestPath,
+        undefined,
+        problemSchema,
+        403,
+        null,
+        parentAccessToken,
+    );
+    await prisma.trip.update({
+        where: { id: populatedTrip.body.id },
+        data: { status: "OPEN", startedAt: new Date() },
+    });
+    await capture(
+        "problem.manifests.started",
+        "post",
+        manifestPath + "/regenerate",
+        { expectedDataVersion: 2 },
+        problemSchema,
+        409,
     );
     await capture(
         "trips.cancel",

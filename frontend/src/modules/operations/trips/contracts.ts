@@ -40,7 +40,8 @@ export const tripSchema = z.object({
     operatingPolicyId: z.uuid().nullable(),
     cancellationReason: z.string().nullable(),
     cancelledAt: instant.nullable(),
-    passengerManifestPrepared: z.literal(false),
+    passengerManifestPrepared: z.boolean(),
+    passengerManifestPreparedAt: instant.nullable(),
     createdAt: instant,
     updatedAt: instant,
 });
