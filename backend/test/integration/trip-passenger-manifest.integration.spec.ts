@@ -896,16 +896,20 @@ it("serializes overlapping regeneration requests to one change and one stale-ver
         },
         { timeout: 20000 },
     );
-    await acquired;
-    const send = () =>
-        request(app)
-            .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)
-            .set("Cookie", admin)
-            .send({ expectedDataVersion: 1 })
-            .then((response) => response);
-    const first = send(),
-        second = send();
+    const pending: Promise<unknown>[] = [holder];
     try {
+        await Promise.race([acquired, holder]);
+        const send = () =>
+            request(app)
+                .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)
+                .set("Cookie", admin)
+                .send({ expectedDataVersion: 1 })
+                .then((response) => response);
+        const first = send();
+        pending.push(first);
+        const second = send();
+        pending.push(second);
+        void Promise.allSettled(pending);
         await vi.waitFor(
             async () => {
                 const [row] = await prisma.$queryRaw<
@@ -916,26 +920,28 @@ it("serializes overlapping regeneration requests to one change and one stale-ver
             },
             { timeout: 10000, interval: 25 },
         );
+        release();
+        await holder;
+        const responses = await Promise.all([first, second]);
+        expect(responses.map((response) => response.status).sort()).toEqual([
+            200, 409,
+        ]);
+        expect(
+            responses.find((response) => response.status === 409)!.body.code,
+        ).toBe("TRIP_VERSION_CONFLICT");
+        expect((await read(c.trip.id)).body).toMatchObject({
+            trip: { dataVersion: 2 },
+            passengers: [],
+        });
+        expect(
+            await prisma.tripPassenger.count({
+                where: { tripId: c.trip.id, effectiveTo: null },
+            }),
+        ).toBe(0);
     } finally {
         release();
+        await Promise.allSettled(pending);
     }
-    await holder;
-    const responses = await Promise.all([first, second]);
-    expect(responses.map((response) => response.status).sort()).toEqual([
-        200, 409,
-    ]);
-    expect(
-        responses.find((response) => response.status === 409)!.body.code,
-    ).toBe("TRIP_VERSION_CONFLICT");
-    expect((await read(c.trip.id)).body).toMatchObject({
-        trip: { dataVersion: 2 },
-        passengers: [],
-    });
-    expect(
-        await prisma.tripPassenger.count({
-            where: { tripId: c.trip.id, effectiveTo: null },
-        }),
-    ).toBe(0);
 });
 
 it.each(["edit", "cancel"])(
@@ -959,30 +965,34 @@ it.each(["edit", "cancel"])(
             },
             { timeout: 20000 },
         );
-        await acquired;
-        const regeneration = request(app)
-            .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)
-            .set("Cookie", admin)
-            .send({ expectedDataVersion: 1 })
-            .then((response) => response);
-        const preparation = (
-            operation === "edit"
-                ? request(app)
-                      .patch(`/api/bus-trips/${c.trip.id}`)
-                      .set("Cookie", admin)
-                      .send({
-                          expectedDataVersion: 1,
-                          plannedStartTime: "06:50",
-                      })
-                : request(app)
-                      .post(`/api/bus-trips/${c.trip.id}/cancel`)
-                      .set("Cookie", admin)
-                      .send({
-                          expectedDataVersion: 1,
-                          reason: "Concurrent cancellation",
-                      })
-        ).then((response) => response);
+        const pending: Promise<unknown>[] = [holder];
         try {
+            await Promise.race([acquired, holder]);
+            const regeneration = request(app)
+                .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)
+                .set("Cookie", admin)
+                .send({ expectedDataVersion: 1 })
+                .then((response) => response);
+            pending.push(regeneration);
+            const preparation = (
+                operation === "edit"
+                    ? request(app)
+                          .patch(`/api/bus-trips/${c.trip.id}`)
+                          .set("Cookie", admin)
+                          .send({
+                              expectedDataVersion: 1,
+                              plannedStartTime: "06:50",
+                          })
+                    : request(app)
+                          .post(`/api/bus-trips/${c.trip.id}/cancel`)
+                          .set("Cookie", admin)
+                          .send({
+                              expectedDataVersion: 1,
+                              reason: "Concurrent cancellation",
+                          })
+            ).then((response) => response);
+            pending.push(preparation);
+            void Promise.allSettled(pending);
             await vi.waitFor(
                 async () => {
                     const [row] = await prisma.$queryRaw<
@@ -993,25 +1003,28 @@ it.each(["edit", "cancel"])(
                 },
                 { timeout: 10000, interval: 25 },
             );
+            release();
+            await holder;
+            const responses = await Promise.all([regeneration, preparation]);
+            expect(responses.map((response) => response.status).sort()).toEqual(
+                [200, 409],
+            );
+            const saved = await state(c.trip.id);
+            expect(saved.trip.dataVersion).toBe(2);
+            const current = saved.passengers.filter((row) => !row.effectiveTo);
+            expect(current).toHaveLength(responses[0]!.status === 200 ? 0 : 1);
+            expect(
+                current.every((row) =>
+                    saved.stops.some(
+                        (stop) =>
+                            stop.id === row.tripStopId && !stop.effectiveTo,
+                    ),
+                ),
+            ).toBe(true);
         } finally {
             release();
+            await Promise.allSettled(pending);
         }
-        await holder;
-        const responses = await Promise.all([regeneration, preparation]);
-        expect(responses.map((response) => response.status).sort()).toEqual([
-            200, 409,
-        ]);
-        const saved = await state(c.trip.id);
-        expect(saved.trip.dataVersion).toBe(2);
-        const current = saved.passengers.filter((row) => !row.effectiveTo);
-        expect(current).toHaveLength(responses[0]!.status === 200 ? 0 : 1);
-        expect(
-            current.every((row) =>
-                saved.stops.some(
-                    (stop) => stop.id === row.tripStopId && !stop.effectiveTo,
-                ),
-            ),
-        ).toBe(true);
     },
 );
 
@@ -1033,13 +1046,16 @@ it("keeps a complete serial snapshot when an allocation changes while generation
         },
         { timeout: 20000 },
     );
-    await acquired;
-    const regeneration = request(app)
-        .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)
-        .set("Cookie", admin)
-        .send({ expectedDataVersion: 1 })
-        .then((response) => response);
+    const pending: Promise<unknown>[] = [holder];
     try {
+        await Promise.race([acquired, holder]);
+        const regeneration = request(app)
+            .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)
+            .set("Cookie", admin)
+            .send({ expectedDataVersion: 1 })
+            .then((response) => response);
+        pending.push(regeneration);
+        void Promise.allSettled(pending);
         await vi.waitFor(
             async () => {
                 const [row] = await prisma.$queryRaw<
@@ -1051,22 +1067,24 @@ it("keeps a complete serial snapshot when an allocation changes while generation
             { timeout: 10000, interval: 25 },
         );
         await allocation(c, false);
+        release();
+        await holder;
+        const result = await regeneration;
+        expect(result.status).toBe(200);
+        expect([0, 1]).toContain(result.body.passengers.length);
+        const currentVersion = result.body.trip.dataVersion;
+        expect(
+            (await regenerate(c.trip.id, currentVersion)).body.passengers,
+        ).toEqual([]);
+        const history = await prisma.tripPassenger.findMany({
+            where: { tripId: c.trip.id },
+        });
+        expect(history).toHaveLength(1);
+        expect(history[0]!.effectiveTo).not.toBeNull();
     } finally {
         release();
+        await Promise.allSettled(pending);
     }
-    await holder;
-    const result = await regeneration;
-    expect(result.status).toBe(200);
-    expect([0, 1]).toContain(result.body.passengers.length);
-    const currentVersion = result.body.trip.dataVersion;
-    expect(
-        (await regenerate(c.trip.id, currentVersion)).body.passengers,
-    ).toEqual([]);
-    const history = await prisma.tripPassenger.findMany({
-        where: { tripId: c.trip.id },
-    });
-    expect(history).toHaveLength(1);
-    expect(history[0]!.effectiveTo).not.toBeNull();
 });
 
 it.each(["start", "end"])(
