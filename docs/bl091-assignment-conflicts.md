@@ -50,16 +50,22 @@ BL-017 start and BL-026 reassignment writers must call the exported
 and maintain exactly one current actual assignment. The helper never starts or
 commits a transaction. Those future commands are outside BL-091.
 
-The `test:e2e:bl091` command requires **Windows x64**, Node.js 22 or newer,
-and a running Docker Desktop engine in Linux-container mode. Ports 8100 and
-3100 must be free. The shared harness uses Windows executable paths and
+The `test:e2e:bl091` command requires **Windows x64**, Node.js 22.12 or later
+in the 22.x line or Node.js 24 LTS, and a running Docker Desktop engine in
+Linux-container mode. Ports 8100 and 3100 must be free. The shared harness
+uses Windows executable paths and
 `taskkill`; it does not currently support Linux, macOS, or execution inside WSL.
 
-From the repository root in PowerShell, install the workspace dependencies and
-the browser/encoder caches, then run the scenario:
+From the repository root in PowerShell, install the workspace dependencies,
+generate the Prisma Client, install the browser and encoder caches, and run
+the scenario. Prisma's config requires `DATABASE_URL` for generation. The
+sample URL is only for generation, which does not connect to PostgreSQL.
+The E2E harness supplies its own connection URL for its disposable database.
 
 ```powershell
 npm.cmd ci
+$env:DATABASE_URL = 'postgresql://gw:gw_pw@localhost:5432/guardianway_test'
+npm.cmd run database:generate --workspace=@gw/backend
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:LOCALAPPDATA 'ms-playwright'
 npx.cmd --yes playwright@1.57.0 install chromium ffmpeg
 npm.cmd run test:e2e:bl091
