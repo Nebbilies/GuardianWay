@@ -50,8 +50,38 @@ BL-017 start and BL-026 reassignment writers must call the exported
 and maintain exactly one current actual assignment. The helper never starts or
 commits a transaction. Those future commands are outside BL-091.
 
-Run `npm run test:e2e:bl091` from the root for disposable PostgreSQL/Redis smoke
-checks and the recorded live browser scenario. It reuses the existing BL-064
+The `test:e2e:bl091` command requires **Windows x64**, Node.js 22 or newer,
+and a running Docker Desktop engine in Linux-container mode. Ports 8100 and
+3100 must be free. The shared harness uses Windows executable paths and
+`taskkill`; it does not currently support Linux, macOS, or execution inside WSL.
+
+From the repository root in PowerShell, install the workspace dependencies and
+the browser/encoder caches, then run the scenario:
+
+```powershell
+npm.cmd ci
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:LOCALAPPDATA 'ms-playwright'
+npx.cmd --yes playwright@1.57.0 install chromium ffmpeg
+npm.cmd run test:e2e:bl091
+```
+
+The pinned [Playwright 1.57.0 browser manifest](https://github.com/microsoft/playwright/blob/v1.57.0/packages/playwright-core/browsers.json)
+provides Chromium revision 1200 and FFmpeg revision 1011. The installer command
+does not add Playwright to the project's dependencies. Setting the cache path
+explicitly ensures installation matches the harness's fixed `%LOCALAPPDATA%`
+lookup, including when a different Playwright cache was previously configured.
+Verify these files exist after installation:
+
+- `%LOCALAPPDATA%\ms-playwright\chromium-1200\chrome-win64\chrome.exe`
+- `%LOCALAPPDATA%\ms-playwright\ffmpeg-1011\ffmpeg-win64.exe`
+
+The harness selects the lexicographically last `chromium-*` cache directory;
+ensure that selected directory also contains `chrome-win64\chrome.exe` if
+multiple Chromium revisions are installed. FFmpeg is always loaded from the
+fixed `ffmpeg-1011` directory; an encoder on `PATH` does not replace that cache.
+
+The command runs disposable PostgreSQL/Redis smoke checks and the recorded live
+browser scenario. It reuses the existing BL-064
 CDP/Chromium/FFmpeg harness and writes `artifacts/bl091/`: a JSON report, verified
 synthetic HTTP examples, screenshot, service logs, and `BL-091_E2E_Recording.webm`.
 The scenario checks Swagger conflicts and correction, the existing web edit
