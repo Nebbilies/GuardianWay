@@ -77,12 +77,12 @@ async function schedule(start = "06:30", end = "07:00") {
     });
     return row.id;
 }
-async function resources() {
+async function resources(code = "SECOND") {
     const vehicle = await prisma.vehicle.create({
         data: {
             schoolId: fx.schoolA.id,
-            code: "SECOND",
-            plateNumber: "SECOND",
+            code,
+            plateNumber: code,
             studentCapacity: 29,
             status: "AVAILABLE",
         },
@@ -90,8 +90,8 @@ async function resources() {
     const account = await prisma.userAccount.create({
         data: {
             schoolId: fx.schoolA.id,
-            email: "second@gw.test",
-            displayName: "Second",
+            email: `${code.toLowerCase()}@gw.test`,
+            displayName: code,
             role: "DRIVER",
             status: "ACTIVE",
             activatedAt: new Date(),
@@ -102,8 +102,8 @@ async function resources() {
         data: {
             schoolId: fx.schoolA.id,
             accountId: account.id,
-            code: "SECOND",
-            fullName: "Second",
+            code,
+            fullName: code,
             phone: "0900000001",
             status: "AVAILABLE",
         },
@@ -261,6 +261,57 @@ it("uses the actual current OPEN assignment, not initial or closed assignments",
     ).toBe("TRIP_NOT_PLANNED");
 });
 it.each([
+    ["create", "vehicle"],
+    ["create", "driver"],
+    ["edit", "vehicle"],
+    ["edit", "driver"],
+] as const)(
+    "blocks a %s overlapping an in-effect OPEN assignment with a finite end (%s)",
+    async (action, resource) => {
+        const actual = await resources();
+        const free = await resources("THIRD");
+        const assigned = {
+            vehicleId:
+                resource === "vehicle" ? actual.vehicleId : free.vehicleId,
+            driverId: resource === "driver" ? actual.driverId : free.driverId,
+        };
+        const startedAt = new Date(Date.now() - 60_000);
+        await prisma.trip.update({
+            where: { id: fx.tripA.id },
+            data: { status: "OPEN", startedAt },
+        });
+        await prisma.tripAssignment.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                tripId: fx.tripA.id,
+                ...actual,
+                effectiveFrom: startedAt,
+                effectiveTo: new Date(Date.now() + 60 * 60_000),
+                assignedById: fx.adminA.id,
+            },
+        });
+        const scheduleId =
+            action === "create"
+                ? await schedule()
+                : await schedule("07:00", "07:30");
+        const created =
+            action === "edit"
+                ? await post(scheduleId, assigned).expect(201)
+                : null;
+        const before = await snapshot();
+        const response = created
+            ? await patch(created.body.id, { plannedStartTime: "06:40" })
+            : await post(scheduleId, assigned);
+        expect(response.status).toBe(409);
+        expect(response.body.code).toBe(
+            resource === "vehicle"
+                ? "TRIP_VEHICLE_TIME_CONFLICT"
+                : "TRIP_DRIVER_TIME_CONFLICT",
+        );
+        expect(await snapshot()).toEqual(before);
+    },
+);
+it.each([
     "missing-assignment",
     "future-assignment",
     "missing-stops",
@@ -295,6 +346,61 @@ it.each([
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("TRIP_ASSIGNMENT_WINDOW_INVALID");
 });
+it.each([
+    ["starts at checkAt", "TRIP_VEHICLE_TIME_CONFLICT"],
+    ["ends at checkAt", null],
+    ["overlaps another effective assignment", "TRIP_ASSIGNMENT_WINDOW_INVALID"],
+] as const)("resolves actual assignment that %s", async (scenario, code) => {
+    const actual = await resources();
+    const checkAt = new Date("2026-08-31T23:45Z");
+    const startedAt = new Date("2026-08-31T23:30Z");
+    const endsLater = new Date("2026-09-01T00:30Z");
+    await prisma.trip.update({
+        where: { id: fx.tripA.id },
+        data: { status: "OPEN", startedAt },
+    });
+    const assignment = {
+        schoolId: fx.schoolA.id,
+        tripId: fx.tripA.id,
+        assignedById: fx.adminA.id,
+    };
+    await prisma.tripAssignment.create({
+        data: {
+            ...assignment,
+            ...actual,
+            effectiveFrom:
+                scenario === "starts at checkAt" ? checkAt : startedAt,
+            effectiveTo: scenario === "ends at checkAt" ? checkAt : endsLater,
+        },
+    });
+    if (scenario !== "starts at checkAt") {
+        await prisma.tripAssignment.create({
+            data: {
+                ...assignment,
+                vehicleId: fx.busA.id,
+                driverId: fx.resourcesA.driver.id,
+                effectiveFrom: checkAt,
+            },
+        });
+    }
+    const check = transaction(
+        (db) =>
+            requireTripAssignmentAvailability(db, fx.schoolA.id, {
+                ...actual,
+                checkAt,
+                plannedStartAt: startedAt,
+                stops: [
+                    { sequenceNo: 1, plannedAt: new Date("2026-09-01T00:00Z") },
+                ],
+            }),
+        "Serializable",
+    );
+    if (code) {
+        await expect(check).rejects.toMatchObject({ status: 409, code });
+    } else {
+        await expect(check).resolves.toBeUndefined();
+    }
+});
 it("rejects unauthenticated/forbidden/cross-school edits before availability", async () => {
     await request(app).post("/api/bus-trips").send({}).expect(401);
     const parent = await loginAs(app, fx.parentA.email);
@@ -324,7 +430,10 @@ it("requires a Serializable transaction for availability checks", async () => {
 
 // Hold the first two predicate reads after they finish, so both requests have
 // observed a free resource before either writes. Retries pass without waiting.
-function synchronizeReads(sharedDriver = false) {
+async function synchronizeReads(
+    requests: [request.Test, request.Test],
+    sharedDriver = false,
+) {
     const original = repository.candidates.bind(repository);
     let count = 0;
     let release!: () => void;
@@ -357,6 +466,34 @@ function synchronizeReads(sharedDriver = false) {
         }
         return rows;
     });
+    const pending = requests.map((operation) =>
+        Promise.resolve(operation.timeout({ deadline: 15000 })),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            gate,
+            Promise.race(pending).then((response) => {
+                throw new Error(
+                    `Request completed before assignment synchronization: HTTP ${response.status} ${response.body.code ?? ""}`,
+                );
+            }),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                    () =>
+                        reject(
+                            new Error("Assignment synchronization timed out"),
+                        ),
+                    4000,
+                );
+            }),
+        ]);
+        return await Promise.all(pending);
+    } finally {
+        clearTimeout(timer);
+        release();
+        await Promise.allSettled(pending);
+    }
 }
 it.each(["vehicle", "driver"])(
     "serializes competing creates on the same %s",
@@ -364,16 +501,18 @@ it.each(["vehicle", "driver"])(
         const second = await resources();
         const a = await schedule("07:00", "07:30"),
             b = await schedule("07:00", "07:30");
-        synchronizeReads(kind === "driver");
-        const results = await Promise.all([
-            post(a),
-            post(
-                b,
-                kind === "vehicle"
-                    ? { driverId: second.driverId }
-                    : { vehicleId: second.vehicleId },
-            ),
-        ]);
+        const results = await synchronizeReads(
+            [
+                post(a),
+                post(
+                    b,
+                    kind === "vehicle"
+                        ? { driverId: second.driverId }
+                        : { vehicleId: second.vehicleId },
+                ),
+            ],
+            kind === "driver",
+        );
         expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
         expect(results.find((r) => r.status === 409)!.body.code).toBe(
             kind === "vehicle"
@@ -389,8 +528,7 @@ it("serializes overlapping edits on distinct trips and preserves the loser's his
     const second = await resources();
     const created = await post(await schedule("07:00", "07:30"), second);
     expect(created.status).toBe(201);
-    synchronizeReads();
-    const results = await Promise.all([
+    const results = await synchronizeReads([
         patch(fx.tripA.id, { plannedStartTime: "07:00" }),
         patch(created.body.id, {
             vehicleId: fx.busA.id,
@@ -405,8 +543,7 @@ it("serializes overlapping edits on distinct trips and preserves the loser's his
 });
 it("serializes a create against a distinct-trip time edit", async () => {
     const id = await schedule("07:00", "07:30");
-    synchronizeReads();
-    const results = await Promise.all([
+    const results = await synchronizeReads([
         post(id),
         patch(fx.tripA.id, { plannedStartTime: "07:00" }),
     ]);

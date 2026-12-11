@@ -45,6 +45,7 @@ export async function requireTripAssignmentAvailability(
         schoolId,
         proposal.vehicleId,
         proposal.driverId,
+        checkAt,
         proposal.excludeTripId,
     );
     let vehicleConflict = false;
@@ -54,10 +55,7 @@ export async function requireTripAssignmentAvailability(
         let driverId = trip.initialDriverId;
         if (trip.status === "OPEN") {
             const assignments = trip.TripAssignmentByTripId;
-            if (
-                assignments.length !== 1 ||
-                assignments[0]!.effectiveFrom > checkAt
-            ) {
+            if (assignments.length !== 1) {
                 invalidEvidence();
             }
             vehicleId = assignments[0]!.vehicleId;

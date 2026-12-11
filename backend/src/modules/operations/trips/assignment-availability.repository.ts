@@ -6,8 +6,12 @@ export const assignmentAvailabilityRepository = {
         schoolId: string,
         vehicleId: string,
         driverId: string,
+        checkAt: Date,
         excludeTripId?: string,
     ) {
+        const notEnded = {
+            OR: [{ effectiveTo: null }, { effectiveTo: { gt: checkAt } }],
+        };
         return database.trip.findMany({
             where: {
                 schoolId,
@@ -27,9 +31,18 @@ export const assignmentAvailabilityRepository = {
                             { initialDriverId: driverId },
                             {
                                 TripAssignmentByTripId: {
+                                    // A future assignment can identify a trip with no effective assignment yet.
                                     some: {
-                                        effectiveTo: null,
-                                        OR: [{ vehicleId }, { driverId }],
+                                        schoolId,
+                                        AND: [
+                                            notEnded,
+                                            {
+                                                OR: [
+                                                    { vehicleId },
+                                                    { driverId },
+                                                ],
+                                            },
+                                        ],
                                     },
                                 },
                             },
@@ -49,11 +62,14 @@ export const assignmentAvailabilityRepository = {
                     orderBy: { sequenceNo: "asc" },
                 },
                 TripAssignmentByTripId: {
-                    where: { schoolId, effectiveTo: null },
+                    where: {
+                        schoolId,
+                        effectiveFrom: { lte: checkAt },
+                        ...notEnded,
+                    },
                     select: {
                         vehicleId: true,
                         driverId: true,
-                        effectiveFrom: true,
                     },
                 },
             },
