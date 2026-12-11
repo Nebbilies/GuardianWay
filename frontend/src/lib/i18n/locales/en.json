@@ -49,7 +49,10 @@
         "INVITATION_DELIVERY_FAILED": "The account was saved, but the invitation email could not be delivered. Use the invitation link below.",
         "REGISTRATION_ALREADY_REVIEWED": "This registration has already been reviewed. Reload to see the latest result.",
         "REGISTRATION_DAY_CONFLICT": "A service date and direction overlap with an approved registration. Check the student's schedule.",
-        "STUDENT_NOT_ACTIVE": "The student is no longer active. Check their profile before approving."
+        "STUDENT_NOT_ACTIVE": "The student is no longer active. Check their profile before approving.",
+        "TRIP_VEHICLE_TIME_CONFLICT": "This vehicle is reserved by an overlapping trip. Choose another vehicle or time.",
+        "TRIP_DRIVER_TIME_CONFLICT": "This driver is reserved by an overlapping trip. Choose another driver or time.",
+        "TRIP_ASSIGNMENT_WINDOW_INVALID": "Saved trip times or running assignments need review. Contact the coordinator."
     },
     "controls": {
         "retry": "Try again",

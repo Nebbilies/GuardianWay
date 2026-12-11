@@ -472,6 +472,9 @@ export function buildOpenApi() {
         scheduleSchema,
     );
     const trips = group("Trips", "/api/bus-trips", school);
+    // Agreed BL-091 policy: saved itinerary, half-open windows, no buffer.
+    const assignmentAvailabilityNote =
+        "Assignment occupancy is [planned start, last current saved stop), with zero turnaround buffer; adjacent trips are allowed. Same-school PLANNED and OPEN trips block both directions; COMPLETED/CANCELLED trips do not. OPEN uses the current actual assignment and saved planned window, not unlimited live overrun. Serializable create/update checks return 409 TRIP_VEHICLE_TIME_CONFLICT (vehicle takes precedence), TRIP_DRIVER_TIME_CONFLICT, or TRIP_ASSIGNMENT_WINDOW_INVALID for invalid saved evidence. Retry exhaustion retains MANIFEST_CONCURRENT_CHANGE. Future start/reassignment writers must use the same transaction-aware availability rule.";
     trips("get", "", "List trips", pageResponseSchema(tripSchema), {
         query: tripQuery,
     });
@@ -479,9 +482,13 @@ export function buildOpenApi() {
     trips("post", "", "Prepare trip", tripDetailSchema, {
         body: tripBody,
         status: 201,
+        note: assignmentAvailabilityNote,
     });
     trips("patch", "/{id}", "Update trip", tripDetailSchema, {
         body: tripPatch,
+        note:
+            assignmentAvailabilityNote +
+            " Omitted resources retain their saved values and are rechecked. State/version guards precede availability checks; duplicate creation retains TRIP_ALREADY_EXISTS.",
     });
     trips("post", "/{id}/cancel", "Cancel trip", tripDetailSchema, {
         body: cancelBody,
