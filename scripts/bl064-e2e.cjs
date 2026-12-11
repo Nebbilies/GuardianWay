@@ -16,7 +16,9 @@ const { PrismaPg } = require("@prisma/adapter-pg");
 const bcrypt = require("bcrypt");
 
 const root = path.resolve(__dirname, "..");
-const output = path.join(root, "artifacts", "bl064");
+// Share the disposable services, CDP browser and live screen recorder with BL-091.
+const bl091 = process.argv.includes("--bl091");
+const output = path.join(root, "artifacts", bl091 ? "bl091" : "bl064");
 const apiOrigin = "http://localhost:8100";
 const webOrigin = "http://localhost:3100";
 const day = "2026-12-15";
@@ -259,7 +261,10 @@ async function finishRecording() {
         "ffmpeg-1011",
         "ffmpeg-win64.exe",
     );
-    const video = path.join(output, "BL-064_E2E_Recording.webm");
+    const video = path.join(
+        output,
+        bl091 ? "BL-091_E2E_Recording.webm" : "BL-064_E2E_Recording.webm",
+    );
     const encoder = spawn(
         ffmpeg,
         [
@@ -525,7 +530,13 @@ async function run() {
     service("e2e-api", [path.join(root, "backend/dist/index.js")], root, env);
     service(
         "e2e-web",
-        [require.resolve("next/dist/bin/next"), "dev", "--port", "3100"],
+        [
+            require.resolve("next/dist/bin/next"),
+            "dev",
+            ...(bl091 ? ["--webpack"] : []),
+            "--port",
+            "3100",
+        ],
         path.join(root, "frontend"),
         env,
     );
@@ -538,6 +549,46 @@ async function run() {
         api(url, { method: "POST", body, token, status });
     assert.equal((await api("/healthz")).status, "ok");
     passed("smoke", "Live API and PostgreSQL/Redis readiness");
+    if (bl091) {
+        return require("./bl091-e2e-scenario.cjs")({
+            api,
+            post,
+            token,
+            db,
+            school,
+            adminUser,
+            driver,
+            account,
+            login,
+            parentToken,
+            foreignToken,
+            day,
+            passed,
+            ready,
+            navigate,
+            swagger,
+            apiOrigin,
+            webOrigin,
+            fillExpression,
+            capture,
+            delay,
+            output,
+            startBrowser: async () => {
+                await ready(webOrigin + "/login");
+                browser = await connectBrowser();
+                recordingActive = true;
+                await browser.send("Page.startScreencast", {
+                    format: "jpeg",
+                    quality: 80,
+                    maxWidth: 1440,
+                    maxHeight: 1000,
+                    everyNthFrame: 1,
+                });
+                return browser;
+            },
+            browserLogin,
+        });
+    }
     const spec = await api("/api/openapi.json");
     assert(spec.paths["/api/bus-trips/{id}/passengers"].get);
     assert(spec.paths["/api/bus-trips/{id}/passengers/regenerate"].post);
