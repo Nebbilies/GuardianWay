@@ -46,13 +46,24 @@ export async function manifestTransaction<T>(
             const adapterError = meta?.driverAdapterError as
                 { cause?: { originalCode?: string } } | undefined;
             const rawStates = [meta?.code, adapterError?.cause?.originalCode];
+            // At COMMIT the pg adapter can expose its error directly instead
+            // of wrapping it in P2034/P2010. PostgreSQL has rolled back the
+            // transaction, so retry the entire callback just as for ORM errors.
+            const commitCause =
+                error instanceof Error && error.name === "DriverAdapterError"
+                    ? (error as Error & { cause?: { originalCode?: string } })
+                          .cause
+                    : undefined;
             const retryable =
-                error instanceof Prisma.PrismaClientKnownRequestError &&
-                (error.code === "P2034" ||
-                    (error.code === "P2010" &&
-                        rawStates.some(
-                            (state) => state === "40001" || state === "40P01",
-                        )));
+                commitCause?.originalCode === "40001" ||
+                commitCause?.originalCode === "40P01" ||
+                (error instanceof Prisma.PrismaClientKnownRequestError &&
+                    (error.code === "P2034" ||
+                        (error.code === "P2010" &&
+                            rawStates.some(
+                                (state) =>
+                                    state === "40001" || state === "40P01",
+                            ))));
             if (!retryable) {
                 throw error;
             }

@@ -25,6 +25,7 @@ import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { tripRepository } from "./trip.repository";
 import { tripBody, tripPatch, cancelBody, tripQuery } from "./trip.contracts";
 import { manifestRepository } from "./manifest.repository";
+import { requireTripAssignmentAvailability } from "./assignment-availability.service";
 import {
     manifestTransaction,
     prepareTripManifest,
@@ -149,6 +150,20 @@ export const tripService = {
                 ),
                 date = dateValue(data.serviceDate);
             if (
+                await tripRepository.findDuplicate(
+                    database,
+                    schoolId,
+                    schedule.scheduleKey,
+                    date,
+                    schedule.direction,
+                )
+            ) {
+                throw new ConflictError(
+                    "Trip already exists for this schedule, date and direction",
+                    "TRIP_ALREADY_EXISTS",
+                );
+            }
+            if (
                 schedule.direction !== plan.direction ||
                 !plan.effectiveFrom ||
                 date < plan.effectiveFrom ||
@@ -199,6 +214,15 @@ export const tripService = {
                 stops.map((stop) => stop.stopId),
                 true,
             );
+            await requireTripAssignmentAvailability(database, schoolId, {
+                vehicleId: vehicle.id,
+                driverId: driver.id,
+                plannedStartAt,
+                stops: stops.map((stop, index) => ({
+                    sequenceNo: stop.sequenceNo,
+                    plannedAt: times[index]!,
+                })),
+            });
             const row = await tripRepository.create(database, {
                 schoolId,
                 scheduleId: schedule.id,
@@ -300,6 +324,16 @@ export const tripService = {
             if (data.driverId) {
                 await requireDriver(schoolId, data.driverId, database);
             }
+            await requireTripAssignmentAvailability(database, schoolId, {
+                vehicleId: data.vehicleId ?? before.initialVehicleId,
+                driverId: data.driverId ?? before.initialDriverId,
+                plannedStartAt,
+                stops: before.stops.map((stop, index) => ({
+                    sequenceNo: stop.sequenceNo,
+                    plannedAt: times[index]!,
+                })),
+                excludeTripId: id,
+            });
             const result = await tripRepository.compareAndSet(
                 database,
                 schoolId,

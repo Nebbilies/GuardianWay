@@ -124,6 +124,15 @@ describe("manual planning and trip preparation", () => {
             scheduleId: schedule.body.id,
             serviceDate: "2026-09-01",
         };
+        // BL-091 now reserves the seeded fixture trip's vehicle/driver too.
+        await request(app)
+            .post("/api/bus-trips/" + fx.tripA.id + "/cancel")
+            .set("Cookie", cookies)
+            .send({
+                expectedDataVersion: 1,
+                reason: "Release fixture reservation",
+            })
+            .expect(200);
         const trip = await request(app)
             .post("/api/bus-trips")
             .set("Cookie", cookies)

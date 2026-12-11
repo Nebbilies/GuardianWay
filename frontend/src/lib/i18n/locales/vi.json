@@ -49,7 +49,10 @@
         "INVITATION_DELIVERY_FAILED": "Đã lưu tài khoản nhưng không gửi được email mời. Sử dụng liên kết mời bên dưới.",
         "REGISTRATION_ALREADY_REVIEWED": "Đăng ký đã được xử lý. Tải lại để xem kết quả mới nhất.",
         "REGISTRATION_DAY_CONFLICT": "Có ngày và chiều trùng với đăng ký đã duyệt. Kiểm tra lại lịch của học sinh.",
-        "STUDENT_NOT_ACTIVE": "Học sinh không còn hoạt động. Kiểm tra hồ sơ trước khi duyệt."
+        "STUDENT_NOT_ACTIVE": "Học sinh không còn hoạt động. Kiểm tra hồ sơ trước khi duyệt.",
+        "TRIP_VEHICLE_TIME_CONFLICT": "Xe đã được phân công cho chuyến trùng giờ. Vui lòng chọn xe hoặc thời gian khác.",
+        "TRIP_DRIVER_TIME_CONFLICT": "Tài xế đã được phân công cho chuyến trùng giờ. Vui lòng chọn tài xế hoặc thời gian khác.",
+        "TRIP_ASSIGNMENT_WINDOW_INVALID": "Giờ chuyến hoặc phân công đang chạy cần được kiểm tra. Vui lòng liên hệ điều phối."
     },
     "controls": {
         "retry": "Thử lại",

@@ -9,6 +9,7 @@
     "shadcn": "^4.16.0"
   },
   "scripts": {
+    "test:e2e:bl091": "npm run build --workspace=@gw/backend && node scripts/bl064-e2e.cjs --bl091",
     "test:e2e:bl064": "npm run build --workspace=@gw/backend && node scripts/bl064-e2e.cjs",
     "pretest:contracts": "node scripts/generate-transport-fixtures.cjs --check",
     "test:contracts": "node scripts/test-contracts.cjs"

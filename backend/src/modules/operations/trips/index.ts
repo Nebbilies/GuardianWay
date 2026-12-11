@@ -3,3 +3,4 @@ export { tripSchema, tripDetailSchema } from "./trip.responses";
 export { manifestSchema } from "./manifest.responses";
 export { manifestRegenerationBody } from "./manifest.contracts";
 export { prepareTripManifest } from "./manifest.service";
+export { requireTripAssignmentAvailability } from "./assignment-availability.service";

@@ -30,6 +30,18 @@ function labels<
     };
 }
 export const tripRepository = {
+    findDuplicate(
+        database: Database,
+        schoolId: string,
+        scheduleKey: string,
+        serviceDate: Date,
+        direction: string,
+    ) {
+        return database.trip.findFirst({
+            where: { schoolId, scheduleKey, serviceDate, direction },
+            select: { id: true },
+        });
+    },
     async find(schoolId: string, id: string, database: Database = prisma) {
         const trip = await database.trip.findFirst({
             where: { schoolId, id },
