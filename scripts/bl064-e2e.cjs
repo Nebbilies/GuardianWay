@@ -21,6 +21,7 @@ const bl091 = process.argv.includes("--bl091");
 const output = path.join(root, "artifacts", bl091 ? "bl091" : "bl064");
 const apiOrigin = "http://localhost:8100";
 const webOrigin = "http://localhost:3100";
+const browserCache = path.join(process.env.LOCALAPPDATA, "ms-playwright");
 const day = "2026-12-15";
 const password = "E2e!" + randomBytes(18).toString("base64url");
 const report = {
@@ -103,17 +104,35 @@ async function login(user) {
         })
     ).session.accessToken;
 }
+function cachedExecutable(directoryPattern, executablePaths, name) {
+    const directories = fs
+        .readdirSync(browserCache)
+        .filter((item) => directoryPattern.test(item))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const directory of directories) {
+        for (const executablePath of executablePaths) {
+            const candidate = path.join(
+                browserCache,
+                directory,
+                executablePath,
+            );
+            if (fs.existsSync(candidate)) return candidate;
+        }
+    }
+    throw new Error(
+        `A local ${name} installation is required in ${browserCache}`,
+    );
+}
+
 async function connectBrowser() {
-    const cache = path.join(process.env.LOCALAPPDATA, "ms-playwright");
-    const chromium = fs
-        .readdirSync(cache)
-        .filter((item) => /^chromium-\d+$/.test(item))
-        .sort()
-        .at(-1);
-    assert(chromium, "A local Chromium installation is required");
+    const chromium = cachedExecutable(
+        /^chromium-\d+$/,
+        ["chrome-win64/chrome.exe", "chrome-win/chrome.exe"],
+        "Chromium",
+    );
     profile = fs.mkdtempSync(path.join(os.tmpdir(), "gw-bl064-browser-"));
     const processHandle = spawn(
-        path.join(cache, chromium, "chrome-win64", "chrome.exe"),
+        chromium,
         [
             "--headless",
             "--disable-gpu",
@@ -255,11 +274,10 @@ async function finishRecording() {
         path.join(output, "recorded-frames.json"),
         JSON.stringify({ frames, endedAt }),
     );
-    const ffmpeg = path.join(
-        process.env.LOCALAPPDATA,
-        "ms-playwright",
-        "ffmpeg-1011",
-        "ffmpeg-win64.exe",
+    const ffmpeg = cachedExecutable(
+        /^ffmpeg-\d+$/,
+        ["ffmpeg-win64.exe"],
+        "FFmpeg",
     );
     const video = path.join(
         output,
@@ -349,6 +367,86 @@ async function navigate(url, expected) {
     await browser.send("Page.navigate", { url });
     await browser.wait(expected || "document.readyState === 'complete'");
 }
+
+async function verifyPassengerDialog(manifest, filename) {
+    const { trip, passengers } = manifest;
+    const direction = trip.direction === "PICKUP" ? "Đón" : "Trả";
+    const rowLabel = JSON.stringify(`${trip.serviceDate} / ${direction}`);
+    const row = `Array.from(document.querySelectorAll('tbody tr')).find(row => row.cells[0]?.textContent.trim() === ${rowLabel})`;
+    const dialog = `document.querySelector('[role="dialog"][data-state="open"]')`;
+    const list = `${dialog}?.querySelector('section[aria-labelledby="trip-passenger-list-title"]')`;
+    await browser.wait(`!!(${row})`);
+    await browser.evaluate(`(${row}).querySelector('button').click()`);
+    await browser.wait(
+        `!!${dialog}?.querySelector('time[datetime=${JSON.stringify(trip.serviceDate)}]') && !!${list}`,
+    );
+    assert.equal(
+        await browser.evaluate(
+            `${dialog}.innerText.includes(String.fromCodePoint(0xb7)) || /phiên bản/i.test(${dialog}.innerText)`,
+        ),
+        false,
+        "Trip details should display related fields without middle-dot separators or version metadata",
+    );
+    if (passengers.length) {
+        const statusLabels = {
+            EXPECTED: null,
+            ABSENT_APPROVED: "Nghỉ",
+            FUTURE_STATUS: "Chưa rõ trạng thái",
+        };
+        const expectedRows = passengers.map(
+            ({ student, stop, sequenceNo, disposition }) => ({
+                student: student.name,
+                status: statusLabels[disposition],
+                stop: `${sequenceNo}. ${stop.name}`,
+            }),
+        );
+        await browser.wait(
+            `${list}?.querySelectorAll('li').length === ${expectedRows.length}`,
+        );
+        const shownRows = await browser.evaluate(
+            `Array.from(${list}.querySelectorAll('li'), row => ({
+                student: row.firstElementChild.textContent.trim(),
+                status: row.querySelector('[data-slot="badge"]')?.textContent.trim() ?? null,
+                stop: row.parentElement.previousElementSibling.textContent.trim(),
+            }))`,
+        );
+        assert.deepEqual(shownRows, expectedRows);
+    } else {
+        assert(trip.passengerManifestPrepared);
+        await browser.wait(
+            `${list}?.innerText.includes('Không có học sinh dự kiến cho chuyến này.')`,
+        );
+        assert.equal(
+            await browser.evaluate(`${list}.querySelectorAll('li').length`),
+            0,
+        );
+    }
+    if (trip.cancellationReason) {
+        assert(
+            await browser.evaluate(
+                `${dialog}.innerText.includes(${JSON.stringify(trip.cancellationReason)})`,
+            ),
+        );
+    }
+    passed(
+        "e2e",
+        `BL-066 ${trip.serviceDate} ${trip.direction} ${trip.status}: ${passengers.length} passengers match the API`,
+    );
+    await savePassengerScreenshot(filename);
+}
+
+async function savePassengerScreenshot(filename) {
+    await browser.evaluate("document.fonts.ready.then(() => true)");
+    const screenshot = await browser.send("Page.captureScreenshot", {
+        format: "png",
+    });
+    const directory = path.join(output, "bl066");
+    fs.mkdirSync(directory, { recursive: true });
+    const destination = path.join(directory, filename);
+    fs.writeFileSync(destination, Buffer.from(screenshot.data, "base64"));
+    (report.screenshots ??= []).push(path.relative(root, destination));
+}
+
 function fillExpression(selector, value) {
     return `(() => { const element = document.querySelector(${JSON.stringify(selector)}); if (!element) throw new Error('Input missing');
         const proto = element.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -621,10 +719,11 @@ async function run() {
         allowsDropoff: true,
         status: "ACTIVE",
     });
+    const rosterSize = 8;
     const vehicle = await post("/api/buses", {
         code: "BUS001",
         plateNumber: "BL064E2E",
-        studentCapacity: 4,
+        studentCapacity: rosterSize,
         status: "AVAILABLE",
     });
     const small = await post("/api/buses", {
@@ -634,7 +733,7 @@ async function run() {
         status: "AVAILABLE",
     });
     const students = [];
-    for (let index = 0; index < 3; index++) {
+    for (let index = 0; index <= rosterSize; index++) {
         const student = await post("/api/students", {
             studentCode: "E2E00" + (index + 1),
             fullName: "Manifest Student " + (index + 1),
@@ -688,7 +787,7 @@ async function run() {
         };
     }
     const demands = [];
-    for (const student of students.slice(0, 2)) {
+    for (const student of students.slice(0, rosterSize)) {
         const registration = await api("/api/service-registrations", {
             method: "POST",
             token: parentToken,
@@ -714,7 +813,8 @@ async function run() {
         );
         demands.push(...registration.days);
     }
-    let pickupTrip;
+    let pickupTrip, emptyDropoffManifest;
+    const manifests = {};
     for (const direction of ["PICKUP", "DROPOFF"]) {
         const draft = await post("/api/route-plans", planBody(direction));
         const plan = await post(
@@ -763,7 +863,8 @@ async function run() {
         const manifest = await api(`/api/bus-trips/${trip.id}/passengers`, {
             token,
         });
-        assert.equal(manifest.passengers.length, 2);
+        manifests[direction] = manifest;
+        assert.equal(manifest.passengers.length, rosterSize);
         assert.equal(manifest.trip.dataVersion, 1);
         assert(manifest.trip.passengerManifestPrepared);
         assert(
@@ -787,6 +888,7 @@ async function run() {
         const empty = await api(`/api/bus-trips/${emptyTrip.id}/passengers`, {
             token,
         });
+        if (direction === "DROPOFF") emptyDropoffManifest = empty;
         assert.equal(empty.passengers.length, 0);
         assert(empty.trip.passengerManifestPrepared);
         passed(
@@ -826,6 +928,19 @@ async function run() {
     await ready(webOrigin + "/login");
     browser = await connectBrowser();
     await navigate(webOrigin + "/login", "!!document.querySelector('#email')");
+    // Wait for the server-rendered form to respond to a client interaction.
+    await browser.wait(`(() => {
+        const field = document.querySelector('#password');
+        if (field?.type === 'text') return true;
+        document.querySelector('button[aria-label="Hiện mật khẩu"]')?.click();
+        return field?.type === 'text';
+    })()`);
+    await browser.evaluate(
+        `document.querySelector('button[aria-label="Ẩn mật khẩu"]').click()`,
+    );
+    await browser.wait(
+        "document.querySelector('#password')?.type === 'password'",
+    );
     recordingActive = true;
     await browser.send("Page.startScreencast", {
         format: "jpeg",
@@ -852,7 +967,7 @@ async function run() {
     const registration = await swagger("POST", "/api/service-registrations", {
         status: 201,
         body: {
-            studentId: students[2].id,
+            studentId: students[rosterSize].id,
             days: [
                 {
                     serviceDate: day,
@@ -1073,7 +1188,7 @@ async function run() {
     );
     await navigate(
         webOrigin + "/admin/trips",
-        "document.body.innerText.includes('Chuẩn bị chuyến') && !!document.querySelector('tbody tr')",
+        "document.body?.innerText.includes('Chuẩn bị chuyến') && !!document.querySelector('tbody tr')",
     );
     await delay(1500);
     assert(
@@ -1081,12 +1196,72 @@ async function run() {
             "document.body.innerText.includes('The server response is invalid')",
         )),
     );
-    await browser.evaluate(
-        "Array.from(document.querySelectorAll('tbody tr')).find(row=>row.innerText.includes('2026-12-15')).querySelector('button').click()",
+    const cancelledManifest = await api(
+        `/api/bus-trips/${trip.id}/passengers`,
+        {
+            token,
+        },
     );
-    await browser.wait(
-        "!!document.querySelector('[role=dialog]') && document.querySelector('[role=dialog]').innerText.includes('Phiên bản dữ liệu 5')",
+    assert.equal(cancelledManifest.trip.dataVersion, 5);
+    assert.equal(cancelledManifest.passengers.length, 1);
+    const pickup = manifests.PICKUP;
+    await db.$transaction([
+        db.tripPassenger.update({
+            where: { id: pickup.passengers[1].id },
+            data: { disposition: "ABSENT_APPROVED" },
+        }),
+        db.tripPassenger.update({
+            where: { id: pickup.passengers[2].id },
+            data: { disposition: "FUTURE_STATUS" },
+        }),
+    ]);
+    const pickupWithExceptions = await api(
+        `/api/bus-trips/${pickup.trip.id}/passengers`,
+        { token },
     );
+    const screenshots = [
+        [pickupWithExceptions, "01-chuyen-don.png"],
+        [manifests.DROPOFF, "02-chuyen-tra.png"],
+        [emptyDropoffManifest, "03-danh-sach-rong.png"],
+        [cancelledManifest, "04-chuyen-da-huy.png"],
+    ];
+    for (const [index, [manifest, filename]] of screenshots.entries()) {
+        if (index > 0) {
+            await browser.evaluate(
+                "document.querySelector('[role=dialog] [aria-label=\"Đóng\"]').click()",
+            );
+            await browser.wait(
+                "!document.querySelector('[role=dialog][data-state=open]')",
+            );
+        }
+        await verifyPassengerDialog(manifest, filename);
+        if (index === 0) {
+            const results = `document.querySelector('[aria-label="Kết quả danh sách học sinh"]')`;
+            assert(
+                await browser.evaluate(
+                    `${results}.scrollHeight > ${results}.clientHeight`,
+                ),
+            );
+            await browser.evaluate(
+                `${results}.scrollTop = ${results}.scrollHeight`,
+            );
+            assert(await browser.evaluate(`${results}.scrollTop > 0`));
+            const search = '[role="dialog"] input[type="search"]';
+            const student = manifest.passengers.at(-1).student;
+            await browser.evaluate(
+                fillExpression(search, student.code.toLowerCase()),
+            );
+            await browser.wait(
+                `${results}.querySelectorAll('li').length === 1 && ${results}.innerText.includes(${JSON.stringify(student.name)})`,
+            );
+            assert.equal(await browser.evaluate(`${results}.scrollTop`), 0);
+            await savePassengerScreenshot("05-tim-hoc-sinh.png");
+            passed(
+                "e2e",
+                "BL-066 scrolls the roster independently and filters by student code",
+            );
+        }
+    }
     await delay(1000);
     await capture();
     assert.equal(
