@@ -22,6 +22,10 @@ export const tripStartBody = z
             .refine(
                 (key) => !key.includes("\u0000"),
                 "Device key must not contain NUL characters",
+            )
+            .refine(
+                (key) => !/[\uD800-\uDFFF]/u.test(key),
+                "Device key must not contain unpaired UTF-16 surrogates",
             ),
     })
     .strict();

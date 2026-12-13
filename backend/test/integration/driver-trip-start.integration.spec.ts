@@ -148,18 +148,44 @@ async function unassign(c: Awaited<ReturnType<typeof build>>) {
         });
 }
 
-it("rejects a NUL device key with a field error before starting a transaction", async () => {
+it.each([
+    ["NUL", "phone\u0000key"],
+    ["unpaired high surrogate", "phone\uD800key"],
+    ["unpaired low surrogate", "phone\uDC00key"],
+])(
+    "rejects a %s device key with a field error before starting a transaction",
+    async (_, sourceDeviceKey) => {
+        const c = await build({ count: 0 });
+        const before = await state(c.trip.id);
+        const work = vi.spyOn(database, "transaction");
+        const response = await start(
+            c.trip.id,
+            1,
+            driver,
+            sourceDeviceKey,
+        ).expect(400);
+        expect(response.body.errors).toContainEqual(
+            expect.objectContaining({ field: "sourceDeviceKey" }),
+        );
+        expect(work).not.toHaveBeenCalled();
+        expect(await state(c.trip.id)).toEqual(before);
+    },
+);
+
+it("starts with a trimmed device key containing a valid surrogate pair", async () => {
     const c = await build({ count: 0 });
-    const before = await state(c.trip.id);
-    const work = vi.spyOn(database, "transaction");
-    const response = await start(c.trip.id, 1, driver, "phone\u0000key").expect(
-        400,
+    const response = await start(
+        c.trip.id,
+        1,
+        driver,
+        " phone-\uD83D\uDCF1 ",
+    ).expect(200);
+    expect(response.body.trackingSession.sourceDeviceKey).toBe(
+        "phone-\uD83D\uDCF1",
     );
-    expect(response.body.errors).toContainEqual(
-        expect.objectContaining({ field: "sourceDeviceKey" }),
+    expect((await state(c.trip.id)).sessions[0]!.sourceDeviceKey).toBe(
+        "phone-\uD83D\uDCF1",
     );
-    expect(work).not.toHaveBeenCalled();
-    expect(await state(c.trip.id)).toEqual(before);
 });
 
 it("opens at the driver-read clock even when Date.now reports a later time", async () => {
@@ -182,12 +208,21 @@ it("opens at the driver-read clock even when Date.now reports a later time", asy
     );
 });
 
-it.each(["marker", "stop", "passenger", "regeneration"] as const)(
+it.each([
+    "marker",
+    "regenerated-marker",
+    "stop",
+    "passenger",
+    "regeneration",
+] as const)(
     "preserves future %s timestamps and rejects start with a retryable conflict",
     async (kind) => {
         const c = await build();
         const future = new Date(new Date().getTime() + 60_000);
-        if (kind === "marker") {
+        if (kind === "marker" || kind === "regenerated-marker") {
+            if (kind === "regenerated-marker") {
+                expect((await unassign(c)).status).toBe(200);
+            }
             await prisma.trip.update({
                 where: { id: c.trip.id },
                 data: { passengerManifestPreparedAt: future },

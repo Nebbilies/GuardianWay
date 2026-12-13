@@ -48,3 +48,33 @@ it.each(["\u0000phone", "pho\u0000ne", "phone\u0000"])(
         }
     },
 );
+
+it.each([
+    "\uD800phone",
+    "pho\uDBFFne",
+    "phone\uDC00",
+    "pho\uDFFFne",
+    "phone\uDC00\uD800",
+    "phone\uD83D\uDCF1\uD800",
+])(
+    "rejects unpaired UTF-16 surrogates at the device-key field",
+    (sourceDeviceKey) => {
+        const parsed = tripStartBody.safeParse({
+            expectedDataVersion: 1,
+            sourceDeviceKey,
+        });
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+            expect(parsed.error.issues[0]!.path).toEqual(["sourceDeviceKey"]);
+        }
+    },
+);
+
+it("preserves a trimmed device key with a valid surrogate pair", () => {
+    expect(
+        tripStartBody.parse({
+            expectedDataVersion: 1,
+            sourceDeviceKey: " phone-\uD83D\uDCF1 ",
+        }).sourceDeviceKey,
+    ).toBe("phone-\uD83D\uDCF1");
+});

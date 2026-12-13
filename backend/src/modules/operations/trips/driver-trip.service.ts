@@ -264,6 +264,8 @@ export const driverTripService = {
             // Match the clock used by driver reads without backdating preparation history.
             const at = new Date();
             if (
+                (before.passengerManifestPreparedAt !== null &&
+                    before.passengerManifestPreparedAt > at) ||
                 refreshed.passengerManifestPreparedAt! > at ||
                 refreshed.stops.some((stop) => stop.effectiveFrom > at) ||
                 (passengerStart !== null && passengerStart > at)
