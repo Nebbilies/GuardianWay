@@ -1,3 +1,4 @@
+import { HttpError } from '../../auth/auth-api';
 import {
   decodeDriverTripPage,
   decodeDriverTripDetail,
@@ -26,7 +27,10 @@ export function createDriverTripApi(
     let response: Response;
     try {
       response = await transport('/api/bus-trips' + path, init);
-    } catch {
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 401) {
+        throw new DriverTripApiError(401, 'AUTHENTICATION_ERROR');
+      }
       throw new DriverTripApiError(0, 'NETWORK_ERROR');
     }
     const body: unknown = await response.json().catch(() => undefined);

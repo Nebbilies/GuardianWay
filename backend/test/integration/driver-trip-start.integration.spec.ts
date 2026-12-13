@@ -544,6 +544,53 @@ it.each(["session", "conditional-update"] as const)(
         expect(await state(c.trip.id)).toEqual(before);
     },
 );
+it("reads an OPEN trip only during its actual assignment's half-open window", async () => {
+    const c = await build();
+    const opened = await start(c.trip.id).expect(200);
+    const { assignment } = opened.body;
+    const effectiveFrom = new Date(assignment.effectiveFrom);
+    const effectiveTo = new Date(effectiveFrom.getTime() + 60_000);
+    await prisma.tripAssignment.update({
+        where: { id: assignment.id },
+        data: { effectiveTo },
+    });
+
+    const list = () =>
+        request(app)
+            .get("/api/bus-trips?status=OPEN")
+            .set("Cookie", driver)
+            .expect(200);
+
+    try {
+        vi.setSystemTime(effectiveFrom);
+        const expected = {
+            id: c.trip.id,
+            driver: { id: assignment.driverId },
+            vehicle: { id: assignment.vehicleId },
+            effectiveAssignment: {
+                ...assignment,
+                effectiveTo: effectiveTo.toISOString(),
+            },
+        };
+        const page = await list();
+        const detail = await get(c.trip.id).expect(200);
+        const manifest = await get(c.trip.id, "/passengers").expect(200);
+        expect(page.body.metadata.totalCount).toBe(1);
+        expect(page.body.data[0]).toMatchObject(expected);
+        expect(detail.body).toMatchObject(expected);
+        expect(manifest.body.passengers).toHaveLength(1);
+
+        vi.setSystemTime(effectiveTo);
+        const expired = await list();
+        expect(expired.body.data).toEqual([]);
+        expect(expired.body.metadata.totalCount).toBe(0);
+        await get(c.trip.id).expect(403);
+        await get(c.trip.id, "/passengers").expect(403);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
 it("uses the final actual driver for all reads and excludes overlapping evidence", async () => {
     const c = await build({ count: 0 }),
         other = await secondDriver();
@@ -594,6 +641,16 @@ it("uses the final actual driver for all reads and excludes overlapping evidence
         data: { status: "UNAVAILABLE" },
     });
     await get(c.trip.id, "", other.cookies).expect(200);
+    const completed = await request(app)
+        .get("/api/bus-trips?status=COMPLETED")
+        .set("Cookie", other.cookies)
+        .expect(200);
+    expect(completed.body.data).toMatchObject([
+        {
+            id: c.trip.id,
+            effectiveAssignment: { id: assignment.id },
+        },
+    ]);
     await prisma.tripAssignment.update({
         where: { id: assignment.id },
         data: { effectiveFrom: new Date(from.getTime() + 1) },

@@ -34,16 +34,12 @@ function ownership(driverId: string, at: Date) {
                 )
                 OR (
                     t.status = 'OPEN' AND t.started_at IS NOT NULL
-                    AND (SELECT count(*) FROM trip_assignment a
-                         WHERE a.school_id = t.school_id AND a.trip_id = t.id
-                           AND a.effective_from <= ${at}
-                           AND (a.effective_to IS NULL OR a.effective_to > ${at})) = 1
-                    AND EXISTS (
-                        SELECT 1 FROM trip_assignment a
+                    AND (
+                        SELECT count(*) = 1 AND bool_and(a.driver_id = ${driverId}::uuid)
+                        FROM trip_assignment a
                         WHERE a.school_id = t.school_id AND a.trip_id = t.id
-                          AND a.driver_id = ${driverId}::uuid
                           AND a.effective_from <= ${at}
-                          AND a.effective_to IS NULL
+                          AND (a.effective_to IS NULL OR a.effective_to > ${at})
                     )
                 )
             )
@@ -52,6 +48,66 @@ function ownership(driverId: string, at: Date) {
 }
 const vehicleFields = { id: true, code: true, plateNumber: true } as const;
 const driverFields = { id: true, code: true, fullName: true } as const;
+const assignmentOrder = [
+    { effectiveFrom: "desc" },
+    { id: "asc" },
+] satisfies Prisma.TripAssignmentOrderByWithRelationInput[];
+const resourceRefs = {
+    vehicleIdRef: { select: vehicleFields },
+    driverIdRef: { select: driverFields },
+} as const;
+function summaryFields(schoolId: string, at: Date) {
+    return {
+        id: true,
+        scheduleId: true,
+        scheduleKey: true,
+        serviceDate: true,
+        direction: true,
+        status: true,
+        dataVersion: true,
+        plannedStartAt: true,
+        startedAt: true,
+        completedAt: true,
+        cancellationReason: true,
+        cancelledAt: true,
+        initialVehicleId: true,
+        initialDriverId: true,
+        passengerManifestPreparedAt: true,
+        initialVehicleIdRef: { select: vehicleFields },
+        initialDriverIdRef: { select: driverFields },
+        TripAssignmentByTripId: {
+            where: {
+                schoolId,
+                OR: [
+                    {
+                        tripIdRef: {
+                            status: { in: ["COMPLETED", "CANCELLED"] },
+                        },
+                    },
+                    {
+                        tripIdRef: { status: "OPEN" },
+                        effectiveFrom: { lte: at },
+                        OR: [
+                            { effectiveTo: null },
+                            { effectiveTo: { gt: at } },
+                        ],
+                    },
+                ],
+            },
+            orderBy: assignmentOrder,
+            take: 1,
+            select: {
+                id: true,
+                tripId: true,
+                vehicleId: true,
+                driverId: true,
+                effectiveFrom: true,
+                effectiveTo: true,
+                ...resourceRefs,
+            },
+        },
+    } satisfies Prisma.TripSelect;
+}
 function relations(schoolId: string) {
     return {
         initialVehicleIdRef: { select: vehicleFields },
@@ -76,10 +132,9 @@ function relations(schoolId: string) {
         },
         TripAssignmentByTripId: {
             where: { schoolId },
-            orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }],
+            orderBy: assignmentOrder,
             include: {
-                vehicleIdRef: { select: vehicleFields },
-                driverIdRef: { select: driverFields },
+                ...resourceRefs,
                 TrackingSessionByAssignmentId: {
                     where: { schoolId },
                     orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }],
@@ -151,7 +206,7 @@ export const driverTripRepository = {
         );
         const rows = await db.trip.findMany({
             where: { schoolId, id: { in: ids.map((row) => row.id) } },
-            include: relations(schoolId),
+            select: summaryFields(schoolId, at),
         });
         const byId = new Map(rows.map((row) => [row.id, row]));
         return {

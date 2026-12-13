@@ -28,7 +28,12 @@ import {
 import { requireTripAssignmentAvailability } from "./assignment-availability.service";
 
 type Row = NonNullable<Awaited<ReturnType<typeof repository.find>>>;
-function assignmentView(row: Row["TripAssignmentByTripId"][number]) {
+type SummaryRow = NonNullable<
+    Awaited<ReturnType<typeof repository.list>>
+>["rows"][number];
+type Assignment = SummaryRow["TripAssignmentByTripId"][number];
+
+function assignmentView(row: Assignment) {
     return {
         id: row.id,
         tripId: row.tripId,
@@ -57,11 +62,11 @@ function assignmentAt(row: Row, at: Date) {
         ? row.TripAssignmentByTripId[0]
         : row.TripAssignmentByTripId.find(
               (value) =>
-                  value.effectiveFrom <= at && value.effectiveTo === null,
+                  value.effectiveFrom <= at &&
+                  (value.effectiveTo === null || value.effectiveTo > at),
           );
 }
-function summary(row: Row, at: Date) {
-    const actual = assignmentAt(row, at);
+function summary(row: SummaryRow, actual: Assignment | undefined) {
     const vehicle = actual?.vehicleIdRef ?? row.initialVehicleIdRef;
     const driver = actual?.driverIdRef ?? row.initialDriverIdRef;
     return {
@@ -101,7 +106,7 @@ function detail(row: Row, actor: Principal, at: Date) {
                 (value.effectiveTo === null && value.endedAt === null)),
     );
     return {
-        ...summary(row, at),
+        ...summary(row, actual),
         schedule: {
             id: schedule.id,
             scheduleKey: schedule.scheduleKey,
@@ -196,7 +201,9 @@ export const driverTripService = {
                 throw new ValidationError("Invalid sort field");
             }
             return pageResult(
-                result.rows.map((row) => summary(row, at)),
+                result.rows.map((row) =>
+                    summary(row, row.TripAssignmentByTripId[0]),
+                ),
                 result.count,
                 query,
             );

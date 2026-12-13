@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { HttpError } from '../../auth/auth-api';
 import { createDriverTripApi } from './api';
 
 it('leaves a lost start response unresolved and sends the command only once', async () => {
@@ -11,6 +12,18 @@ it('leaves a lost start response unresolved and sends the command only once', as
   ).rejects.toMatchObject({ status: 0, code: 'NETWORK_ERROR' });
   expect(transport).toHaveBeenCalledOnce();
 });
+it('preserves a session error thrown by the authenticated transport', async () => {
+  const transport = vi.fn(async () => {
+    throw new HttpError(401, 'Phiên đăng nhập không hợp lệ');
+  });
+  const trips = createDriverTripApi(transport);
+
+  await expect(
+    trips.start('trip', { expectedDataVersion: 1, sourceDeviceKey: 'phone' }),
+  ).rejects.toMatchObject({ status: 401, code: 'AUTHENTICATION_ERROR' });
+  expect(transport).toHaveBeenCalledOnce();
+});
+
 it('rejects a success response without the committed trip and source context', async () => {
   const trips = createDriverTripApi(
     async () => new Response('{}', { status: 200 }),
