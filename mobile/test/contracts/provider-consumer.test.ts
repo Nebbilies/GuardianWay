@@ -2,6 +2,13 @@ import { createRequire } from 'node:module';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authApi } from '../../src/auth/auth-api';
 import { createRegistrationApi } from '../../src/transport/registrations/api';
+import { createDriverTripApi } from '../../src/transport/trips/api';
+import {
+  decodeDriverTripDetail,
+  decodeDriverTripPage,
+  decodeTripStart,
+  type StartTripInput,
+} from '../../src/transport/trips/contracts';
 import {
   decodeLinkedStudents,
   decodeServicePoints,
@@ -54,7 +61,41 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
     const registrations = createRegistrationApi((path, init = {}) =>
       globalThis.fetch('http://provider.test' + path, init),
     );
+    const trips = createDriverTripApi((path, init = {}) =>
+      globalThis.fetch('http://provider.test' + path, init),
+    );
     switch (record.id) {
+      case 'driver-trips.list':
+        result = await trips.list('2026-09-04');
+        expected = decodeDriverTripPage(record.response.body);
+        break;
+      case 'driver-trips.detail':
+      case 'driver-trips.recovery':
+        result = await trips.get(record.request.path.split('/')[3]!);
+        expected = decodeDriverTripDetail(record.response.body);
+        break;
+      case 'driver-trips.start':
+        result = await trips.start(
+          record.request.path.split('/')[3]!,
+          record.request.body as StartTripInput,
+        );
+        expected = decodeTripStart(record.response.body);
+        break;
+      case 'problem.driver-trips.forbidden':
+      case 'problem.driver-trips.version':
+      case 'problem.driver-trips.state':
+        result = await trips
+          .start(
+            record.request.path.split('/')[3]!,
+            record.request.body as StartTripInput,
+          )
+          .catch((error) => error);
+        expect(result).toMatchObject({
+          status: record.response.status,
+          code: (record.response.body as { code: string }).code,
+        });
+        expected = result;
+        break;
       case 'registrations.parent.students':
         result = await registrations.students();
         expected = decodeLinkedStudents(record.response.body);

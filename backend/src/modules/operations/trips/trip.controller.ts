@@ -5,6 +5,17 @@ import { idParams } from "../../../http/normalization";
 import { tripQuery } from "./trip.contracts";
 import { tripService } from "./trip.service";
 import { manifestService } from "./manifest.service";
+import { driverTripService } from "./driver-trip.service";
+export async function start(req: Request, res: Response) {
+    res.json(
+        await driverTripService.start(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
 export async function passengers(req: Request, res: Response) {
     res.json(
         await manifestService.get(
@@ -24,19 +35,19 @@ export async function regeneratePassengers(req: Request, res: Response) {
     );
 }
 export async function list(req: Request, res: Response) {
+    const actor = authenticatedActor(req);
     res.json(
-        await tripService.list(
-            authenticatedActor(req),
-            tripQuery.parse(req.query),
-        ),
+        actor.role === "DRIVER"
+            ? await driverTripService.list(actor, req.query)
+            : await tripService.list(actor, tripQuery.parse(req.query)),
     );
 }
 export async function get(req: Request, res: Response) {
+    const actor = authenticatedActor(req);
     res.json(
-        await tripService.get(
-            authenticatedActor(req),
-            idParams.parse(req.params).id,
-        ),
+        actor.role === "DRIVER"
+            ? await driverTripService.get(actor, idParams.parse(req.params).id)
+            : await tripService.get(actor, idParams.parse(req.params).id),
     );
 }
 export async function create(req: Request, res: Response) {

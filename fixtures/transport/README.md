@@ -15,7 +15,7 @@ Use `fixtureClient(actor).registrations()` or `.passengers(tripId)` during devel
 
 BL-064 prepares a saved passenger snapshot when a trip is created, including an explicit empty list. Live responses add `dataVersion`, `passengerManifestPrepared`, `passengerManifestPreparedAt`, source IDs, passenger versions/dispositions, and planned stop order/time. A prepared flag records a saved snapshot; later planning changes require an administrator to call `POST /api/bus-trips/{id}/passengers/regenerate` with the current `expectedDataVersion` and optional `reason`. GET never regenerates. Unchanged regeneration preserves IDs, versions, timestamps and audit history. Regeneration rejects started trips and operational overlays. BL-066 owns the passenger-list screen.
 
-BL-017 must call the public `prepareTripManifest(database, actor, tripId, { expectedDataVersion }, metadata)` helper before changing a trip to OPEN, inside the same Serializable transaction. The helper locks the scoped trip, validates the actor and never-started state, reconciles current dated assignments and never commits independently. Retry the entire start transaction on serialization failure; the preparation flag alone does not establish freshness. Assignment writes keep their existing started-trip guard.
+BL-017 calls the public `prepareTripManifest(database, actor, tripId, { expectedDataVersion }, metadata)` helper before changing a trip to OPEN, inside the same Serializable transaction. The helper locks the scoped trip, validates the actor and never-started state, reconciles current dated assignments and never commits independently. The start command retries the entire transaction on serialization failure; the preparation flag alone does not establish freshness. Assignment writes keep their existing started-trip guard.
 
 Run `npm run test:e2e:bl064` from the repository root for live smoke checks and a recorded browser E2E run through the web login and Swagger. It starts disposable PostgreSQL/Redis services and local API/web servers on ports 8100/3100, then stops them. It uses the existing local Chromium and FFmpeg cache on Windows. The report, logs, screenshots and screen recording are written to `artifacts/bl064/`; it does not migrate or reset the demo database.
 
@@ -26,3 +26,13 @@ The mobile registration form also uses the generated student request permissions
 For web review, seed the local demo database, start the backend and web development servers, and sign in as the demo school administrator. Open **Đăng ký xe** under **Kế hoạch và chuyến**. The review queue includes a two-direction request, an overlap, and an inactive stop. The stop catalogue is live. Draft assignments and review outcomes are scoped to the current tab, account and school.
 
 For BL-065, the development preview at `/fixtures/passenger-assignments` uses the same board and response shape as the school-admin page. It includes a route with one seat left, a full route, a student without a compatible point, and an empty date. Open **Bố trí học sinh** on an approved plan in `/admin/routes` to use the API with the demo school.
+
+## Driver trips and start (BL-017)
+
+The live API now supports assigned-driver list/detail and `POST /api/bus-trips/:id/start`.
+The operational contract, device binding, version behavior, roles and reproducible
+smoke/recorded E2E commands are documented in
+[`docs/bl017-driver-trips-start.md`](../../docs/bl017-driver-trips-start.md).
+Fresh driver cases are exported by the provider suite and explicitly selected for
+the mobile consumer. Existing registration and saved-manifest fixtures remain
+compatible; the fixture client does not simulate a persisted successful start.

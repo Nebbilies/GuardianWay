@@ -7,8 +7,12 @@ const requiredCases = ["auth.web.login", "auth.web.refresh", "auth.me", "auth.mo
 requiredCases.push(...["registrations.parent.students","registrations.parent.points","registrations.parent.submit","registrations.list","registrations.detail","registrations.approve","registrations.parent.reviewed","registrations.parent.address-submit","registrations.reject","problem.registrations.reviewed","registrations.parent.forbidden"]);
 requiredCases.push("assignments.list", "assignments.save");
 requiredCases.push("manifests.populated", "manifests.empty", "manifests.noop", "manifests.changed", "problem.manifests.version", "problem.manifests.started", "problem.manifests.forbidden");
+requiredCases.push("driver-trips.list", "driver-trips.detail", "driver-trips.start", "driver-trips.recovery", "problem.driver-trips.forbidden", "problem.driver-trips.version", "problem.driver-trips.state");
 function clientCases(application) {
-    return requiredCases.filter(id => application === "frontend" ? !id.startsWith("auth.mobile.") && !id.startsWith("registrations.parent.") : id.startsWith("auth.mobile.") || ["auth.me", "problem.credentials", "registrations.list", "registrations.detail"].includes(id) || id.startsWith("registrations.parent."));
+    return requiredCases.filter(id => {
+        if (id.startsWith("driver-trips.") || id.startsWith("problem.driver-trips.")) return application === "mobile";
+        return application === "frontend" ? !id.startsWith("auth.mobile.") && !id.startsWith("registrations.parent.") : id.startsWith("auth.mobile.") || ["auth.me", "problem.credentials", "registrations.list", "registrations.detail"].includes(id) || id.startsWith("registrations.parent.");
+    });
 }
 function fingerprint() {
     const hash = crypto.createHash("sha256");

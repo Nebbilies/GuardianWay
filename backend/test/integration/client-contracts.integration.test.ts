@@ -6,7 +6,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import redisClient from "../../src/config/redis";
 import prisma from "../../src/config/prisma";
-import { manifestSchema } from "../../src/modules/operations/trips";
+import {
+    manifestSchema,
+    driverTripSchema,
+    driverTripDetailSchema,
+    tripStartResponseSchema,
+} from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
 import { pageResponseSchema } from "../../src/http/contracts/pagination";
@@ -615,6 +620,84 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         undefined,
         manifestSchema,
         200,
+    );
+    const driverTrip = await request(app)
+        .post("/api/bus-trips")
+        .set("Cookie", admin)
+        .send({
+            scheduleId: schedule.body.id,
+            serviceDate: "2026-09-04",
+            driverId: fx.resourcesA.driver.id,
+        })
+        .expect(201);
+    const driverCookies = await loginAs(app, fx.driverA.email);
+    const driverPath = "/api/bus-trips/" + driverTrip.body.id;
+    const startInput = {
+        expectedDataVersion: 1,
+        sourceDeviceKey: "contract-phone",
+    };
+    await capture(
+        "driver-trips.list",
+        "get",
+        "/api/bus-trips?serviceDate=2026-09-04&page=1&limit=10",
+        undefined,
+        pageResponseSchema(driverTripSchema),
+        200,
+        driverCookies,
+    );
+    await capture(
+        "driver-trips.detail",
+        "get",
+        driverPath,
+        undefined,
+        driverTripDetailSchema,
+        200,
+        driverCookies,
+    );
+    await capture(
+        "problem.driver-trips.forbidden",
+        "post",
+        driverPath + "/start",
+        startInput,
+        problemSchema,
+        403,
+        admin,
+    );
+    await capture(
+        "problem.driver-trips.version",
+        "post",
+        driverPath + "/start",
+        { ...startInput, expectedDataVersion: 2 },
+        problemSchema,
+        409,
+        driverCookies,
+    );
+    await capture(
+        "driver-trips.start",
+        "post",
+        driverPath + "/start",
+        startInput,
+        tripStartResponseSchema,
+        200,
+        driverCookies,
+    );
+    await capture(
+        "driver-trips.recovery",
+        "get",
+        driverPath,
+        undefined,
+        driverTripDetailSchema,
+        200,
+        driverCookies,
+    );
+    await capture(
+        "problem.driver-trips.state",
+        "post",
+        driverPath + "/start",
+        startInput,
+        problemSchema,
+        409,
+        driverCookies,
     );
     const populatedTrip = await request(app)
         .post("/api/bus-trips")

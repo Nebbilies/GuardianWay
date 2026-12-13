@@ -82,11 +82,15 @@ import {
     tripBody,
     tripPatch,
     cancelBody,
-    tripQuery,
+    driverTripQuery,
     tripSchema,
     tripDetailSchema,
     manifestSchema,
     manifestRegenerationBody,
+    tripStartBody,
+    driverTripSchema,
+    driverTripDetailSchema,
+    tripStartResponseSchema,
 } from "../modules/operations/trips";
 import { z } from "zod";
 import { activationBody, invitationBody } from "../modules/system/accounts";
@@ -475,10 +479,44 @@ export function buildOpenApi() {
     // Agreed BL-091 policy: saved itinerary, half-open windows, no buffer.
     const assignmentAvailabilityNote =
         "Assignment occupancy is [planned start, last current saved stop), with zero turnaround buffer; adjacent trips are allowed. Same-school PLANNED and OPEN trips block both directions; COMPLETED/CANCELLED trips do not. OPEN uses the current actual assignment and saved planned window, not unlimited live overrun. Serializable create/update checks return 409 TRIP_VEHICLE_TIME_CONFLICT (vehicle takes precedence), TRIP_DRIVER_TIME_CONFLICT, or TRIP_ASSIGNMENT_WINDOW_INVALID for invalid saved evidence. Retry exhaustion retains MANIFEST_CONCURRENT_CHANGE. Future start/reassignment writers must use the same transaction-aware availability rule.";
-    trips("get", "", "List trips", pageResponseSchema(tripSchema), {
-        query: tripQuery,
-    });
-    trips("get", "/{id}", "Read trip", tripDetailSchema);
+    const tripReads = group("Trips", "/api/bus-trips", [
+        "SCHOOL_ADMIN",
+        "assigned DRIVER",
+    ]);
+    tripReads(
+        "get",
+        "",
+        "List trips",
+        z.union([
+            pageResponseSchema(tripSchema),
+            pageResponseSchema(driverTripSchema),
+        ]),
+        {
+            query: driverTripQuery,
+            note: "Drivers receive only their own initial/current/final assigned trips, filtered before pagination. Driver queries accept page, limit, sort, serviceDate, direction, and status; ownership overrides are rejected.",
+        },
+    );
+    tripReads(
+        "get",
+        "/{id}",
+        "Read trip",
+        z.union([tripDetailSchema, driverTripDetailSchema]),
+        {
+            note: "Driver detail includes pinned route/schedule, saved stops, current/final actual resources and the driver's bound tracking session. Reads never refresh passengers.",
+        },
+    );
+    group("Trips", "/api/bus-trips", ["assigned DRIVER"])(
+        "post",
+        "/{id}/start",
+        "Start assigned trip",
+        tripStartResponseSchema,
+        {
+            body: tripStartBody,
+            note:
+                assignmentAvailabilityNote +
+                " Online confirmation only. Atomically refreshes the manifest, creates one actual assignment and phone tracking session, then opens the trip. Requires expectedDataVersion and an opaque sourceDeviceKey (1–200 characters). An unchanged manifest adds one version; a changed or first-prepared manifest adds its preparation version and the start version. Empty prepared lists are valid. Repeated/cancelled starts return TRIP_NOT_PLANNED; stale versions return TRIP_VERSION_CONFLICT. Invalid saved resources/history return TRIP_START_CONTEXT_INVALID. Resolve a lost response through driver detail; repeating start cannot replace the device. No GPS, attendance or school departure is recorded. No additional early/late window is imposed.",
+        },
+    );
     trips("post", "", "Prepare trip", tripDetailSchema, {
         body: tripBody,
         status: 201,
