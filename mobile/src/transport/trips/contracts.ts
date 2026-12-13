@@ -1,0 +1,202 @@
+export type StartTripInput = {
+  expectedDataVersion: number;
+  sourceDeviceKey: string;
+};
+function invalid(): never {
+  throw new Error('Invalid driver trip response');
+}
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : invalid();
+}
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : invalid();
+}
+function id(value: unknown): string {
+  const result = text(value);
+  return /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result)
+    ? result
+    : invalid();
+}
+function instant(value: unknown): string {
+  const result = text(value);
+  return /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(result) &&
+    Number.isFinite(Date.parse(result))
+    ? result
+    : invalid();
+}
+function number(value: unknown, minimum = 1): number {
+  return typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= minimum
+    ? value
+    : invalid();
+}
+function bool(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : invalid();
+}
+function nullable<T>(value: unknown, decode: (input: unknown) => T): T | null {
+  return value === null ? null : decode(value);
+}
+function array<T>(value: unknown, decode: (input: unknown) => T): T[] {
+  return Array.isArray(value) ? value.map(decode) : invalid();
+}
+function enumeration<T extends string>(
+  value: unknown,
+  values: readonly T[],
+): T {
+  return typeof value === 'string' && values.includes(value as T)
+    ? (value as T)
+    : invalid();
+}
+function assignment(value: unknown) {
+  const row = object(value);
+  return {
+    id: id(row.id),
+    tripId: id(row.tripId),
+    vehicleId: id(row.vehicleId),
+    driverId: id(row.driverId),
+    effectiveFrom: instant(row.effectiveFrom),
+    effectiveTo: nullable(row.effectiveTo, instant),
+  };
+}
+function session(value: unknown) {
+  const row = object(value);
+  return {
+    id: id(row.id),
+    assignmentId: id(row.assignmentId),
+    sourceAccountId: id(row.sourceAccountId),
+    sourceDeviceKey: text(row.sourceDeviceKey),
+    effectiveFrom: instant(row.effectiveFrom),
+    effectiveTo: nullable(row.effectiveTo, instant),
+    startedAt: instant(row.startedAt),
+    endedAt: nullable(row.endedAt, instant),
+  };
+}
+export function decodeDriverTrip(value: unknown) {
+  const row = object(value);
+  const date = text(row.serviceDate);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date
+  )
+    invalid();
+  const vehicle = nullable(row.vehicle, (input) => {
+    const ref = object(input);
+    return {
+      id: id(ref.id),
+      code: text(ref.code),
+      plateNumber: text(ref.plateNumber),
+    };
+  });
+  const driver = nullable(row.driver, (input) => {
+    const ref = object(input);
+    return { id: id(ref.id), code: text(ref.code), name: text(ref.name) };
+  });
+  return {
+    id: id(row.id),
+    scheduleId: id(row.scheduleId),
+    scheduleKey: id(row.scheduleKey),
+    serviceDate: date,
+    direction: enumeration(row.direction, ['PICKUP', 'DROPOFF'] as const),
+    status: enumeration(row.status, [
+      'PLANNED',
+      'OPEN',
+      'COMPLETED',
+      'CANCELLED',
+    ] as const),
+    dataVersion: number(row.dataVersion),
+    plannedStartAt: instant(row.plannedStartAt),
+    startedAt: nullable(row.startedAt, instant),
+    completedAt: nullable(row.completedAt, instant),
+    cancellationReason: nullable(row.cancellationReason, text),
+    cancelledAt: nullable(row.cancelledAt, instant),
+    initialVehicleId: nullable(row.initialVehicleId, id),
+    initialDriverId: nullable(row.initialDriverId, id),
+    passengerManifestPrepared: bool(row.passengerManifestPrepared),
+    passengerManifestPreparedAt: nullable(
+      row.passengerManifestPreparedAt,
+      instant,
+    ),
+    vehicle,
+    driver,
+    effectiveAssignment: nullable(row.effectiveAssignment, assignment),
+  };
+}
+export function decodeDriverTripDetail(value: unknown) {
+  const row = object(value),
+    schedule = object(row.schedule);
+  return {
+    ...decodeDriverTrip(value),
+    schedule: {
+      id: id(schedule.id),
+      scheduleKey: id(schedule.scheduleKey),
+      routeId: id(schedule.routeId),
+      planVersionId: id(schedule.planVersionId),
+      routeCode: text(schedule.routeCode),
+      routeLabel: text(schedule.routeLabel),
+    },
+    stops: array(row.stops, (input) => {
+      const stop = object(input),
+        snapshot = object(stop.stopSnapshot);
+      return {
+        id: id(stop.id),
+        stopId: id(stop.stopId),
+        sequenceNo: number(stop.sequenceNo),
+        plannedAt: instant(stop.plannedAt),
+        name: text(snapshot.name),
+        code: text(snapshot.code),
+      };
+    }),
+    trackingSession: nullable(row.trackingSession, session),
+  };
+}
+export function decodeDriverTripPage(value: unknown) {
+  const row = object(value),
+    meta = object(row.metadata);
+  return {
+    data: array(row.data, decodeDriverTrip),
+    metadata: {
+      currentPage: number(meta.currentPage),
+      pageCount: number(meta.pageCount, 0),
+      totalCount: number(meta.totalCount, 0),
+      previousPage: nullable(meta.previousPage, number),
+      nextPage: nullable(meta.nextPage, number),
+      isFirstPage: bool(meta.isFirstPage),
+      isLastPage: bool(meta.isLastPage),
+    },
+  };
+}
+export function decodeTripStart(value: unknown) {
+  const row = object(value),
+    trip = decodeDriverTripDetail(row.trip),
+    actual = assignment(row.assignment),
+    trackingSession = session(row.trackingSession);
+  if (
+    trip.status !== 'OPEN' ||
+    !trip.startedAt ||
+    !trip.passengerManifestPrepared ||
+    trip.id !== actual.tripId ||
+    actual.id !== trackingSession.assignmentId ||
+    trip.effectiveAssignment?.id !== actual.id ||
+    trip.trackingSession?.id !== trackingSession.id
+  )
+    invalid();
+  return { trip, assignment: actual, trackingSession };
+}
+export function startTripRequest(input: StartTripInput): StartTripInput {
+  if (
+    !Number.isSafeInteger(input.expectedDataVersion) ||
+    input.expectedDataVersion <= 0 ||
+    typeof input.sourceDeviceKey !== 'string' ||
+    !input.sourceDeviceKey.trim() ||
+    input.sourceDeviceKey.trim().length > 200
+  )
+    throw new Error('Invalid trip start request');
+  return {
+    expectedDataVersion: input.expectedDataVersion,
+    sourceDeviceKey: input.sourceDeviceKey.trim(),
+  };
+}
