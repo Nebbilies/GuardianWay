@@ -14,6 +14,14 @@ export const driverTripQuery = listQuerySchema
 export const tripStartBody = z
     .object({
         expectedDataVersion: z.number().int().positive(),
-        sourceDeviceKey: z.string().trim().min(1).max(200),
+        sourceDeviceKey: z
+            .string()
+            .trim()
+            .min(1)
+            .max(200)
+            .refine(
+                (key) => !key.includes("\u0000"),
+                "Device key must not contain NUL characters",
+            ),
     })
     .strict();

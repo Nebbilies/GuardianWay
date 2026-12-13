@@ -820,10 +820,11 @@ async function run() {
     await api(pathToManifest, { token: parentToken, status: 403 });
     await api(pathToManifest, { token: foreignToken, status: 404 });
     await api(pathToManifest, { token: driverToken });
-    await api(`/api/bus-trips/${pickupTrip.id}`, {
+    const driverDetail = await api(`/api/bus-trips/${pickupTrip.id}`, {
         token: driverToken,
-        status: 403,
+        status: 200,
     });
+    assert.equal(driverDetail.id, pickupTrip.id);
     passed(
         "smoke",
         "Anonymous, parent, assigned-driver and foreign-school access controls",

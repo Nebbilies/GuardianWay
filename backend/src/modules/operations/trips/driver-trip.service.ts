@@ -258,15 +258,21 @@ export const driverTripService = {
                 metadata,
             );
             const refreshed = (await tripRepository.find(schoolId, id, db))!;
-            const at = new Date(
-                Math.max(
-                    Date.now(),
-                    refreshed.passengerManifestPreparedAt!.getTime(),
-                    ...refreshed.stops.map((stop) =>
-                        stop.effectiveFrom.getTime(),
-                    ),
-                ),
-            );
+            const passengerStart = (
+                await repository.latestPassengerStart(db, schoolId, id)
+            )._max.effectiveFrom;
+            // Match the clock used by driver reads without backdating preparation history.
+            const at = new Date();
+            if (
+                refreshed.passengerManifestPreparedAt! > at ||
+                refreshed.stops.some((stop) => stop.effectiveFrom > at) ||
+                (passengerStart !== null && passengerStart > at)
+            ) {
+                throw new ConflictError(
+                    "Trip preparation is not effective yet; retry shortly",
+                    "MANIFEST_CONCURRENT_CHANGE",
+                );
+            }
             await requireTripAssignmentAvailability(db, schoolId, {
                 vehicleId: refreshed.initialVehicleId,
                 driverId: refreshed.initialDriverId,

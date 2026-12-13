@@ -162,6 +162,12 @@ export const driverTripRepository = {
     assignmentCount(db: Database, schoolId: string, tripId: string) {
         return db.tripAssignment.count({ where: { schoolId, tripId } });
     },
+    latestPassengerStart(db: Database, schoolId: string, tripId: string) {
+        return db.tripPassenger.aggregate({
+            where: { schoolId, tripId, effectiveTo: null },
+            _max: { effectiveFrom: true },
+        });
+    },
     createAssignment(
         db: Database,
         data: Prisma.TripAssignmentUncheckedCreateInput,

@@ -34,3 +34,17 @@ it("rejects driver ownership overrides and invalid dates/paging", () => {
         expect(driverTripQuery.safeParse(input).success).toBe(false);
     }
 });
+
+it.each(["\u0000phone", "pho\u0000ne", "phone\u0000"])(
+    "rejects NUL in a device key at its field",
+    (sourceDeviceKey) => {
+        const parsed = tripStartBody.safeParse({
+            expectedDataVersion: 1,
+            sourceDeviceKey,
+        });
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+            expect(parsed.error.issues[0]!.path).toEqual(["sourceDeviceKey"]);
+        }
+    },
+);

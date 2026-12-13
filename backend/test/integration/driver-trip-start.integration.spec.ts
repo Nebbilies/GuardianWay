@@ -16,6 +16,9 @@ import {
 import { driverTripRepository } from "../../src/modules/operations/trips/driver-trip.repository";
 import { tripRepository } from "../../src/modules/operations/trips/trip.repository";
 import { manifestRepository } from "../../src/modules/operations/trips/manifest.repository";
+import * as database from "../../src/config/database";
+import { driverTripService } from "../../src/modules/operations/trips/driver-trip.service";
+import { ValidationError } from "../../src/errors/http-errors";
 
 let app: Express,
     fx: Fixture,
@@ -144,6 +147,71 @@ async function unassign(c: Awaited<ReturnType<typeof build>>) {
             reason: "Start freshness check",
         });
 }
+
+it("rejects a NUL device key with a field error before starting a transaction", async () => {
+    const c = await build({ count: 0 });
+    const before = await state(c.trip.id);
+    const work = vi.spyOn(database, "transaction");
+    const response = await start(c.trip.id, 1, driver, "phone\u0000key").expect(
+        400,
+    );
+    expect(response.body.errors).toContainEqual(
+        expect.objectContaining({ field: "sourceDeviceKey" }),
+    );
+    expect(work).not.toHaveBeenCalled();
+    expect(await state(c.trip.id)).toEqual(before);
+});
+
+it("opens at the driver-read clock even when Date.now reports a later time", async () => {
+    const c = await build();
+    vi.spyOn(Date, "now").mockReturnValue(new Date().getTime() + 60_000);
+    const response = await start(c.trip.id).expect(200);
+    expect(
+        new Date(response.body.assignment.effectiveFrom).getTime(),
+    ).toBeLessThanOrEqual(new Date().getTime());
+    expect((await get(c.trip.id).expect(200)).body.effectiveAssignment.id).toBe(
+        response.body.assignment.id,
+    );
+    await get(c.trip.id, "/passengers").expect(200);
+    const page = await request(app)
+        .get("/api/bus-trips?serviceDate=2026-09-08")
+        .set("Cookie", driver)
+        .expect(200);
+    expect(page.body.data.map((trip: { id: string }) => trip.id)).toContain(
+        c.trip.id,
+    );
+});
+
+it.each(["marker", "stop", "passenger", "regeneration"] as const)(
+    "preserves future %s timestamps and rejects start with a retryable conflict",
+    async (kind) => {
+        const c = await build();
+        const future = new Date(new Date().getTime() + 60_000);
+        if (kind === "marker") {
+            await prisma.trip.update({
+                where: { id: c.trip.id },
+                data: { passengerManifestPreparedAt: future },
+            });
+        } else if (kind === "stop") {
+            await prisma.tripStop.updateMany({
+                where: { tripId: c.trip.id, effectiveTo: null },
+                data: { effectiveFrom: future },
+            });
+        } else {
+            if (kind === "regeneration") {
+                expect((await unassign(c)).status).toBe(200);
+            }
+            await prisma.tripPassenger.updateMany({
+                where: { tripId: c.trip.id, effectiveTo: null },
+                data: { effectiveFrom: future },
+            });
+        }
+        const before = await state(c.trip.id);
+        const response = await start(c.trip.id).expect(409);
+        expect(response.body.code).toBe("MANIFEST_CONCURRENT_CHANGE");
+        expect(await state(c.trip.id)).toEqual(before);
+    },
+);
 
 it.each(["PICKUP", "DROPOFF"] as const)(
     "starts a real %s manifest with exactly one actual assignment and phone context",
@@ -503,6 +571,28 @@ it("uses the final actual driver for all reads and excludes overlapping evidence
     expect(page.body.data).toEqual([]);
 });
 
+function earlyResponse(label: string, response: request.Response) {
+    return new Error(
+        label +
+            " returned before rendezvous: HTTP " +
+            response.status +
+            " " +
+            response.text,
+    );
+}
+async function waitForRendezvous(
+    rendezvous: Promise<void>,
+    response: Promise<request.Response>,
+    label: string,
+) {
+    await Promise.race([
+        rendezvous,
+        response.then((result) => {
+            throw earlyResponse(label, result);
+        }),
+    ]);
+}
+
 // Release the first locked transaction only after its competitor attempts the lock.
 async function overlapping(
     id: string,
@@ -511,6 +601,7 @@ async function overlapping(
     const original = manifestRepository.lock.bind(manifestRepository);
     let attempts = 0,
         entered!: () => void,
+        attempted!: () => void,
         release!: () => void;
     const locked = new Promise<void>((resolve) => {
         entered = resolve;
@@ -518,10 +609,13 @@ async function overlapping(
     const gate = new Promise<void>((resolve) => {
         release = resolve;
     });
+    const secondAttempt = new Promise<void>((resolve) => {
+        attempted = resolve;
+    });
     vi.spyOn(manifestRepository, "lock").mockImplementation(async (...args) => {
         const number = args[2] === id ? ++attempts : 0;
         if (number === 2) {
-            release();
+            attempted();
         }
         const rows = await original(...args);
         if (number === 1) {
@@ -531,10 +625,38 @@ async function overlapping(
         return rows;
     });
     const first = start(id).then((value) => value);
-    await locked;
-    const second = Promise.resolve(competitor());
-    return Promise.all([first, second]);
+    let second: Promise<request.Response> | undefined;
+    try {
+        await waitForRendezvous(locked, first, "Start");
+        second = Promise.resolve(competitor());
+        await waitForRendezvous(secondAttempt, second, "Competitor");
+        release();
+        return await Promise.all([first, second]);
+    } finally {
+        release();
+        await Promise.allSettled(second ? [first, second] : [first]);
+    }
 }
+it("reports a start response before the first lock instead of hanging", async () => {
+    const c = await build({ count: 0 });
+    vi.spyOn(driverTripService, "start").mockRejectedValueOnce(
+        new ValidationError("Start rejected before lock"),
+    );
+    const competitor = vi.fn(() => start(c.trip.id));
+    await expect(overlapping(c.trip.id, competitor)).rejects.toThrow(
+        /Start returned before rendezvous: HTTP 400/,
+    );
+    expect(competitor).not.toHaveBeenCalled();
+});
+
+it("reports a competitor response before its lock and releases the paused start", async () => {
+    const c = await build({ count: 0 });
+    await expect(
+        overlapping(c.trip.id, () => start(c.trip.id, 1, parent)),
+    ).rejects.toThrow(/Competitor returned before rendezvous: HTTP 403/);
+    expect((await state(c.trip.id)).trip.status).toBe("OPEN");
+});
+
 it.each(["start", "edit", "cancel", "regenerate"] as const)(
     "serializes start against %s on the same trip",
     async (command) => {
@@ -649,56 +771,62 @@ it.each(["vehicle", "driver", "adjacent", "invalid-open"] as const)(
     },
 );
 
-it.each(["remove", "add", "move"] as const)(
-    "serializes start against a planning assignment %s",
-    async (change) => {
-        const c = await build({ siblingRoute: change === "move" });
-        if (change === "add") {
-            await unassign(c).then((r) => expect(r.status).toBe(200));
-        }
-        const availability =
-            await import("../../src/modules/operations/trips/assignment-availability.repository");
-        const planning =
-            await import("../../src/modules/planning/route-plans/assignment.repository");
-        const candidates =
-            availability.assignmentAvailabilityRepository.candidates.bind(
-                availability.assignmentAvailabilityRepository,
-            );
-        const trips = planning.assignmentRepository.trips.bind(
-            planning.assignmentRepository,
-        );
-        let entered!: () => void,
-            release!: () => void,
-            paused = false;
-        const ready = new Promise<void>((resolve) => {
-            entered = resolve;
-        });
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        vi.spyOn(
+async function planningRace(
+    change: "remove" | "add" | "move",
+    beforePlanning?: () => void,
+) {
+    const c = await build({ siblingRoute: change === "move" });
+    if (change === "add") {
+        await unassign(c).then((r) => expect(r.status).toBe(200));
+    }
+    const availability =
+        await import("../../src/modules/operations/trips/assignment-availability.repository");
+    const planning =
+        await import("../../src/modules/planning/route-plans/assignment.repository");
+    const candidates =
+        availability.assignmentAvailabilityRepository.candidates.bind(
             availability.assignmentAvailabilityRepository,
-            "candidates",
-        ).mockImplementation(async (...args) => {
-            const result = await candidates(...args);
-            if (!paused) {
-                paused = true;
-                entered();
-                await gate;
-            }
-            return result;
-        });
-        vi.spyOn(planning.assignmentRepository, "trips").mockImplementation(
-            async (...args) => {
-                const result = await trips(...args);
-                release();
-                return result;
-            },
         );
-        const starting = start(c.trip.id).then((result) => result);
-        await ready;
+    const trips = planning.assignmentRepository.trips.bind(
+        planning.assignmentRepository,
+    );
+    let entered!: () => void,
+        release!: () => void,
+        paused = false,
+        planningRead = false;
+    const ready = new Promise<void>((resolve) => {
+        entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    vi.spyOn(
+        availability.assignmentAvailabilityRepository,
+        "candidates",
+    ).mockImplementation(async (...args) => {
+        const result = await candidates(...args);
+        if (!paused) {
+            paused = true;
+            entered();
+            await gate;
+        }
+        return result;
+    });
+    vi.spyOn(planning.assignmentRepository, "trips").mockImplementation(
+        async (...args) => {
+            const result = await trips(...args);
+            planningRead = true;
+            release();
+            return result;
+        },
+    );
+    const starting = start(c.trip.id).then((result) => result);
+    let planningRequest: Promise<request.Response> | undefined;
+    try {
+        await waitForRendezvous(ready, starting, "Start");
+        beforePlanning?.();
         const targetRoute = change === "move" ? c.plan.routes[1]! : c.route;
-        const planningResult = await request(app)
+        planningRequest = request(app)
             .put(c.assignmentPath + "/" + c.demands[0]!.dayId)
             .set("Cookie", admin)
             .send({
@@ -714,7 +842,12 @@ it.each(["remove", "add", "move"] as const)(
                               )!.id,
                           },
                 reason: "Coordinated start race",
-            });
+            })
+            .then((result) => result);
+        const planningResult = await planningRequest;
+        if (!planningRead) {
+            throw earlyResponse("Planning PUT", planningResult);
+        }
         const started = await starting;
         expect(started.status).toBe(200);
         expect([200, 409]).toContain(planningResult.status);
@@ -738,5 +871,34 @@ it.each(["remove", "add", "move"] as const)(
         ).toEqual(source.map((row) => row.id).sort());
         expect(saved.assignments).toHaveLength(1);
         expect(saved.sessions).toHaveLength(1);
-    },
+    } finally {
+        release();
+        await Promise.allSettled(
+            planningRequest ? [starting, planningRequest] : [starting],
+        );
+    }
+}
+it.each(["remove", "add", "move"] as const)(
+    "serializes start against a planning assignment %s",
+    (change) => planningRace(change),
 );
+
+it("reports an early planning response and releases the paused start", async () => {
+    const planning =
+        await import("../../src/modules/planning/route-plans/assignment.repository");
+    await expect(
+        planningRace("remove", () => {
+            vi.spyOn(
+                planning.assignmentRepository,
+                "current",
+            ).mockRejectedValueOnce(
+                new ValidationError("Planning rejected before trip read"),
+            );
+        }),
+    ).rejects.toThrow(/Planning PUT returned before rendezvous: HTTP 400/);
+    expect(
+        await prisma.trip.count({
+            where: { schoolId: fx.schoolA.id, status: "OPEN" },
+        }),
+    ).toBe(1);
+});
