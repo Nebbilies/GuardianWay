@@ -60,7 +60,10 @@ function tripDetail({ trip }: Manifest): TripDetail {
         stopId: uid(22),
         versionNo: trip.dataVersion,
         sequenceNo: 1,
-        plannedAt: trip.dataVersion === 1 ? instant : "2026-11-23T00:30:00Z",
+        plannedAt:
+            trip.dataVersion === 1
+                ? "2026-11-22T23:30:00Z"
+                : "2026-11-23T00:30:00Z",
         stopSnapshot: {
             code: "BEN",
             name: "Điểm đón Bến An",
@@ -96,10 +99,11 @@ function renderTrips(
     getManifest = (manifest: Manifest): Response | Promise<Response> =>
         Response.json(manifest),
     updateTrip?: (manifest: Manifest, request: RequestInit) => void,
+    getSchool = (): Response | Promise<Response> => Response.json(school),
 ) {
     vi.stubGlobal("fetch", async (input: string, request: RequestInit) => {
         const path = new URL(input).pathname;
-        if (path === "/api/school-context") return Response.json(school);
+        if (path === "/api/school-context") return getSchool();
         if (path === "/api/bus-trips") {
             return Response.json({
                 data: manifests.map(tripDetail),
@@ -200,7 +204,7 @@ it("filters the current trip by student name or code and restores all rows when 
     });
     expect(within(results).getByText("An Nguyễn")).toBeInTheDocument();
     expect(within(results).getByText("Bình Nguyễn")).toBeInTheDocument();
-    expect(within(dialog).getByText("07:00:00")).toBeInTheDocument();
+    expect(within(dialog).getByText("06:30:00")).toBeInTheDocument();
     expect(within(dialog).getByText("23/11/26")).toBeInTheDocument();
     expect(within(dialog).queryByText(/phiên bản/i)).not.toBeInTheDocument();
 
@@ -219,6 +223,35 @@ it("filters the current trip by student name or code and restores all rows when 
     fireEvent.change(search, { target: { value: "" } });
     expect(within(results).getByText("An Nguyễn")).toBeInTheDocument();
     expect(within(results).getByText("Bình Nguyễn")).toBeInTheDocument();
+});
+
+it("keeps trip and passenger details visible until the school-local stop time is available", async () => {
+    const manifest = await manifestFixture("planned");
+    const context = Promise.withResolvers<Response>();
+    renderTrips([manifest], undefined, undefined, () => context.promise);
+    const details = within(await openTrip(manifest));
+
+    expect(await details.findByText("An Nguyễn")).toBeInTheDocument();
+    expect(details.getByText("12 đường Bến An")).toBeInTheDocument();
+    expect(details.queryByText("23:30:00")).not.toBeInTheDocument();
+    expect(details.queryByText("22/11/26")).not.toBeInTheDocument();
+    expect(details.getByText("Đang tải giờ ghé…")).toBeInTheDocument();
+
+    await act(async () => context.resolve(Response.json(school)));
+    expect(await details.findByText("06:30:00")).toBeInTheDocument();
+    expect(details.getByText("23/11/26")).toBeInTheDocument();
+});
+
+it("shows that the stop time is unavailable when school context fails", async () => {
+    const manifest = await manifestFixture("planned");
+    renderTrips([manifest], undefined, undefined, () =>
+        Response.json({ code: "SERVICE_UNAVAILABLE" }, { status: 503 }),
+    );
+    const details = within(await openTrip(manifest));
+
+    expect(await details.findByText("An Nguyễn")).toBeInTheDocument();
+    expect(details.queryByText("23:30:00")).not.toBeInTheDocument();
+    expect(details.getByText("Chưa tải được giờ ghé")).toBeInTheDocument();
 });
 
 it.each([

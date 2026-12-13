@@ -136,18 +136,24 @@ function TripDetails({ id }: { id: string }) {
     } = useSWR(["trip-passengers", id], () => manifestApi.get(id), {
         shouldRetryOnError: false,
     });
-    const { data: school } = useSWR("school-context", getSchoolContext);
+    const { data: school, error: schoolError } = useSWR(
+        "school-context",
+        getSchoolContext,
+    );
     if (error) return <ErrorNotice error={error} />;
     if (!data) return <p>Đang tải…</p>;
-    const timeZone = school?.timezone ?? "UTC";
-    const clock = new Intl.DateTimeFormat("vi-VN", {
-        timeZone,
-        timeStyle: "medium",
-    });
-    const calendar = new Intl.DateTimeFormat("vi-VN", {
-        timeZone,
-        dateStyle: "short",
-    });
+    const stopTime = school
+        ? {
+              clock: new Intl.DateTimeFormat("vi-VN", {
+                  timeZone: school.timezone,
+                  timeStyle: "medium",
+              }),
+              calendar: new Intl.DateTimeFormat("vi-VN", {
+                  timeZone: school.timezone,
+                  dateStyle: "short",
+              }),
+          }
+        : null;
     return (
         <div className="space-y-4 text-sm">
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -193,17 +199,29 @@ function TripDetails({ id }: { id: string }) {
                                 {stop.stopSnapshot.address}
                             </p>
                         </div>
-                        <time
-                            className="flex flex-col gap-1 text-right text-foreground"
-                            dateTime={stop.plannedAt}
-                        >
-                            <span className="text-xl leading-none font-semibold tabular-nums">
-                                {clock.format(new Date(stop.plannedAt))}
-                            </span>
-                            <span className="text-sm">
-                                {calendar.format(new Date(stop.plannedAt))}
-                            </span>
-                        </time>
+                        {stopTime ? (
+                            <time
+                                className="flex flex-col gap-1 text-right text-foreground"
+                                dateTime={stop.plannedAt}
+                            >
+                                <span className="text-xl leading-none font-semibold tabular-nums">
+                                    {stopTime.clock.format(
+                                        new Date(stop.plannedAt),
+                                    )}
+                                </span>
+                                <span className="text-sm">
+                                    {stopTime.calendar.format(
+                                        new Date(stop.plannedAt),
+                                    )}
+                                </span>
+                            </time>
+                        ) : (
+                            <p className="max-w-28 text-right text-xs text-muted-foreground">
+                                {schoolError
+                                    ? "Chưa tải được giờ ghé"
+                                    : "Đang tải giờ ghé…"}
+                            </p>
+                        )}
                     </li>
                 ))}
             </ol>
