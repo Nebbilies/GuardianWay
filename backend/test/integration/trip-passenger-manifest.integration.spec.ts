@@ -715,7 +715,7 @@ it("keeps operational dispositions instead of overwriting them", async () => {
     );
 });
 
-it("enforces tenant and role permissions while keeping all other trip routes admin-only", async () => {
+it("enforces tenant and role permissions while keeping trip mutations admin-only", async () => {
     const c = await build();
     const driver = await loginAs(app, fx.driverA.email);
     await read(c.trip.id, driver).expect(200);
@@ -737,7 +737,7 @@ it("enforces tenant and role permissions while keeping all other trip routes adm
     await read(c.trip.id, await loginAs(app, fx.adminB.email)).expect(404);
     await read(fx.tripB.id).expect(404);
     for (const url of ["/api/bus-trips", `/api/bus-trips/${c.trip.id}`]) {
-        await request(app).get(url).set("Cookie", driver).expect(403);
+        await request(app).get(url).set("Cookie", driver).expect(200);
     }
     await request(app)
         .post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`)

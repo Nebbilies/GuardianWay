@@ -1,3 +1,4 @@
+import { authorizeTripDriver } from "./trip-access.service";
 import { Prisma } from "@prisma/client";
 import type { TripPassenger, TripStop } from "@prisma/client";
 import {
@@ -6,7 +7,6 @@ import {
     type Database,
 } from "../../../config/database";
 import {
-    AuthorizationError,
     ConflictError,
     NotFoundError,
     ValidationError,
@@ -256,60 +256,6 @@ async function readSaved(db: Database, trip: Trip) {
     };
 }
 
-async function authorizeDriver(db: Database, actor: Principal, trip: Trip) {
-    if (actor.role !== "DRIVER") {
-        return;
-    }
-    const denied = () =>
-        new AuthorizationError("This trip is not assigned to this driver");
-    const drivers = await repository.drivers(
-        db,
-        trip.schoolId,
-        actor.accountId,
-    );
-    if (drivers.length !== 1) {
-        throw denied();
-    }
-    const rows = await repository.assignments(db, trip.schoolId, trip.id);
-    let driverId: string | null = null;
-    if (
-        !rows.length &&
-        !trip.startedAt &&
-        trip.status !== "OPEN" &&
-        trip.status !== "COMPLETED"
-    ) {
-        driverId = trip.initialDriverId;
-    } else if (rows.length) {
-        const ordered = [...rows].reverse();
-        if (
-            ordered.some(
-                (row, index) =>
-                    index > 0 &&
-                    (!ordered[index - 1]!.effectiveTo ||
-                        ordered[index - 1]!.effectiveTo! > row.effectiveFrom),
-            )
-        ) {
-            throw denied();
-        }
-        if (trip.status === "COMPLETED" || trip.status === "CANCELLED") {
-            driverId = rows[0]!.driverId;
-        } else {
-            const now = new Date();
-            const active = rows.filter(
-                (row) =>
-                    row.effectiveFrom <= now &&
-                    (!row.effectiveTo || row.effectiveTo > now),
-            );
-            if (active.length === 1) {
-                driverId = active[0]!.driverId;
-            }
-        }
-    }
-    if (driverId !== drivers[0]!.id) {
-        throw denied();
-    }
-}
-
 // Shared by initial creation, explicit regeneration, and BL-017 immediately before start.
 // The caller owns the Serializable transaction; this function never commits it.
 export async function prepareTripManifest(
@@ -327,7 +273,7 @@ export async function prepareTripManifest(
     await requireSerializableTransaction(db);
     const trip = await lockManifestTrip(db, schoolId, tripId);
     requirePlannedTrip(trip, options.expectedDataVersion);
-    await authorizeDriver(db, actor, trip);
+    await authorizeTripDriver(db, actor, trip);
     await requireNoManifestOperationalChanges(db, trip);
     const { schedule } = await tripBasis(db, trip);
     const assignments = await listEffectiveRouteAssignments(
@@ -487,7 +433,7 @@ export const manifestService = {
             if (!trip) {
                 throw new NotFoundError("Trip not found");
             }
-            await authorizeDriver(db, actor, trip);
+            await authorizeTripDriver(db, actor, trip);
             return readSaved(db, trip);
         }, "RepeatableRead");
     },

@@ -35,6 +35,18 @@ it("publishes mounted operations and groups transport fixtures by module", async
         }
     }
     expect(mounted).toContain("post /api/auth/token/login");
+    expect(mounted).toContain("post /api/bus-trips/{id}/start");
+    expect(spec.paths["/api/bus-trips/{id}/start"].post.description).toContain(
+        "Access: assigned DRIVER.",
+    );
+    expect(spec.paths["/api/bus-trips"].get.description).toContain(
+        "assigned DRIVER",
+    );
+    expect(
+        spec.paths["/api/bus-trips"].get.parameters.map(
+            (parameter: { name: string }) => parameter.name,
+        ),
+    ).not.toContain("deleted");
     const manifestRead = spec.paths["/api/bus-trips/{id}/passengers"].get;
     expect(manifestRead["x-fixture-only"]).not.toBe(true);
     expect(manifestRead.tags).toEqual(["Trips"]);
