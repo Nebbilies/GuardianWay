@@ -81,10 +81,10 @@ Verify these files exist after installation:
 - `%LOCALAPPDATA%\ms-playwright\chromium-1200\chrome-win64\chrome.exe`
 - `%LOCALAPPDATA%\ms-playwright\ffmpeg-1011\ffmpeg-win64.exe`
 
-The harness selects the lexicographically last `chromium-*` cache directory;
-ensure that selected directory also contains `chrome-win64\chrome.exe` if
-multiple Chromium revisions are installed. FFmpeg is always loaded from the
-fixed `ffmpeg-1011` directory; an encoder on `PATH` does not replace that cache.
+The harness checks installed Chromium and FFmpeg revisions from newest to oldest
+and uses the first matching executable in each cache. Chromium can be under
+`chrome-win64` or `chrome-win`. The encoder is `ffmpeg-win64.exe` inside an
+`ffmpeg-*` cache directory.
 
 The command runs disposable PostgreSQL/Redis smoke checks and the recorded live
 browser scenario. It reuses the existing BL-064

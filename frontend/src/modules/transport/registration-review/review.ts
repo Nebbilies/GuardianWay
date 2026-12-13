@@ -121,15 +121,6 @@ export function approvalAssignments(
     }));
 }
 
-export function searchText(text: string) {
-    return text
-        .trim()
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/\p{M}/gu, "")
-        .replaceAll("đ", "d");
-}
-
 export function paginate<Row>(
     rows: Row[],
     page: number,

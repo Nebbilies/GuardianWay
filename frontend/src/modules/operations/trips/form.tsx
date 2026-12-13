@@ -11,6 +11,7 @@ import { vehicleApi } from "@/modules/records/vehicles/contracts";
 import { driverApi } from "@/modules/records/drivers/contracts";
 import { getSchoolContext } from "@/modules/system/schools/contracts";
 import type { Trip } from "./contracts";
+import { tripDirectionLabel, tripReferenceLabel } from "./labels";
 export function TripForm({
     initialData,
     busy,
@@ -111,14 +112,22 @@ export function TripForm({
                                 scheduleApi.list({ ...query, status: "ACTIVE" })
                             }
                             describe={(row) =>
-                                row.routeLabel +
-                                " · " +
-                                row.direction +
-                                " · v" +
-                                row.versionNo +
-                                " · " +
-                                row.plannedStartTime
+                                `${tripReferenceLabel(row.routeLabel)}, ${tripDirectionLabel(row.direction).toLowerCase()} lúc ${row.plannedStartTime} (phiên bản ${row.versionNo})`
                             }
+                            renderOption={(row) => (
+                                <div className="min-w-0 wrap-break-word">
+                                    <p className="font-medium">
+                                        {tripReferenceLabel(row.routeLabel)}
+                                    </p>
+                                    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                                        <span>
+                                            {tripDirectionLabel(row.direction)}{" "}
+                                            lúc {row.plannedStartTime}
+                                        </span>
+                                        <span>Phiên bản {row.versionNo}</span>
+                                    </p>
+                                </div>
+                            )}
                         />
                         <TemporalField
                             label="Ngày phục vụ"
@@ -129,10 +138,24 @@ export function TripForm({
                     </>
                 ) : (
                     <>
-                        <p className="text-sm">
-                            Ngày phục vụ: {initialData.serviceDate} · Phiên bản
-                            dữ liệu: {initialData.dataVersion}
-                        </p>
+                        <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                            <div>
+                                <dt className="text-xs text-muted-foreground">
+                                    Ngày phục vụ
+                                </dt>
+                                <dd>
+                                    <time dateTime={initialData.serviceDate}>
+                                        {initialData.serviceDate}
+                                    </time>
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="text-xs text-muted-foreground">
+                                    Phiên bản dữ liệu
+                                </dt>
+                                <dd>{initialData.dataVersion}</dd>
+                            </div>
+                        </dl>
                         <TemporalField
                             label="Giờ bắt đầu dự kiến"
                             key={startTime}
@@ -157,12 +180,16 @@ export function TripForm({
                     }
                     required={Boolean(initialData?.initialVehicleId)}
                     value={vehicleId}
-                    selectedLabel={initialData?.vehicleLabel ?? undefined}
+                    selectedLabel={
+                        initialData?.vehicleLabel
+                            ? tripReferenceLabel(initialData.vehicleLabel)
+                            : undefined
+                    }
                     onChange={setVehicleId}
                     load={(query) =>
                         vehicleApi.list({ ...query, status: "AVAILABLE" })
                     }
-                    describe={(row) => row.code + " · " + row.plateNumber}
+                    describe={(row) => `${row.code} (${row.plateNumber})`}
                 />
                 <PagedLookup
                     cacheKey="trip-drivers"
@@ -173,7 +200,11 @@ export function TripForm({
                     }
                     required={Boolean(initialData?.initialDriverId)}
                     value={driverId}
-                    selectedLabel={initialData?.driverLabel ?? undefined}
+                    selectedLabel={
+                        initialData?.driverLabel
+                            ? tripReferenceLabel(initialData.driverLabel)
+                            : undefined
+                    }
                     onChange={setDriverId}
                     load={(query) =>
                         driverApi.list({
@@ -182,7 +213,7 @@ export function TripForm({
                             unlinked: "false",
                         })
                     }
-                    describe={(row) => row.code + " · " + row.fullName}
+                    describe={(row) => `${row.code} (${row.fullName})`}
                 />
             </fieldset>
         </FormLayout>

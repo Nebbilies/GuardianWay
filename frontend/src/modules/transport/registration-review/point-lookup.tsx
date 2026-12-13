@@ -1,6 +1,7 @@
 import { PagedLookup } from "@/components/custom/paged-lookup";
+import { searchText } from "@/lib/search-text";
 import type { Stop } from "@/modules/planning/stops/contracts";
-import { eligibleStop, paginate, searchText, type DayGroup } from "./review";
+import { eligibleStop, paginate, type DayGroup } from "./review";
 
 export function PointLookup({
     label,
