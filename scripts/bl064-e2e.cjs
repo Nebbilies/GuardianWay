@@ -18,7 +18,15 @@ const bcrypt = require("bcrypt");
 const root = path.resolve(__dirname, "..");
 // Share the disposable services, CDP browser and live screen recorder with BL-091.
 const bl091 = process.argv.includes("--bl091");
-const output = path.join(root, "artifacts", bl091 ? "bl091" : "bl064");
+const bl017 = process.argv.includes("--bl017");
+const smokeOnly = process.argv.includes("--smoke-only");
+const scenario = bl017 ? "bl017" : bl091 ? "bl091" : "bl064";
+const output = path.join(
+    root,
+    "artifacts",
+    scenario,
+    ...(smokeOnly ? ["smoke"] : []),
+);
 const apiOrigin = "http://localhost:8100";
 const webOrigin = "http://localhost:3100";
 const day = "2026-12-15";
@@ -263,7 +271,11 @@ async function finishRecording() {
     );
     const video = path.join(
         output,
-        bl091 ? "BL-091_E2E_Recording.webm" : "BL-064_E2E_Recording.webm",
+        bl017
+            ? "BL-017_E2E_Recording.webm"
+            : bl091
+              ? "BL-091_E2E_Recording.webm"
+              : "BL-064_E2E_Recording.webm",
     );
     const encoder = spawn(
         ffmpeg,
@@ -497,8 +509,10 @@ async function run() {
     db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     const school = await db.school.create({
         data: {
-            code: "BL064E2E",
-            name: "BL-064 Verification School",
+            code: bl017 ? "BL017E2E" : "BL064E2E",
+            name: bl017
+                ? "BL-017 Verification School"
+                : "BL-064 Verification School",
             address: "Synthetic E2E data",
             timezone: "Asia/Ho_Chi_Minh",
             status: "ACTIVE",
@@ -528,18 +542,19 @@ async function run() {
         },
     });
     service("e2e-api", [path.join(root, "backend/dist/index.js")], root, env);
-    service(
-        "e2e-web",
-        [
-            require.resolve("next/dist/bin/next"),
-            "dev",
-            ...(bl091 ? ["--webpack"] : []),
-            "--port",
-            "3100",
-        ],
-        path.join(root, "frontend"),
-        env,
-    );
+    if (!smokeOnly)
+        service(
+            "e2e-web",
+            [
+                require.resolve("next/dist/bin/next"),
+                "dev",
+                ...(bl091 || bl017 ? ["--webpack"] : []),
+                "--port",
+                "3100",
+            ],
+            path.join(root, "frontend"),
+            env,
+        );
     await ready(apiOrigin + "/readyz");
     const token = await login(adminUser),
         parentToken = await login(parentUser),
@@ -549,8 +564,10 @@ async function run() {
         api(url, { method: "POST", body, token, status });
     assert.equal((await api("/healthz")).status, "ok");
     passed("smoke", "Live API and PostgreSQL/Redis readiness");
-    if (bl091) {
-        return require("./bl091-e2e-scenario.cjs")({
+    if (bl091 || bl017) {
+        return require(
+            bl017 ? "./bl017-e2e-scenario.cjs" : "./bl091-e2e-scenario.cjs",
+        )({
             api,
             post,
             token,
@@ -558,6 +575,10 @@ async function run() {
             school,
             adminUser,
             driver,
+            driverUser,
+            driverToken,
+            parentUser,
+            smokeOnly,
             account,
             login,
             parentToken,
