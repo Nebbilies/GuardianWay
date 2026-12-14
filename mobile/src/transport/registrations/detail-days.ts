@@ -6,6 +6,7 @@ import type {
 type StopGroup = {
   requested?: string;
   approved?: string;
+  approvedMatchesRequest: boolean;
   dates: Set<string>;
 };
 
@@ -31,13 +32,21 @@ export function groupRegistrationStops(
             .filter(Boolean)
             .join(', ') || undefined,
         approved: day.approvedStop?.name,
+        approvedMatchesRequest:
+          !!day.requestedStop &&
+          day.requestedStop.id === day.approvedStop?.id &&
+          !day.requestedAddress?.trim(),
         dates: new Set([day.serviceDate]),
       });
   }
-  return Array.from(groups, ([key, { requested, approved, dates }]) => ({
-    key,
-    requested,
-    approved,
-    displayDates: dates.size === totalDates ? [] : [...dates].sort(),
-  }));
+  return Array.from(
+    groups,
+    ([key, { requested, approved, approvedMatchesRequest, dates }]) => ({
+      key,
+      requested,
+      approved,
+      approvedMatchesRequest,
+      displayDates: dates.size === totalDates ? [] : [...dates].sort(),
+    }),
+  );
 }

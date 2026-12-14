@@ -6,6 +6,8 @@ import { createDriverTripApi } from '../../src/transport/trips/api';
 import {
   decodeDriverTripDetail,
   decodeDriverTripPage,
+  decodeDriverManifest,
+  decodeSchoolContext,
   decodeTripStart,
   type StartTripInput,
 } from '../../src/transport/trips/contracts';
@@ -65,6 +67,18 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
       globalThis.fetch('http://provider.test' + path, init),
     );
     switch (record.id) {
+      case 'driver-trips.school':
+        result = await trips.school();
+        expected = decodeSchoolContext(record.response.body);
+        break;
+      case 'driver-trips.open':
+        result = await trips.list({ status: 'OPEN' });
+        expected = decodeDriverTripPage(record.response.body);
+        break;
+      case 'driver-trips.passengers':
+        result = await trips.passengers(record.request.path.split('/')[3]!);
+        expected = decodeDriverManifest(record.response.body);
+        break;
       case 'driver-trips.list':
         result = await trips.list('2026-09-04');
         expected = decodeDriverTripPage(record.response.body);

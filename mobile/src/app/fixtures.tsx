@@ -4,6 +4,13 @@ import { AppText } from '@/components/app-text';
 import { Stack } from '@/components/stack';
 import { Button } from '@/components/ui';
 import { preview, scenarios } from '../../../fixtures/transport/preview';
+const fixtureFieldSeparator = ' \u00b7 ';
+
+function scenarioLabel(label: string) {
+  const [title, detail] = label.split(fixtureFieldSeparator);
+  return detail ? title + ' (' + detail + ')' : title;
+}
+
 export default function FixtureScreen() {
   const [index, select] = useState(0);
   const [rows, setRows] = useState<string[]>([]);
@@ -23,18 +30,24 @@ export default function FixtureScreen() {
         <AppText variant="sectionTitle">
           Fixture đăng ký và vận hành chuyến
         </AppText>
-        <AppText>{scenarios[index].label}</AppText>
+        <AppText>{scenarioLabel(scenarios[index].label)}</AppText>
         {rows.map((line) => (
-          <AppText key={line}>{line}</AppText>
+          <Stack key={line} gap="xs">
+            {line.split(fixtureFieldSeparator).map((field, index) => (
+              <AppText key={index} tone={index === 0 ? 'default' : 'muted'}>
+                {field}
+              </AppText>
+            ))}
+          </Stack>
         ))}
         {scenarios.map((s, i) => (
           <Button
-            key={s.label}
+            key={scenarioLabel(s.label)}
             size="compact"
             variant={index === i ? 'primary' : 'secondary'}
             onPress={() => select(i)}
           >
-            {s.label}
+            {scenarioLabel(s.label)}
           </Button>
         ))}
       </Stack>

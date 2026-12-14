@@ -16,6 +16,38 @@ describe("account, school and stateless auth boundaries", () => {
         fx = await resetAndSeed();
         await redisClient.flushDb();
     });
+    it("exposes only the authenticated driver's school context", async () => {
+        const login = await request(app)
+            .post("/api/auth/token/login")
+            .send({
+                email: fx.driverA.email,
+                password: TEST_PASSWORD,
+            })
+            .expect(200);
+        const path = "/api/school-context";
+        const context = await request(app)
+            .get(path)
+            .set("Authorization", "Bearer " + login.body.session.accessToken)
+            .query({ schoolId: fx.schoolB.id })
+            .expect(200);
+        expect(context.body).toEqual({
+            id: fx.schoolA.id,
+            code: fx.schoolA.code,
+            name: fx.schoolA.name,
+            timezone: fx.schoolA.timezone,
+        });
+        await request(app)
+            .get(path)
+            .set("Cookie", await loginAs(app, fx.adminB.email))
+            .expect(200)
+            .expect(({ body }) => expect(body.id).toBe(fx.schoolB.id));
+        await request(app)
+            .get(path)
+            .set("Cookie", await loginAs(app, fx.parentA.email))
+            .expect(403);
+        await request(app).get(path).expect(401);
+    });
+
     it("activates an invitation once and reserves its email after soft deletion", async () => {
         const cookies = await loginAs(app, fx.adminA.email);
         const created = await request(app)

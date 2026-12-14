@@ -175,8 +175,10 @@ export default function DesignSystemScreen() {
           <Card>
             <Stack gap="sm">
               <AppText variant="componentTitle">Chuyến đi buổi sáng</AppText>
-              <AppText tone="muted">
-                Xe 08 · Tài xế Nguyễn Văn Minh · Cập nhật vị trí 2 phút trước
+              <AppText tone="muted">Xe 08</AppText>
+              <AppText tone="muted">Tài xế Nguyễn Văn Minh</AppText>
+              <AppText variant="compact" tone="muted">
+                Cập nhật vị trí 2 phút trước
               </AppText>
             </Stack>
           </Card>

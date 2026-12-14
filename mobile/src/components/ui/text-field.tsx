@@ -65,7 +65,9 @@ export function TextField({
               ? colors.danger
               : focused
                 ? colors.focus
-                : colors.border,
+                : editable
+                  ? colors.textMuted
+                  : colors.border,
             borderRadius: radius.sm,
             color: editable ? colors.text : colors.textDisabled,
             backgroundColor: editable ? colors.surface : colors.surfaceMuted,

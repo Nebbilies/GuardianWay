@@ -153,6 +153,40 @@ export function decodeDriverTripDetail(value: unknown) {
     trackingSession: nullable(row.trackingSession, session),
   };
 }
+export function decodeSchoolContext(value: unknown) {
+  const row = object(value);
+  const timezone = text(row.timezone);
+  new Intl.DateTimeFormat('vi-VN', { timeZone: timezone });
+  return { id: id(row.id), timezone };
+}
+
+export function decodeDriverManifest(value: unknown) {
+  const row = object(value);
+  const trip = object(row.trip);
+  return {
+    trip: {
+      id: id(trip.id),
+      dataVersion: number(trip.dataVersion),
+      passengerManifestPrepared: bool(trip.passengerManifestPrepared),
+    },
+    passengers: array(row.passengers, (value) => {
+      const pupil = object(value);
+      return {
+        id: id(pupil.id),
+        tripStopId: id(pupil.tripStopId),
+        stopName: text(object(pupil.stop).name),
+        studentName: text(object(pupil.student).name),
+        sequenceNo: number(pupil.sequenceNo),
+        plannedAt: instant(pupil.plannedAt),
+      };
+    }),
+  };
+}
+
+export type DriverTrip = ReturnType<typeof decodeDriverTrip>;
+export type DriverTripDetail = ReturnType<typeof decodeDriverTripDetail>;
+export type DriverManifest = ReturnType<typeof decodeDriverManifest>;
+
 export function decodeDriverTripPage(value: unknown) {
   const row = object(value),
     meta = object(row.metadata);

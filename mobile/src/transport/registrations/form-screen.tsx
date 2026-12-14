@@ -215,102 +215,114 @@ function RegistrationForm({ session }: { session: RegistrationSession }) {
           onRetry={() => void session.refresh()}
         />
       ) : null}
-      <SelectField
-        label="Học sinh"
-        value={selectedStudent?.name}
-        placeholder="Chọn học sinh"
-        error={errors.studentId}
-        onPress={() => open('student')}
-      />
-      <Stack gap="sm">
-        <AppText variant="componentTitle" accessibilityRole="header">
-          Kỳ đăng ký
-        </AppText>
-        <Stack direction="row" gap="sm">
-          <SelectField
-            label="Ngày bắt đầu"
-            value={startDate}
-            placeholder="Chọn ngày"
-            onPress={() => open('startDate')}
-          />
-          <SelectField
-            label="Ngày kết thúc"
-            value={endDate}
-            placeholder="Chọn ngày"
-            onPress={() => open('endDate')}
-          />
-        </Stack>
-        <FieldError message={errors.period} />
-        <AppText variant="label" tone="muted">
-          Các ngày đi xe
-        </AppText>
-        <Stack direction="row" wrap gap="xs">
-          {weekdays.map((label, index) => {
-            const day = index + 1;
-            return (
-              <Choice
-                key={label}
-                title={label}
-                accessibilityLabel={day === 7 ? 'Chủ nhật' : 'Thứ ' + (day + 1)}
-                selected={draft.weekdays.includes(day)}
-                onPress={() => toggleWeekday(day)}
-              />
-            );
-          })}
-        </Stack>
-        <FieldError message={errors.weekdays} />
-      </Stack>
-      <Stack gap="sm">
-        <AppText variant="label" tone="muted">
-          Chiều đăng ký
-        </AppText>
-        <Stack direction="row" gap="sm">
-          {serviceDirections.map((direction) => (
-            <Choice
-              key={direction}
-              title={directionLabels[direction]}
-              equalWidth
-              selected={draft.directions.includes(direction)}
-              onPress={() => toggleDirection(direction)}
+      <Card>
+        <SelectField
+          label="Học sinh"
+          value={selectedStudent?.name}
+          placeholder="Chọn học sinh"
+          error={errors.studentId}
+          onPress={() => open('student')}
+        />
+      </Card>
+      <Card>
+        <Stack gap="md">
+          <AppText variant="componentTitle" accessibilityRole="header">
+            Lịch đi xe
+          </AppText>
+          <Stack direction="row" gap="sm">
+            <SelectField
+              label="Ngày bắt đầu"
+              value={startDate}
+              placeholder="Chọn ngày"
+              onPress={() => open('startDate')}
             />
-          ))}
+            <SelectField
+              label="Ngày kết thúc"
+              value={endDate}
+              placeholder="Chọn ngày"
+              onPress={() => open('endDate')}
+            />
+          </Stack>
+          <FieldError message={errors.period} />
+          <AppText variant="label" tone="muted">
+            Các ngày đi xe
+          </AppText>
+          <Stack direction="row" wrap gap="xs">
+            {weekdays.map((label, index) => {
+              const day = index + 1;
+              return (
+                <Choice
+                  key={label}
+                  title={label}
+                  accessibilityLabel={
+                    day === 7 ? 'Chủ nhật' : 'Thứ ' + (day + 1)
+                  }
+                  selected={draft.weekdays.includes(day)}
+                  onPress={() => toggleWeekday(day)}
+                />
+              );
+            })}
+          </Stack>
+          <FieldError message={errors.weekdays} />
         </Stack>
-        <FieldError message={errors.directions} />
-      </Stack>
-      {serviceDirections
-        .filter((direction) => draft.directions.includes(direction))
-        .map((direction) => {
-          const point = draft.points[direction];
-          const name = session
-            .pointsFor(direction)
-            .find((stop) => stop.id === point.stopId)?.name;
-          const label = pointLabels[direction];
-          return (
-            <Stack key={direction} gap="sm">
-              <SelectField
-                label={label}
-                value={name}
-                placeholder={
-                  direction === 'PICKUP' ? 'Chọn điểm đón' : 'Chọn điểm trả'
-                }
-                error={errors[direction]}
-                onPress={() => open(direction)}
+      </Card>
+      <Card>
+        <Stack gap="md">
+          <AppText variant="componentTitle" accessibilityRole="header">
+            Chiều và điểm đón trả
+          </AppText>
+          <Stack direction="row" gap="sm">
+            {serviceDirections.map((direction) => (
+              <Choice
+                key={direction}
+                title={directionLabels[direction]}
+                equalWidth
+                selected={draft.directions.includes(direction)}
+                onPress={() => toggleDirection(direction)}
               />
-              <TextField
-                label={'Địa chỉ ' + directionLabels[direction].toLowerCase()}
-                optional={!!point.stopId}
-                maxLength={500}
-                placeholder={
-                  direction === 'PICKUP'
-                    ? 'Nhập địa chỉ đón nếu chưa chọn điểm'
-                    : 'Nhập địa chỉ trả nếu chưa chọn điểm'
-                }
-                value={point.address}
-                onChangeText={(address) => changePoint(direction, { address })}
-              />
-            </Stack>
-          );
-        })}
+            ))}
+          </Stack>
+          <FieldError message={errors.directions} />
+          {serviceDirections
+            .filter((direction) => draft.directions.includes(direction))
+            .map((direction) => {
+              const point = draft.points[direction];
+              const name = session
+                .pointsFor(direction)
+                .find((stop) => stop.id === point.stopId)?.name;
+              const label = pointLabels[direction];
+              return (
+                <Stack key={direction} gap="sm">
+                  <SelectField
+                    label={label}
+                    value={name}
+                    placeholder={
+                      direction === 'PICKUP' ? 'Chọn điểm đón' : 'Chọn điểm trả'
+                    }
+                    error={errors[direction]}
+                    onPress={() => open(direction)}
+                  />
+                  <TextField
+                    label={
+                      'Địa chỉ ' + directionLabels[direction].toLowerCase()
+                    }
+                    optional={!!point.stopId}
+                    maxLength={500}
+                    placeholder={
+                      direction === 'PICKUP'
+                        ? 'Nhập địa chỉ đón nếu chưa chọn điểm'
+                        : 'Nhập địa chỉ trả nếu chưa chọn điểm'
+                    }
+                    value={point.address}
+                    onChangeText={(address) =>
+                      changePoint(direction, { address })
+                    }
+                  />
+                </Stack>
+              );
+            })}
+        </Stack>
+      </Card>
       {picker === 'student' ? (
         <OptionSheet
           title="Chọn học sinh"
@@ -376,16 +388,22 @@ function Choice({
   selected: boolean;
   onPress: () => void;
 }) {
+  const [focused, setFocused] = useState(false);
+
   return (
     <Pressable
       accessibilityRole="checkbox"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ checked: selected }}
+      aria-checked={selected}
       onPress={onPress}
-      style={[
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={({ pressed }) => [
         styles.choice,
         equalWidth && styles.equalWidth,
         selected && styles.selected,
+        pressed && styles.pressed,
+        focused && styles.focused,
       ]}
     >
       <AppText
@@ -401,10 +419,11 @@ function Choice({
 }
 
 const styles = StyleSheet.create({
+  pressed: { backgroundColor: colors.surfaceMuted },
+  focused: { borderColor: colors.focus },
   choice: {
     alignItems: 'center',
     justifyContent: 'center',
-    flexGrow: 1,
     minHeight: 44,
     minWidth: 44,
     paddingHorizontal: spacing.xs,

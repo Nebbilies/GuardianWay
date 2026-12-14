@@ -1,7 +1,7 @@
 import { transaction, type Database } from "../../../config/database";
 import {
     requirePlatform,
-    requireSchoolAdmin,
+    requireSchoolRoles,
     type Principal,
 } from "../../../http/principal";
 import { ConflictError, NotFoundError } from "../../../errors/http-errors";
@@ -24,7 +24,7 @@ export async function readSchool(
 export const schoolService = {
     async context(actor: Principal) {
         const row = await schoolRepository.find(
-            requireSchoolAdmin(actor).schoolId,
+            requireSchoolRoles(actor, ["SCHOOL_ADMIN", "DRIVER"]).schoolId,
         );
         if (!row) {
             throw new NotFoundError("School not found");

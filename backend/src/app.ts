@@ -107,7 +107,7 @@ app.use(
 app.use(
     "/api/school-context",
     authenticate,
-    authorize(["SCHOOL_ADMIN"]),
+    authorize(["SCHOOL_ADMIN", "DRIVER"]),
     schoolContextRouter,
 );
 app.use(

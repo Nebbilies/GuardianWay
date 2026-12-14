@@ -1,11 +1,27 @@
+/* Hallmark v2.0.0 | scope: app | GuardianWay design tokens */
+/* Critique: keep the form and operational actions ahead of decoration. */
 :root {
+  --color-app-background: #eef1f2;
+  --color-app-focus: #c65a24;
   color-scheme: light;
-  background: #eef1f2;
+  background: var(--color-app-background);
 }
 
 html,
 body,
 #root {
   min-height: 100%;
-  background: #eef1f2;
+  background: var(--color-app-background);
+}
+
+:where(
+  button,
+  a[href],
+  [role='button'],
+  [role='checkbox'],
+  [role='radio'],
+  [role='tab']
+):focus-visible {
+  outline: 2px solid var(--color-app-focus);
+  outline-offset: -2px;
 }

@@ -1,6 +1,8 @@
 import { HttpError } from '../../auth/auth-api';
 import {
+  decodeDriverManifest,
   decodeDriverTripPage,
+  decodeSchoolContext,
   decodeDriverTripDetail,
   decodeTripStart,
   startTripRequest,
@@ -16,6 +18,16 @@ export class DriverTripApiError extends Error {
     this.name = 'DriverTripApiError';
   }
 }
+type TripQuery = {
+  serviceDate?: string;
+  status?: 'OPEN';
+  sort?: 'plannedStartAt';
+  page?: number;
+  limit?: number;
+};
+
+const tripsPath = '/api/bus-trips';
+
 export function createDriverTripApi(
   transport: (path: string, init?: RequestInit) => Promise<Response>,
 ) {
@@ -26,7 +38,7 @@ export function createDriverTripApi(
   ): Promise<T> {
     let response: Response;
     try {
-      response = await transport('/api/bus-trips' + path, init);
+      response = await transport(path, init);
     } catch (error) {
       if (error instanceof HttpError && error.status === 401) {
         throw new DriverTripApiError(401, 'AUTHENTICATION_ERROR');
@@ -51,25 +63,44 @@ export function createDriverTripApi(
     }
   }
   return {
-    list: (serviceDate?: string, page = 1, limit = 10) =>
-      request(
-        '?' +
-          (serviceDate
-            ? 'serviceDate=' + encodeURIComponent(serviceDate) + '&'
-            : '') +
-          'page=' +
-          page +
-          '&limit=' +
-          limit,
-        decodeDriverTripPage,
-      ),
+    school: () => request('/api/school-context', decodeSchoolContext),
+    list: (input: string | TripQuery = {}, page = 1, limit = 10) => {
+      const query = typeof input === 'string' ? { serviceDate: input } : input;
+      const params = new URLSearchParams();
+      if (query.serviceDate) params.set('serviceDate', query.serviceDate);
+      if (query.status) params.set('status', query.status);
+      if (query.sort) params.set('sort', query.sort);
+      params.set('page', String(query.page ?? page));
+      params.set('limit', String(query.limit ?? limit));
+      return request(tripsPath + '?' + params, decodeDriverTripPage);
+    },
     get: (id: string) =>
-      request('/' + encodeURIComponent(id), decodeDriverTripDetail),
-    start: (id: string, input: StartTripInput) =>
-      request('/' + encodeURIComponent(id) + '/start', decodeTripStart, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(startTripRequest(input)),
-      }),
+      request(tripsPath + '/' + encodeURIComponent(id), decodeDriverTripDetail),
+    passengers: (id: string) =>
+      request(
+        tripsPath + '/' + encodeURIComponent(id) + '/passengers',
+        decodeDriverManifest,
+      ),
+    start: (id: string, input: StartTripInput) => {
+      const body = startTripRequest(input);
+      return request(
+        tripsPath + '/' + encodeURIComponent(id) + '/start',
+        (value) => {
+          const result = decodeTripStart(value);
+          if (
+            result.trip.id !== id ||
+            result.trackingSession.sourceDeviceKey !== body.sourceDeviceKey
+          ) {
+            throw new Error('Trip start response does not match the request');
+          }
+          return result;
+        },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+    },
   };
 }
