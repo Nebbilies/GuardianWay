@@ -101,11 +101,13 @@ export async function buildTravelMatrix(
     const deadline = AbortSignal.timeout(budget.timeoutMs);
     const request = signal ? AbortSignal.any([signal, deadline]) : deadline;
     let outcome = "OK";
+    let onAbort: (() => void) | undefined;
     try {
         request.throwIfAborted();
         // Bound the caller's wait even if a replacement adapter ignores the signal.
         const cancelled = new Promise<never>((_, reject) => {
-            request.onabort = () => reject(request.reason);
+            onAbort = () => reject(request.reason);
+            request.addEventListener("abort", onAbort, { once: true });
         });
         const table = await Promise.race([
             provider.table(coordinates, {
@@ -133,7 +135,9 @@ export async function buildTravelMatrix(
         outcome = failure.code;
         throw failure;
     } finally {
-        request.onabort = null;
+        if (onAbort) {
+            request.removeEventListener("abort", onAbort);
+        }
         logger.info("Travel matrix", {
             source: provider.source,
             stops: stops.length,

@@ -153,8 +153,13 @@ Run from `backend/` with workspace dependencies installed. The integration
 suite uses disposable PostgreSQL/TimescaleDB/PostGIS and Redis containers.
 The OSRM check is opt-in and separate from the unit and integration suites.
 
+Set `DATABASE_URL` before generating the Prisma client. The PostgreSQL
+placeholder URL in [CI](../.github/workflows/ci.yml) works without a running
+database.
+
 ```sh
 npm run format:check
+npm run database:generate
 npm run typecheck
 npm run lint
 npm run test:architecture

@@ -310,9 +310,15 @@ it("bounds the wait for a non-cooperative provider and rejects unit mismatches",
         schoolId,
         selection,
     );
+    const providerAbort = vi.fn();
+    let providerSignal: AbortSignal | undefined;
     const stalled: TravelMatrixProvider = {
         source: "TEST_ONLY",
-        table: () => new Promise(() => {}),
+        table: (_, { signal }) => {
+            providerSignal = signal;
+            signal.onabort = providerAbort;
+            return new Promise(() => {});
+        },
     };
     await expect(
         buildTravelMatrix(snapshot, stalled, {
@@ -320,6 +326,8 @@ it("bounds the wait for a non-cooperative provider and rejects unit mismatches",
             timeoutMs: 20,
         }),
     ).rejects.toMatchObject({ code: "MATRIX_TIMEOUT", retryable: true });
+    expect(providerAbort).toHaveBeenCalledOnce();
+    expect(providerSignal?.onabort).toBe(providerAbort);
     const wrongUnits: TravelMatrixProvider = {
         source: "TEST_ONLY",
         table: vi.fn().mockResolvedValue({ ...costs, distanceUnit: "km" }),
