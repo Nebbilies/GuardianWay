@@ -15,6 +15,7 @@ import '@/global.css';
 
 import { AppText } from '@/components/app-text';
 import { Button } from '@/components/ui';
+import { materialIconFont } from '@/components/ui/material-icon';
 import { Screen } from '@/components/screen';
 import { Stack as LayoutStack } from '@/components/stack';
 import { colors } from '@/constants/theme';
@@ -50,8 +51,10 @@ export default function RootLayout() {
     NotoSans_500Medium,
     NotoSans_600SemiBold,
     NotoSans_700Bold,
+    [materialIconFont]: require('@/assets/fonts/MaterialSymbolsRounded.ttf'),
   });
   const status = useAuthStore((state) => state.status);
+  const isDriver = useAuthStore((state) => state.user?.role === 'DRIVER');
   const registrationsEnabled = useRegistrationAccess();
   const fixturePreview = usePathname() === '/fixtures' && __DEV__;
   const restoreSession = useAuthStore((state) => state.restoreSession);
@@ -105,6 +108,9 @@ export default function RootLayout() {
             </Stack.Protected>
             <Stack.Protected guard={status === 'signedIn'}>
               <Stack.Screen name="(app)" />
+            </Stack.Protected>
+            <Stack.Protected guard={status === 'signedIn' && isDriver}>
+              <Stack.Screen name="(driver-flow)" />
             </Stack.Protected>
             <Stack.Protected guard={registrationsEnabled}>
               <Stack.Screen name="(registration-flow)" />

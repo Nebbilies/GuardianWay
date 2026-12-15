@@ -637,6 +637,15 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         sourceDeviceKey: "contract-phone",
     };
     await capture(
+        "driver-trips.school",
+        "get",
+        "/api/school-context",
+        undefined,
+        schoolContextSchema,
+        200,
+        driverCookies,
+    );
+    await capture(
         "driver-trips.list",
         "get",
         "/api/bus-trips?serviceDate=2026-09-04&page=1&limit=10",
@@ -678,6 +687,24 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         driverPath + "/start",
         startInput,
         tripStartResponseSchema,
+        200,
+        driverCookies,
+    );
+    await capture(
+        "driver-trips.open",
+        "get",
+        "/api/bus-trips?status=OPEN&page=1&limit=10",
+        undefined,
+        pageResponseSchema(driverTripSchema),
+        200,
+        driverCookies,
+    );
+    await capture(
+        "driver-trips.passengers",
+        "get",
+        driverPath + "/passengers",
+        undefined,
+        manifestSchema,
         200,
         driverCookies,
     );

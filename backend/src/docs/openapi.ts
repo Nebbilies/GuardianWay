@@ -286,7 +286,7 @@ export function buildOpenApi() {
     });
     schools("delete", "/{id}", "Delete school", schoolViewSchema);
     schools("post", "/{id}/restore", "Restore school", schoolViewSchema);
-    group("Schools", "/api/school-context", school)(
+    group("Schools", "/api/school-context", ["SCHOOL_ADMIN", "DRIVER"])(
         "get",
         "",
         "Read school context",

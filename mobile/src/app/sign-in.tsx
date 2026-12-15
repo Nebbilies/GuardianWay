@@ -8,11 +8,10 @@ import { AppText } from '@/components/app-text';
 import { Screen } from '@/components/screen';
 import { Stack } from '@/components/stack';
 import { Alert, Button, TextField } from '@/components/ui';
-import { useTheme } from '@/hooks/use-theme';
+import { colors, spacing } from '@/constants/theme';
 
 export default function SignInScreen() {
   const signIn = useAuthStore((state) => state.signIn);
-  const { spacing } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -35,20 +34,24 @@ export default function SignInScreen() {
   };
 
   return (
-    <Screen scroll contentContainerStyle={styles.content}>
-      <Stack gap="xxl" style={styles.form}>
-        <Stack gap="lg" align="center">
+    <Screen
+      scroll
+      style={styles.surface}
+      contentContainerStyle={styles.content}
+    >
+      <Stack gap="xl" style={styles.form}>
+        <Stack gap="lg">
           <Image
             accessibilityLabel="Biểu tượng GuardianWay"
             contentFit="contain"
             source={require('@/assets/brand/splash-icon.png')}
-            style={{ width: spacing.layout, height: spacing.layout }}
+            style={styles.logo}
           />
-          <Stack gap="sm" align="center">
-            <AppText variant="pageTitle" style={styles.centered}>
+          <Stack gap="sm">
+            <AppText variant="pageTitle" accessibilityRole="header">
               Đăng nhập
             </AppText>
-            <AppText tone="muted" style={styles.centered}>
+            <AppText tone="muted">
               Dành cho tài xế và phụ huynh GuardianWay.
             </AppText>
           </Stack>
@@ -90,7 +93,9 @@ export default function SignInScreen() {
             Đăng nhập
           </Button>
           {__DEV__ && (
-            <Link href="./fixtures">Mở fixture đăng ký và chuyến</Link>
+            <Link href="./fixtures" asChild>
+              <Button variant="secondary">Mở fixture đăng ký và chuyến</Button>
+            </Link>
           )}
         </Stack>
       </Stack>
@@ -99,15 +104,8 @@ export default function SignInScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  form: {
-    width: '100%',
-    maxWidth: 480,
-  },
-  centered: {
-    textAlign: 'center',
-  },
+  surface: { backgroundColor: colors.surface },
+  content: { alignItems: 'center' },
+  form: { width: '100%', maxWidth: 480, paddingTop: spacing.xxl },
+  logo: { width: spacing.layout, height: spacing.layout },
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -6,17 +6,29 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 
 import { AppText } from '@/components/app-text';
-import { Screen } from '@/components/screen';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AppHeader } from '@/components/app-header';
+import { BottomActionBar } from '@/components/bottom-action-bar';
 import { Stack } from '@/components/stack';
 import { Alert, Button, StatusBadge } from '@/components/ui';
+import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, radius, spacing, theme } from '@/constants/theme';
 
 import type { Registration } from './contracts';
 import { directionLabels, formatCivilDate, serviceDirections } from './draft';
+
+type RegistrationPageContent =
+  | { children: ReactNode; renderList?: never }
+  | {
+      children?: never;
+      renderList: (contentStyle: StyleProp<ViewStyle>) => ReactNode;
+    };
 
 export function RegistrationPage({
   title,
@@ -25,58 +37,46 @@ export function RegistrationPage({
   footer,
   tabbed = false,
   children,
+  renderList,
 }: {
   title: string;
   schoolName?: string | null;
   onBack?: () => void;
   footer?: ReactNode;
   tabbed?: boolean;
-  children: ReactNode;
-}) {
+} & RegistrationPageContent) {
+  const contentStyle = [
+    styles.body,
+    tabbed && Platform.OS === 'web' && styles.webTabInset,
+  ];
+
   return (
-    <Screen padding="xs" contentContainerStyle={styles.screenContent}>
-      <KeyboardAvoidingView
-        behavior={footer && Platform.OS === 'ios' ? 'padding' : undefined}
+    <KeyboardAvoidingView
+      behavior={footer && Platform.OS === 'ios' ? 'padding' : undefined}
+      style={styles.page}
+    >
+      <AppHeader title={title} subtitle={schoolName} onBack={onBack} />
+      <SafeAreaView
         style={styles.flex}
+        edges={footer ? ['left', 'right'] : ['left', 'right', 'bottom']}
       >
-        <View style={styles.header}>
-          {onBack ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Quay lại"
-              onPress={onBack}
-              style={styles.back}
-            >
-              <AppText variant="sectionTitle">‹</AppText>
-            </Pressable>
-          ) : null}
-          <Stack gap="xs" style={styles.flex}>
-            {schoolName ? (
-              <AppText variant="label" tone="muted">
-                {schoolName}
-              </AppText>
-            ) : null}
-            <AppText
-              accessibilityRole="header"
-              variant={onBack ? 'componentTitle' : 'pageTitle'}
-            >
-              {title}
-            </AppText>
-          </Stack>
-        </View>
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={[
-            styles.body,
-            tabbed && Platform.OS === 'web' && styles.webTabInset,
-          ]}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Stack gap="md">{children}</Stack>
-        </ScrollView>
-        {footer ? <View style={styles.footer}>{footer}</View> : null}
-      </KeyboardAvoidingView>
-    </Screen>
+        {renderList ? (
+          renderList(contentStyle)
+        ) : (
+          <ScrollView
+            contentContainerStyle={contentStyle}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Stack gap="lg">{children}</Stack>
+          </ScrollView>
+        )}
+      </SafeAreaView>
+      {footer ? (
+        <BottomActionBar testID="registration-actions">
+          {footer}
+        </BottomActionBar>
+      ) : null}
+    </KeyboardAvoidingView>
   );
 }
 
@@ -106,7 +106,7 @@ export function RegistrationLoadState({
   );
 }
 
-const labels = {
+export const registrationStatuses = {
   PENDING: { status: 'warning', label: 'Chờ duyệt' },
   APPROVED: { status: 'success', label: 'Đã duyệt' },
   REJECTED: { status: 'danger', label: 'Từ chối' },
@@ -117,7 +117,7 @@ export function RegistrationStatus({
 }: {
   status: Registration['status'];
 }) {
-  return <StatusBadge {...labels[status]} />;
+  return <StatusBadge {...registrationStatuses[status]} />;
 }
 
 export function summarizeRegistration(registration: Registration) {
@@ -165,6 +165,8 @@ export function SelectField({
   error?: string;
   onPress: () => void;
 }) {
+  const [focused, setFocused] = useState(false);
+
   return (
     <Stack gap="xs" style={styles.flex}>
       <AppText variant="label" tone="muted">
@@ -175,10 +177,13 @@ export function SelectField({
         accessibilityLabel={label}
         accessibilityValue={{ text: value || placeholder }}
         onPress={onPress}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         style={({ pressed }) => [
           styles.control,
-          error && styles.controlError,
           pressed && styles.controlPressed,
+          error && styles.controlError,
+          focused && styles.focused,
         ]}
       >
         <AppText
@@ -188,9 +193,7 @@ export function SelectField({
         >
           {value || placeholder}
         </AppText>
-        <AppText variant="compact" tone="muted" accessible={false}>
-          ⌄
-        </AppText>
+        <MaterialIcon name="chevron_right" size={16} />
       </Pressable>
       <FieldError message={error} />
     </Stack>
@@ -199,32 +202,14 @@ export function SelectField({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  screenContent: { flex: 1, padding: 0 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    minHeight: 56,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  back: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  body: { padding: spacing.lg },
-  webTabInset: { paddingBottom: 100 },
-  footer: {
-    backgroundColor: colors.surface,
+  page: { flex: 1, backgroundColor: colors.surface },
+  body: {
+    width: '100%',
+    maxWidth: theme.maxContentWidth,
+    alignSelf: 'center',
     padding: spacing.lg,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
   },
+  webTabInset: { paddingBottom: spacing.layout + spacing.xxl },
   control: {
     minHeight: theme.compactControlHeight,
     borderWidth: 1,
@@ -238,5 +223,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   controlError: { borderColor: colors.danger },
+  focused: { borderColor: colors.focus },
   controlPressed: { backgroundColor: colors.surfaceSelected },
 });

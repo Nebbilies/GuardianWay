@@ -46,6 +46,7 @@ function PickerSheet({
           edges={['bottom', 'left', 'right']}
           style={[styles.sheet, { maxHeight: height * 0.92 }]}
           accessibilityViewIsModal
+          aria-modal
         >
           <View style={styles.grip} />
           <Stack
@@ -65,7 +66,10 @@ function PickerSheet({
               accessibilityRole="button"
               accessibilityLabel="Đóng"
               onPress={onClose}
-              style={styles.iconButton}
+              style={({ pressed }) => [
+                styles.iconButton,
+                pressed && styles.pressed,
+              ]}
             >
               <AppText variant="componentTitle">×</AppText>
             </Pressable>
@@ -107,9 +111,13 @@ export function OptionSheet({
             <Pressable
               key={option.id}
               accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
+              aria-checked={selected}
               onPress={() => onSelect(option.id)}
-              style={[styles.option, selected && styles.selected]}
+              style={({ pressed }) => [
+                styles.option,
+                selected && styles.selected,
+                pressed && styles.pressed,
+              ]}
             >
               <AppText
                 variant="compact"
@@ -232,11 +240,16 @@ export function DateRangeSheet({
             accessibilityRole="button"
             accessibilityLabel={label + ' trong lịch'}
             accessibilityState={{ selected: active === key }}
+            aria-pressed={active === key}
             onPress={() => {
               setActive(key);
               if (range[key]) setMonthKey(range[key].slice(0, 7) + '-01');
             }}
-            style={[styles.rangeField, active === key && styles.selected]}
+            style={({ pressed }) => [
+              styles.rangeField,
+              active === key && styles.selected,
+              pressed && styles.pressed,
+            ]}
           >
             <AppText variant="label" tone="muted">
               {label}
@@ -252,7 +265,10 @@ export function DateRangeSheet({
           accessibilityRole="button"
           accessibilityLabel="Tháng trước"
           onPress={() => changeMonth(-1)}
-          style={styles.iconButton}
+          style={({ pressed }) => [
+            styles.iconButton,
+            pressed && styles.pressed,
+          ]}
         >
           <AppText variant="sectionTitle">‹</AppText>
         </Pressable>
@@ -263,7 +279,10 @@ export function DateRangeSheet({
           accessibilityRole="button"
           accessibilityLabel="Tháng sau"
           onPress={() => changeMonth(1)}
-          style={styles.iconButton}
+          style={({ pressed }) => [
+            styles.iconButton,
+            pressed && styles.pressed,
+          ]}
         >
           <AppText variant="sectionTitle">›</AppText>
         </Pressable>
@@ -304,10 +323,13 @@ export function DateRangeSheet({
                   accessibilityRole="button"
                   accessibilityLabel={formatCivilDate(cell.key)}
                   accessibilityState={{ selected: endpoint || inRange }}
+                  aria-pressed={endpoint || inRange}
                   onPress={() => select(cell.key)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.dayCell,
                     endpoint ? styles.endpoint : inRange && styles.inRange,
+                    pressed &&
+                      (endpoint ? styles.endpointPressed : styles.pressed),
                   ]}
                 >
                   <AppText
@@ -359,6 +381,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pressed: { backgroundColor: colors.surfaceMuted },
+  endpointPressed: { backgroundColor: colors.primaryPressed },
   option: {
     flexDirection: 'row',
     gap: spacing.md,
