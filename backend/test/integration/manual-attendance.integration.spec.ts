@@ -1006,8 +1006,21 @@ it("rolls back the entire operation on a missed version, failed audit, unrelated
             clientVersion: "7",
             meta: { target: ["id"] },
         });
-    audit.mockRejectedValueOnce(failure("P2002"));
+    // Force a real primary key collision inside the transaction, with distinct
+    // operation keys. Only the initial lookup should run.
+    const byKey = vi.spyOn(attendanceRepository, "byKey");
+    const insert = attendanceRepository.insert.bind(attendanceRepository);
+    vi.spyOn(attendanceRepository, "insert").mockImplementationOnce(
+        async (db, data) => {
+            const existing = await insert(db, {
+                ...data,
+                operationKey: randomUUID(),
+            });
+            return insert(db, { ...data, id: existing.id });
+        },
+    );
     expect((await post(id, board).expect(409)).body.code).toBe("CONFLICT");
+    expect(byKey).toHaveBeenCalledTimes(1);
     await unchanged();
     audit.mockClear().mockRejectedValue(failure("P2034"));
     expect((await post(id, board).expect(409)).body.code).toBe(
@@ -1023,9 +1036,7 @@ it("rolls back the entire operation on a missed version, failed audit, unrelated
     });
     // Force a lookup miss to exercise the adapter's actual unique-index error
     // and the separate authorized read after the insert has rolled back.
-    const byKey = vi
-        .spyOn(attendanceRepository, "byKey")
-        .mockResolvedValueOnce(null);
+    byKey.mockClear().mockResolvedValueOnce(null);
     vi.spyOn(attendanceRepository, "history").mockResolvedValueOnce([]);
     const retry = await post(id, board).expect(200);
     expect(retry.body).toEqual({ ...first, replayed: true });
