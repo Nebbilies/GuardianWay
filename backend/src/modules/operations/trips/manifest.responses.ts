@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { instant, localDate } from "../../../http/contracts/values";
+import { attendanceStatus } from "./attendance.responses";
+import { movementKind } from "./attendance.contracts";
 
 const reference = z.object({
     id: z.uuid(),
@@ -30,9 +32,10 @@ export const manifestSchema = z.object({
             disposition: z.string().min(1),
             sequenceNo: z.number().int().positive(),
             plannedAt: instant,
+            attendanceStatus,
             attendance: z.array(
                 z.object({
-                    kind: z.enum(["BOARD", "ALIGHT"]),
+                    kind: movementKind,
                     occurredAt: instant,
                 }),
             ),

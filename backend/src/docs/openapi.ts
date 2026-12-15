@@ -87,6 +87,8 @@ import {
     tripDetailSchema,
     manifestSchema,
     manifestRegenerationBody,
+    manualAttendanceBody,
+    manualAttendanceResponse,
     tripStartBody,
     driverTripSchema,
     driverTripDetailSchema,
@@ -517,6 +519,16 @@ export function buildOpenApi() {
                 " Online confirmation only. Atomically refreshes the manifest, creates one actual assignment and phone tracking session, then opens the trip. Requires expectedDataVersion and an opaque sourceDeviceKey (1–200 characters). An unchanged manifest adds one version; a changed or first-prepared manifest adds its preparation version and the start version. Empty prepared lists are valid. Repeated/cancelled starts return TRIP_NOT_PLANNED; stale versions return TRIP_VERSION_CONFLICT. Invalid saved resources/history return TRIP_START_CONTEXT_INVALID. Resolve a lost response through driver detail; repeating start cannot replace the device. No GPS, attendance or school departure is recorded. No additional early/late window is imposed.",
         },
     );
+    group("Trips", "/api/bus-trips", ["assigned DRIVER"])(
+        "post",
+        "/{id}/attendance/manual",
+        "Record manual boarding or alighting",
+        manualAttendanceResponse,
+        {
+            body: manualAttendanceBody,
+            note: "On an OPEN trip, use the current passenger row, expected assignment, explicit BOARD or ALIGHT, reason and observation time (offset required, millisecond precision or coarser). Optional tripStopId identifies the confirmed trip stop. Generate one UUID operationKey per action. Repeat the identical request after a lost response to recover the original event and current status. Reuse with different inputs returns ATTENDANCE_OPERATION_CONFLICT. A new event advances the trip version once.",
+        },
+    );
     trips("post", "", "Prepare trip", tripDetailSchema, {
         body: tripBody,
         status: 201,
@@ -614,7 +626,7 @@ export function buildOpenApi() {
         "Read saved trip passenger manifest",
         manifestSchema,
         {
-            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership.",
+            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership. Each passenger has chronological attendance and an attendanceStatus derived from recorded movements. REVIEW_REQUIRED indicates unresolved evidence. Roster disposition is independent of attendance.",
         },
     );
     group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN"])(

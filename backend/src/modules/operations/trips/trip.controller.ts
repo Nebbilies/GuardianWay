@@ -6,6 +6,19 @@ import { tripQuery } from "./trip.contracts";
 import { tripService } from "./trip.service";
 import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
+import { attendanceService } from "./attendance.service";
+
+export async function manualAttendance(req: Request, res: Response) {
+    res.json(
+        await attendanceService.manual(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
 export async function start(req: Request, res: Response) {
     res.json(
         await driverTripService.start(

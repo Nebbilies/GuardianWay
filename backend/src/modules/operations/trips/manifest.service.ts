@@ -1,4 +1,6 @@
 import { authorizeTripDriver } from "./trip-access.service";
+import { attendanceRepository } from "./attendance.repository";
+import { projectAttendance, type AttendanceFact } from "./attendance.policy";
 import { Prisma } from "@prisma/client";
 import type { TripPassenger, TripStop } from "@prisma/client";
 import {
@@ -198,23 +200,22 @@ export async function requireManifestCapacity(
 
 async function readSaved(db: Database, trip: Trip) {
     const passengers = await repository.passengers(db, trip.schoolId, trip.id);
-    const events = await repository.attendance(db, trip.schoolId, trip.id);
-    const attendance = new Map<
-        string,
-        { kind: "BOARD" | "ALIGHT"; occurredAt: Date }[]
-    >();
+    const events = await attendanceRepository.history(
+        db,
+        trip.schoolId,
+        trip.id,
+    );
+    const attendance = new Map<string, AttendanceFact[]>();
     for (const event of events) {
-        if (event.eventKind !== "BOARD" && event.eventKind !== "ALIGHT") {
-            continue;
-        }
         const values = attendance.get(event.studentId) ?? [];
-        values.push({ kind: event.eventKind, occurredAt: event.occurredAt });
+        values.push(event);
         attendance.set(event.studentId, values);
     }
     const views = passengers.map((row) => {
         const student = row.studentIdRef,
             stop = row.tripStopIdRef;
         const snapshot = stopSnapshotSchema.parse(stop.stopSnapshot);
+        const history = projectAttendance(attendance.get(student.id) ?? []);
         return {
             id: row.id,
             student: {
@@ -230,7 +231,8 @@ async function readSaved(db: Database, trip: Trip) {
             disposition: row.disposition,
             sequenceNo: stop.sequenceNo,
             plannedAt: stop.plannedAt,
-            attendance: attendance.get(student.id) ?? [],
+            attendance: history.attendance,
+            attendanceStatus: history.status,
         };
     });
     views.sort(

@@ -36,6 +36,23 @@ it("publishes mounted operations and groups transport fixtures by module", async
     }
     expect(mounted).toContain("post /api/auth/token/login");
     expect(mounted).toContain("post /api/bus-trips/{id}/start");
+    const manual = spec.paths["/api/bus-trips/{id}/attendance/manual"].post;
+    expect(manual.description).toContain("Access: assigned DRIVER.");
+    expect(
+        manual.requestBody.content["application/json"].schema.required,
+    ).toEqual(
+        expect.arrayContaining([
+            "operationKey",
+            "tripPassengerId",
+            "expectedAssignmentId",
+            "eventKind",
+            "occurredAt",
+            "reason",
+        ]),
+    );
+    expect(
+        manual.responses["200"].content["application/json"].schema.properties,
+    ).toHaveProperty("attendanceStatus");
     expect(spec.paths["/api/bus-trips/{id}/start"].post.description).toContain(
         "Access: assigned DRIVER.",
     );
@@ -48,6 +65,10 @@ it("publishes mounted operations and groups transport fixtures by module", async
         ),
     ).not.toContain("deleted");
     const manifestRead = spec.paths["/api/bus-trips/{id}/passengers"].get;
+    const passenger =
+        manifestRead.responses["200"].content["application/json"].schema
+            .properties.passengers.items;
+    expect(passenger.required).toContain("attendanceStatus");
     expect(manifestRead["x-fixture-only"]).not.toBe(true);
     expect(manifestRead.tags).toEqual(["Trips"]);
     expect(manifestRead.description).toContain(
