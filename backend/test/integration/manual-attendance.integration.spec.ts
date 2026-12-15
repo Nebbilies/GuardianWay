@@ -768,48 +768,63 @@ it("scopes keys to the school, including when another school used the same key f
     expect(await events(fx.tripB.id)).toHaveLength(1);
 });
 
-function latch() {
+const timedPost = (...args: Parameters<typeof post>) =>
+    Promise.resolve(post(...args).timeout({ deadline: 15_000 }));
+
+function latch(label: string) {
     let release!: () => void;
     const ready = new Promise<void>((resolve) => {
         release = resolve;
     });
-    return { ready, release };
+    async function wait(...participants: Promise<unknown>[]) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                ready,
+                ...participants.map((participant) =>
+                    participant.then(() => {
+                        throw new Error(`Participant finished before ${label}`);
+                    }),
+                ),
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(
+                        () =>
+                            reject(new Error(`Timed out waiting for ${label}`)),
+                        4_000,
+                    );
+                }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    return { wait, release };
 }
 
 // Both requests must enter the lock path before either may finish.
 async function overlap(id: string, first: object, second: object) {
-    const locked = latch(),
-        attempted = latch();
+    const locked = latch("the first attendance insert"),
+        attempted = latch("the second trip lock attempt");
     const lock = manifestRepository.lock.bind(manifestRepository);
     const insert = attendanceRepository.insert.bind(attendanceRepository);
     const hold = vi
         .spyOn(attendanceRepository, "insert")
         .mockImplementationOnce(async (...args) => {
             locked.release();
-            await attempted.ready;
+            await attempted.wait();
             return insert(...args);
         });
     const spy = vi.spyOn(manifestRepository, "lock");
-    const a = Promise.resolve(post(id, first));
+    const a = timedPost(id, first);
     let b: Promise<request.Response> | undefined;
     try {
-        await Promise.race([
-            locked.ready,
-            a.then(() => {
-                throw new Error("First command returned before locking");
-            }),
-        ]);
+        await locked.wait(a);
         spy.mockImplementationOnce((...args) => {
             attempted.release();
             return lock(...args);
         });
-        b = Promise.resolve(post(id, second));
-        await Promise.race([
-            attempted.ready,
-            b.then(() => {
-                throw new Error("Second command returned before locking");
-            }),
-        ]);
+        b = timedPost(id, second);
+        await attempted.wait(a, b);
         return await Promise.all([a, b]);
     } finally {
         attempted.release();
@@ -843,14 +858,14 @@ it("serializes repeated and competing keys without losing another passenger's up
 
 it("cannot add a boarding across a concurrent trip closure", async () => {
     const { id, board, trip } = await open();
-    const attempted = latch(),
-        closing = latch(),
-        release = latch();
+    const attempted = latch("the attendance lock attempt"),
+        closing = latch("the closure lock");
     const lock = manifestRepository.lock.bind(manifestRepository);
+    const spy = vi.spyOn(manifestRepository, "lock");
     const close = prisma.$transaction(async (db) => {
         await lock(db, fx.schoolA.id, id);
         closing.release();
-        await release.ready;
+        await attempted.wait();
         await db.trip.update({
             where: { id },
             data: {
@@ -860,19 +875,22 @@ it("cannot add a boarding across a concurrent trip closure", async () => {
             },
         });
     });
-    await Promise.race([closing.ready, close]);
-    vi.spyOn(manifestRepository, "lock").mockImplementationOnce((...args) => {
-        attempted.release();
-        return lock(...args);
-    });
-    const pending = Promise.resolve(post(id, board));
+    let pending: Promise<request.Response> | undefined;
     try {
-        await Promise.race([attempted.ready, pending]);
+        await closing.wait(close);
+        spy.mockImplementationOnce((...args) => {
+            attempted.release();
+            return lock(...args);
+        });
+        pending = timedPost(id, board);
+        await attempted.wait(close, pending);
+        const [, response] = await Promise.all([close, pending]);
+        expect(response.body.code).toBe("TRIP_NOT_OPEN");
     } finally {
-        release.release();
-        await close;
+        attempted.release();
+        await Promise.allSettled([close, pending]);
+        spy.mockRestore();
     }
-    expect((await pending).body.code).toBe("TRIP_NOT_OPEN");
     expect((await read(id)).trip.dataVersion).toBe(trip.dataVersion + 1);
     expect(await events(id)).toHaveLength(0);
     expect(await audits()).toHaveLength(0);
@@ -925,26 +943,31 @@ it("isolates the school-wide key when different drivers submit it on two trips c
     await post(id, { ...board, tripPassengerId: passenger.id }).expect(404);
     await post(id, { ...board, tripStopId: stop.id }).expect(409);
 
-    const gate = latch();
+    const gate = latch("both cross-trip inserts");
     const insert = attendanceRepository.insert.bind(attendanceRepository);
     let arrived = 0;
-    vi.spyOn(attendanceRepository, "insert").mockImplementation(
-        async (...args) => {
+    const spy = vi
+        .spyOn(attendanceRepository, "insert")
+        .mockImplementation(async (...args) => {
             if (++arrived === 2) {
                 gate.release();
             }
-            await gate.ready;
+            await gate.wait();
             return insert(...args);
-        },
-    );
-    const a = Promise.resolve(post(id, board)),
-        b = Promise.resolve(post(tripId, otherBody, other.cookies));
+        });
+    const pending = [
+        timedPost(id, board),
+        timedPost(tripId, otherBody, other.cookies),
+    ];
+    let responses: request.Response[];
     try {
-        await Promise.race([gate.ready, a, b]);
+        await gate.wait(...pending);
+        responses = await Promise.all(pending);
     } finally {
         gate.release();
+        await Promise.allSettled(pending);
+        spy.mockRestore();
     }
-    const responses = await Promise.all([a, b]);
     expect(arrived).toBe(2);
     expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(responses.find((r) => r.status === 409)?.body.code).toBe(
