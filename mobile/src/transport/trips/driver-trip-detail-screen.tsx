@@ -401,7 +401,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                   </AppText>
                 </View>
               )}
-              {outcome?.kind === 'ready' && (
+              {outcome?.kind === 'ready' && trip.status === 'PLANNED' && (
                 <Alert severity="info" title="Chuyến vẫn đang chuẩn bị">
                   Kiểm tra lại xe, điểm dừng và danh sách học sinh trước khi bắt
                   đầu.
