@@ -143,9 +143,9 @@ it.each(["PICKUP", "DROPOFF"] as const)(
         expect(await read(id, admin)).toEqual(aboard);
 
         const exit = { ...alight(board), tripStopId: trip.stops[1]!.id };
-        const done = manualAttendanceResponse.parse(
-            (await post(id, exit).expect(200)).body,
-        );
+        const rawExit = (await post(id, exit).expect(200)).body;
+        const done = manualAttendanceResponse.parse(rawExit);
+        expect(rawExit).toEqual(done);
         expect(done).toMatchObject({
             attendanceStatus: "ALIGHTED",
             dataVersion: trip.dataVersion + 2,
