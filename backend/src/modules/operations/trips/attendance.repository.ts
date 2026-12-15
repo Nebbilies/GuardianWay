@@ -36,7 +36,14 @@ export const attendanceRepository = {
         return db.attendanceEvent.findUnique({
             where: { schoolId_operationKey: { schoolId, operationKey } },
             include: {
-                assignmentIdRef: { select: { vehicleId: true, tripId: true } },
+                assignmentIdRef: {
+                    select: {
+                        vehicleId: true,
+                        tripId: true,
+                        effectiveFrom: true,
+                        effectiveTo: true,
+                    },
+                },
                 tripPassengerIdRef: {
                     select: { tripId: true, studentId: true },
                 },
@@ -75,6 +82,7 @@ export const attendanceRepository = {
         });
     },
     // A null kind marks evidence for review without inventing a movement.
+    // The left join keeps the movement even when its assignment was inactive.
     // School foreign keys alone cannot prove the passenger and stop belong to
     // this trip. Only flag a second pupil for a conflicting link on this trip.
     history(
@@ -93,6 +101,8 @@ export const attendanceRepository = {
                 FROM attendance_event e
                 LEFT JOIN trip_assignment a ON a.school_id = e.school_id
                     AND a.trip_id = e.trip_id AND a.id = e.assignment_id
+                    AND a.effective_from <= e.occurred_at
+                    AND (a.effective_to IS NULL OR e.occurred_at < a.effective_to)
                 WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
                 UNION ALL
                 SELECT affected.id, NULL, e.occurred_at, NULL, e.id

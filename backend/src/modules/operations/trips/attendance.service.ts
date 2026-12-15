@@ -114,8 +114,12 @@ async function record(
                 "ATTENDANCE_OPERATION_CONFLICT",
             );
         }
+        const originalAssignment = saved.assignmentIdRef;
         if (
-            saved.assignmentIdRef.tripId !== trip.id ||
+            originalAssignment.tripId !== trip.id ||
+            saved.occurredAt < originalAssignment.effectiveFrom ||
+            (originalAssignment.effectiveTo !== null &&
+                saved.occurredAt >= originalAssignment.effectiveTo) ||
             saved.tripPassengerIdRef?.tripId !== trip.id ||
             saved.tripPassengerIdRef.studentId !== saved.studentId ||
             (saved.tripStopId &&
@@ -131,7 +135,7 @@ async function record(
         );
         return receipt(
             saved,
-            saved.assignmentIdRef.vehicleId,
+            originalAssignment.vehicleId,
             projectAttendance(facts).status,
             trip.dataVersion,
             true,

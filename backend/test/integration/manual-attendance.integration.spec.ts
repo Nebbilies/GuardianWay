@@ -499,6 +499,10 @@ it("uses the current driver, accepts an alight on the same vehicle and denies th
     expect((await post(id, stale, other.cookies).expect(409)).body.code).toBe(
         "ATTENDANCE_CONTEXT_INVALID",
     );
+    expect((await read(id, other.cookies)).passengers[0]).toMatchObject({
+        attendanceStatus: "ON_BOARD",
+        attendance: [{ kind: "BOARD", occurredAt: board.occurredAt }],
+    });
     const exit = { ...stale, expectedAssignmentId: replacement.id };
     expect(
         (await post(id, exit, other.cookies).expect(200)).body.event,
@@ -616,6 +620,64 @@ function seedBoarding(
     });
 }
 
+it.each(["before the start", "at the end"] as const)(
+    "flags a boarding %s of its assignment window without changing history",
+    async (boundary) => {
+        const { id, board, assignment, passengers, trip } = await open(2);
+        const effectiveFrom = new Date(assignment.effectiveFrom).getTime();
+        const switchAt = new Date(effectiveFrom + 1);
+        await prisma.tripAssignment.update({
+            where: { id: assignment.id },
+            data: { effectiveTo: switchAt },
+        });
+        const replacement = await prisma.tripAssignment.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                tripId: id,
+                driverId: assignment.driverId,
+                vehicleId: assignment.vehicleId,
+                previousAssignmentId: assignment.id,
+                effectiveFrom: switchAt,
+                assignedById: fx.adminA.id,
+            },
+        });
+        const occurredAt =
+            boundary === "before the start"
+                ? new Date(effectiveFrom - 1).toISOString()
+                : switchAt.toISOString();
+        const input = { ...board, occurredAt };
+        const original = await seedBoarding(
+            id,
+            passengers[0]!.student.id,
+            input,
+        );
+
+        const manifest = await read(id);
+        const retry = await post(id, input);
+        const exit = await post(id, {
+            ...alight(board),
+            expectedAssignmentId: replacement.id,
+        });
+        expect({
+            status: manifest.passengers[0]!.attendanceStatus,
+            retry: [retry.status, retry.body.code],
+            exit: [exit.status, exit.body.code],
+        }).toEqual({
+            status: "REVIEW_REQUIRED",
+            retry: [409, "ATTENDANCE_CONTEXT_INVALID"],
+            exit: [409, "ATTENDANCE_TRANSITION_INVALID"],
+        });
+        expect(manifest.passengers[0]!.attendance).toEqual([
+            { kind: "BOARD", occurredAt },
+        ]);
+        expect(manifest.passengers[1]).toEqual(passengers[1]);
+        expect(manifest.trip.dataVersion).toBe(trip.dataVersion);
+        expect(await read(id)).toEqual(manifest);
+        expect(await events(id)).toEqual([original]);
+        expect(await audits()).toHaveLength(0);
+    },
+);
+
 it("blocks a contradictory student and passenger link without moving its boarding to another student", async () => {
     const { id, board, passengers, trip } = await open(3);
     const [, second, third] = passengers;
@@ -701,9 +763,11 @@ it("never clears a boarding just because the actual vehicle changes", async () =
     expect((await post(id, exit).expect(409)).body.code).toBe(
         "ATTENDANCE_TRANSITION_INVALID",
     );
-    expect((await post(id, board).expect(200)).body.event.vehicleId).toBe(
-        assignment.vehicleId,
-    );
+    expect((await post(id, board).expect(200)).body).toMatchObject({
+        replayed: true,
+        attendanceStatus: "ON_BOARD",
+        event: { vehicleId: assignment.vehicleId },
+    });
     await prisma.studentTransfer.create({
         data: {
             schoolId,
