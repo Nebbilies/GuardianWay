@@ -28,13 +28,6 @@ export const manifestRepository = {
             },
         });
     },
-    attendance(db: Database, schoolId: string, tripId: string) {
-        return db.attendanceEvent.findMany({
-            where: { schoolId, tripId },
-            orderBy: [{ occurredAt: "asc" }, { id: "asc" }],
-            select: { studentId: true, eventKind: true, occurredAt: true },
-        });
-    },
     drivers(db: Database, schoolId: string, accountId: string) {
         return db.driverProfile.findMany({
             where: {

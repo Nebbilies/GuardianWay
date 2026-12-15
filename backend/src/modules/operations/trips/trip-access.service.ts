@@ -31,4 +31,5 @@ export async function authorizeTripDriver(
             "This trip is not assigned to this driver",
         );
     }
+    return profile;
 }

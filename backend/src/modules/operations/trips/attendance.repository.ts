@@ -1,0 +1,172 @@
+import { Prisma } from "@prisma/client";
+import type { Database } from "../../../config/database";
+import type { AttendanceFact } from "./attendance.policy";
+
+// Prisma maps P2002 to a generic conflict at the transaction boundary.
+// Preserve this specific race so the service can re-read after rollback.
+export class AttendanceKeyCollision extends Error {}
+
+export function isAttendanceKeyCollision(error: unknown) {
+    if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== "P2002"
+    ) {
+        return false;
+    }
+    const adapter = error.meta?.driverAdapterError as
+        | { cause?: { constraint?: { fields?: unknown; index?: string } } }
+        | undefined;
+    const constraint = adapter?.cause?.constraint;
+    const target =
+        error.meta?.target ?? constraint?.fields ?? constraint?.index;
+    if (Array.isArray(target)) {
+        return (
+            target.length === 2 &&
+            ((target.includes("school_id") &&
+                target.includes("operation_key")) ||
+                (target.includes("schoolId") &&
+                    target.includes("operationKey")))
+        );
+    }
+    return target === "uq_attendance_event_school_id_operation_key";
+}
+
+export const attendanceRepository = {
+    byKey(db: Database, schoolId: string, operationKey: string) {
+        return db.attendanceEvent.findUnique({
+            where: { schoolId_operationKey: { schoolId, operationKey } },
+            include: {
+                assignmentIdRef: {
+                    select: {
+                        vehicleId: true,
+                        tripId: true,
+                        effectiveFrom: true,
+                        effectiveTo: true,
+                    },
+                },
+                tripPassengerIdRef: {
+                    select: { tripId: true, studentId: true },
+                },
+            },
+        });
+    },
+    passenger(db: Database, schoolId: string, tripId: string, id: string) {
+        return db.tripPassenger.findFirst({
+            where: { schoolId, tripId, id },
+            select: {
+                id: true,
+                studentId: true,
+                tripStopId: true,
+                effectiveFrom: true,
+                effectiveTo: true,
+                disposition: true,
+                absenceRequestId: true,
+            },
+        });
+    },
+    // Trip ownership already requires exactly one assignment at this instant.
+    assignment(db: Database, schoolId: string, tripId: string, at: Date) {
+        return db.tripAssignment.findFirst({
+            where: {
+                schoolId,
+                tripId,
+                effectiveFrom: { lte: at },
+                OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }],
+            },
+            select: {
+                id: true,
+                driverId: true,
+                vehicleId: true,
+                effectiveFrom: true,
+            },
+        });
+    },
+    // A null kind marks evidence for review without inventing a movement.
+    // The left join keeps the movement even when its assignment was inactive.
+    // School foreign keys alone cannot prove the passenger and stop belong to
+    // this trip. Only flag a second pupil for a conflicting link on this trip.
+    history(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        studentId?: string,
+    ) {
+        const pupil = studentId
+            ? Prisma.sql`WHERE student_id = ${studentId}::uuid`
+            : Prisma.empty;
+        return db.$queryRaw<AttendanceFact[]>`
+            SELECT student_id AS "studentId", kind, occurred_at AS "occurredAt", vehicle_id AS "vehicleId"
+            FROM (
+                SELECT e.student_id, e.event_kind AS kind, e.occurred_at, a.vehicle_id, e.id
+                FROM attendance_event e
+                LEFT JOIN trip_assignment a ON a.school_id = e.school_id
+                    AND a.trip_id = e.trip_id AND a.id = e.assignment_id
+                    AND a.effective_from <= e.occurred_at
+                    AND (a.effective_to IS NULL OR e.occurred_at < a.effective_to)
+                WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
+                UNION ALL
+                SELECT affected.id, NULL, e.occurred_at, NULL, e.id
+                FROM attendance_event e
+                LEFT JOIN trip_passenger p ON p.school_id = e.school_id
+                    AND p.trip_id = e.trip_id AND p.id = e.trip_passenger_id
+                LEFT JOIN trip_stop s ON s.school_id = e.school_id
+                    AND s.trip_id = e.trip_id AND s.id = e.trip_stop_id
+                CROSS JOIN LATERAL (VALUES (e.student_id), (NULLIF(p.student_id, e.student_id))) affected(id)
+                WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
+                    AND ((e.trip_passenger_id IS NOT NULL AND p.student_id IS DISTINCT FROM e.student_id)
+                        OR (e.trip_stop_id IS NOT NULL AND s.id IS NULL))
+                    AND affected.id IS NOT NULL
+                UNION ALL
+                SELECT affected.id, NULL, r.created_at, NULL, r.id
+                FROM attendance_revision r
+                JOIN attendance_event e ON e.school_id = r.school_id AND e.id = r.attendance_event_id
+                CROSS JOIN LATERAL (VALUES (e.student_id), (r.effective_student_id)) affected(id)
+                WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
+                    AND affected.id IS NOT NULL
+                UNION ALL
+                SELECT s.student_id, NULL, s.occurred_at, NULL, s.id
+                FROM student_transfer s
+                WHERE s.school_id = ${schoolId}::uuid AND EXISTS (
+                    SELECT 1 FROM trip_assignment a
+                    WHERE a.school_id = s.school_id AND a.trip_id = ${tripId}::uuid
+                        AND a.id IN (s.from_assignment_id, s.to_assignment_id)
+                )
+            ) facts
+            ${pupil}
+            ORDER BY student_id, occurred_at, id`;
+    },
+    async insert(
+        db: Database,
+        data: Prisma.AttendanceEventUncheckedCreateInput,
+    ) {
+        try {
+            return await db.attendanceEvent.create({ data });
+        } catch (error) {
+            if (isAttendanceKeyCollision(error)) {
+                throw new AttendanceKeyCollision();
+            }
+            throw error;
+        }
+    },
+    advanceVersion(
+        db: Database,
+        schoolId: string,
+        id: string,
+        dataVersion: number,
+        startedAt: Date,
+    ) {
+        return db.trip.updateMany({
+            where: {
+                schoolId,
+                id,
+                dataVersion,
+                status: "OPEN",
+                startedAt,
+                completedAt: null,
+                cancelledAt: null,
+                closedReconciliationId: null,
+            },
+            data: { dataVersion: { increment: 1 } },
+        });
+    },
+};
