@@ -20,7 +20,7 @@ export async function buildDriverTrip(
     } = {},
 ) {
     const serviceDate = "2026-09-08";
-    const post = (url: string, body: unknown, status = 201) =>
+    const post = (url: string, body: object, status = 201) =>
         request(app).post(url).set("Cookie", admin).send(body).expect(status);
     async function build(
         options: {
