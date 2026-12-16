@@ -11,9 +11,12 @@ BL-064 manifest helper, and BL-091 assignment-availability policy.
 | `GET /api/bus-trips/:id/passengers` | School admin or assigned driver | Existing saved manifest, without regeneration |
 | `POST /api/bus-trips/:id/start` | Assigned driver | Committed OPEN trip, initial actual assignment, and phone tracking session |
 
-Other trip mutations remain school-admin-only. Drivers cannot override school,
-account, driver, vehicle, or timestamps. Driver list accepts `page`, `limit`,
-`sort`, `serviceDate`, `direction` and `status`; it never accepts an ownership
+Preparation edits remain school-admin-only. After start the assigned driver
+can [record attendance](bl068-manual-attendance.md) and
+[reconcile and complete the trip](bl027-trip-completion.md). The start
+command derives school, account, driver, vehicle and time on the server.
+Driver list accepts `page`, `limit`, `sort`, `serviceDate`, `direction`
+and `status`. It never accepts an ownership
 override. List membership, count, detail and passenger authorization share the
 same database predicate. OPEN uses the current actual assignment; terminal trips
 use the final actual assignment. Ambiguous history is denied. An unavailable,
