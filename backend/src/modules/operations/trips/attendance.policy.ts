@@ -10,6 +10,14 @@ export type AttendanceFact = {
     vehicleId: string | null;
 };
 
+// Only real movements carry event IDs. Synthetic review markers must block
+// closure even when the affected student has no movement or current passenger.
+export type AttendanceEvidence = AttendanceFact & {
+    attendanceEventId: string | null;
+    tripPassengerId: string | null;
+    assignmentId: string | null;
+};
+
 export function sameOperation(
     event: AttendanceEvent,
     tripId: string,

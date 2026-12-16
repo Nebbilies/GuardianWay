@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { Database } from "../../../config/database";
-import type { AttendanceFact } from "./attendance.policy";
+import type { AttendanceEvidence } from "./attendance.policy";
 
 // Prisma maps P2002 to a generic conflict at the transaction boundary.
 // Preserve this specific race so the service can re-read after rollback.
@@ -94,10 +94,13 @@ export const attendanceRepository = {
         const pupil = studentId
             ? Prisma.sql`WHERE student_id = ${studentId}::uuid`
             : Prisma.empty;
-        return db.$queryRaw<AttendanceFact[]>`
-            SELECT student_id AS "studentId", kind, occurred_at AS "occurredAt", vehicle_id AS "vehicleId"
+        return db.$queryRaw<AttendanceEvidence[]>`
+            SELECT student_id AS "studentId", kind, occurred_at AS "occurredAt", vehicle_id AS "vehicleId",
+                   event_id AS "attendanceEventId", trip_passenger_id AS "tripPassengerId",
+                   assignment_id AS "assignmentId"
             FROM (
-                SELECT e.student_id, e.event_kind AS kind, e.occurred_at, a.vehicle_id, e.id
+                SELECT e.student_id, e.event_kind AS kind, e.occurred_at, a.vehicle_id, e.id,
+                       e.id AS event_id, e.trip_passenger_id, e.assignment_id
                 FROM attendance_event e
                 LEFT JOIN trip_assignment a ON a.school_id = e.school_id
                     AND a.trip_id = e.trip_id AND a.id = e.assignment_id
@@ -105,7 +108,7 @@ export const attendanceRepository = {
                     AND (a.effective_to IS NULL OR e.occurred_at < a.effective_to)
                 WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
                 UNION ALL
-                SELECT affected.id, NULL, e.occurred_at, NULL, e.id
+                SELECT affected.id, NULL, e.occurred_at, NULL, e.id, NULL, NULL, NULL
                 FROM attendance_event e
                 LEFT JOIN trip_passenger p ON p.school_id = e.school_id
                     AND p.trip_id = e.trip_id AND p.id = e.trip_passenger_id
@@ -117,14 +120,14 @@ export const attendanceRepository = {
                         OR (e.trip_stop_id IS NOT NULL AND s.id IS NULL))
                     AND affected.id IS NOT NULL
                 UNION ALL
-                SELECT affected.id, NULL, r.created_at, NULL, r.id
+                SELECT affected.id, NULL, r.created_at, NULL, r.id, NULL, NULL, NULL
                 FROM attendance_revision r
                 JOIN attendance_event e ON e.school_id = r.school_id AND e.id = r.attendance_event_id
                 CROSS JOIN LATERAL (VALUES (e.student_id), (r.effective_student_id)) affected(id)
                 WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
                     AND affected.id IS NOT NULL
                 UNION ALL
-                SELECT s.student_id, NULL, s.occurred_at, NULL, s.id
+                SELECT s.student_id, NULL, s.occurred_at, NULL, s.id, NULL, NULL, NULL
                 FROM student_transfer s
                 WHERE s.school_id = ${schoolId}::uuid AND EXISTS (
                     SELECT 1 FROM trip_assignment a
