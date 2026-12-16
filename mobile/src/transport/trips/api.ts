@@ -76,12 +76,17 @@ export function createDriverTripApi(
       params.set('limit', String(query.limit ?? limit));
       return request(tripsPath + '?' + params, decodeDriverTripPage);
     },
-    get: (id: string) =>
-      request(tripsPath + '/' + encodeURIComponent(id), decodeDriverTripDetail),
-    passengers: (id: string) =>
+    get: (id: string, signal?: AbortSignal) =>
+      request(
+        tripsPath + '/' + encodeURIComponent(id),
+        decodeDriverTripDetail,
+        signal ? { signal } : undefined,
+      ),
+    passengers: (id: string, signal?: AbortSignal) =>
       request(
         tripsPath + '/' + encodeURIComponent(id) + '/passengers',
         decodeDriverManifest,
+        signal ? { signal } : undefined,
       ),
     manualAttendance: (
       tripId: string,

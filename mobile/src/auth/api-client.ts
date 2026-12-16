@@ -17,6 +17,7 @@ export function createApiClient({
     }
 
     const assertSession = () => {
+      if (init.signal?.aborted) throw new Error('Request aborted');
       const current = store.getState();
       if (
         current.status !== 'signedIn' ||

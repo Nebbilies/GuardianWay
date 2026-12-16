@@ -5,6 +5,7 @@ import type {
   ManualAttendanceInput,
   ManualAttendanceReceipt,
 } from './contracts';
+import { withTripRequestTimeout } from './request-timeout';
 
 export type AttendanceOperation = Readonly<{
   input: Readonly<ManualAttendanceInput>;
@@ -25,7 +26,6 @@ export type AttendanceEntry =
 export type TripAttendance = Readonly<
   Record<string, AttendanceEntry | undefined>
 >;
-const requestTimeoutMs = 15_000;
 
 export function createAttendanceSession() {
   const store = createStore<Record<string, TripAttendance | undefined>>(
@@ -60,13 +60,13 @@ export function createAttendanceSession() {
 
       const pending = { kind: 'sending', operation } as const;
       setEntry(tripId, studentId, pending);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
       let entry: AttendanceEntry;
       try {
         entry = {
           kind: 'confirmed',
-          receipt: await send(operation, controller.signal),
+          receipt: await withTripRequestTimeout((signal) =>
+            send(operation, signal),
+          ),
         };
       } catch (error) {
         const problem =
@@ -81,8 +81,6 @@ export function createAttendanceSession() {
           )
             ? { kind: 'unconfirmed', operation, error: problem }
             : { kind: 'rejected', error: problem };
-      } finally {
-        clearTimeout(timer);
       }
 
       if (store.getState()[tripId]?.[studentId] !== pending) return;

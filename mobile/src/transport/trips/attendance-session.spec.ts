@@ -93,6 +93,40 @@ it('discards a late response after the session is cleared', async () => {
   expect(session.store.getState()).toEqual({});
 });
 
+it('times out a stalled submission and ignores its result during an exact retry', async () => {
+  vi.useFakeTimers();
+  try {
+    const session = createAttendanceSession();
+    const stalled = Promise.withResolvers<ManualAttendanceReceipt>();
+    const replay = Promise.withResolvers<ManualAttendanceReceipt>();
+    const send = vi
+      .fn<Parameters<typeof session.submit>[2]>()
+      .mockReturnValueOnce(stalled.promise)
+      .mockReturnValueOnce(replay.promise);
+    const first = session.submit('trip', operation, send);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    const saved = session.store.getState().trip?.student;
+    expect(saved).toMatchObject({ kind: 'unconfirmed', operation });
+    expect(send.mock.calls[0][1].aborted).toBe(true);
+    await expect(first).resolves.toBe(saved);
+
+    const second = session.submit('trip', operation, send);
+    stalled.resolve(receipt);
+    await Promise.resolve();
+    expect(session.store.getState().trip?.student?.kind).toBe('sending');
+    expect(send.mock.calls[1][0]).toBe(operation);
+    const replayed = { ...receipt, replayed: true };
+    replay.resolve(replayed);
+    await expect(second).resolves.toEqual({
+      kind: 'confirmed',
+      receipt: replayed,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('keeps a definitive API rejection separate from an uncertain result', async () => {
   const session = createAttendanceSession();
   const error = new DriverTripApiError(409, 'ATTENDANCE_TRANSITION_INVALID');

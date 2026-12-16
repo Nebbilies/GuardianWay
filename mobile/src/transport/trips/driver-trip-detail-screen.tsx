@@ -32,6 +32,7 @@ import {
   useTripAttendance,
 } from './driver-context';
 import { getInstallationKey } from './installation-key';
+import { withTripRequestTimeout } from './request-timeout';
 import { displayDay, displayHour } from './trip-schedule';
 import { createTripStartFlow, type TripStartState } from './trip-start';
 
@@ -79,7 +80,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   const attendance = useTripAttendance(id);
   const [draft, setDraft] = useState<AttendanceDraft | null>(null);
   const [attendanceFormError, setAttendanceFormError] = useState<string>();
-  const [refreshingAttendance, setRefreshingAttendance] = useState(false);
+  const [loadingTrip, setLoadingTrip] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -87,7 +88,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
       mounted.current = false;
     };
   }, []);
-  const request = useRef(0);
+  const request = useRef<AbortController | null>(null);
   const flow = useRef<ReturnType<
     typeof createTripStartFlow<DriverTripDetail>
   > | null>(null);
@@ -109,12 +110,21 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
     };
   }, [attempt]);
 
-  const deny = useCallback((status: number) => {
-    request.current++;
-    setTrip(null);
-    setManifest(null);
-    setDetailError(status);
+  const invalidate = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
   }, []);
+
+  const deny = useCallback(
+    (status: number) => {
+      invalidate();
+      setLoadingTrip(false);
+      setTrip(null);
+      setManifest(null);
+      setDetailError(status);
+    },
+    [invalidate],
+  );
 
   const reportError = useCallback(
     (error: unknown, hasTrip = false) => {
@@ -127,69 +137,70 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   );
 
   const load = useCallback(
-    async (known?: DriverTripDetail) => {
-      const revision = ++request.current;
+    async ({
+      known,
+      keepTripOnError = false,
+    }: { known?: DriverTripDetail; keepTripOnError?: boolean } = {}) => {
+      invalidate();
+      const controller = new AbortController();
+      request.current = controller;
+      setLoadingTrip(true);
+      setManifestError(false);
       let current = known;
-      for (let round = 0; round < 2; round++) {
-        try {
-          current = await (current ?? api.get(id));
-          if (revision !== request.current) return;
-          if (current.id !== id) throw new Error('Unexpected trip');
-          setDetailError(null);
-          setTrip(current);
-          const roster = await api.passengers(id);
-          if (revision !== request.current) return;
-          if (
-            roster.trip.id === id &&
-            roster.trip.dataVersion === current.dataVersion
-          ) {
-            setManifest(roster);
-            return;
-          }
-          if (round === 0) {
+      try {
+        await withTripRequestTimeout(async (signal) => {
+          for (let round = 0; round < 2; round++) {
+            current ??= await api.get(id, signal);
+            if (signal.aborted) return;
+            if (current.id !== id) throw new Error('Unexpected trip');
+            keepTripOnError = true;
+            setDetailError(null);
+            setTrip(current);
+            const roster = await api.passengers(id, signal);
+            if (signal.aborted) return;
+            if (
+              roster.trip.id === id &&
+              roster.trip.dataVersion === current.dataVersion
+            ) {
+              setManifest(roster);
+              return;
+            }
             current = undefined;
-            continue;
           }
           setManifestError(true);
-        } catch (error) {
-          if (revision !== request.current) return;
-          reportError(error, current?.id === id);
-          return;
+        }, controller);
+      } catch (error) {
+        if (request.current === controller) reportError(error, keepTripOnError);
+      } finally {
+        if (request.current === controller) {
+          request.current = null;
+          setLoadingTrip(false);
         }
       }
     },
-    [api, id, reportError],
+    [api, id, invalidate, reportError],
   );
 
   const reload = useCallback(
     (known?: DriverTripDetail) => {
       setDetailError(null);
       setManifest(null);
-      setManifestError(false);
       if (known) setTrip(known);
-      void load(known);
+      void load({ known });
     },
     [load],
   );
 
-  const invalidate = useCallback(() => {
-    request.current++;
-  }, []);
   useEffect(() => {
     let active = true;
-    api.get(id).then(
-      (result) => {
-        if (active) void load(result);
-      },
-      (error: unknown) => {
-        if (active) reportError(error);
-      },
-    );
+    void Promise.resolve().then(() => {
+      if (active) return load();
+    });
     return () => {
       active = false;
       invalidate();
     };
-  }, [api, id, invalidate, load, reportError]);
+  }, [invalidate, load]);
 
   useEffect(() => {
     let active = true;
@@ -244,8 +255,8 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
     currentVersion === trip.dataVersion &&
     !manifestError
   );
-  const attendanceBusy =
-    refreshingAttendance || currentVersion < newestReceiptVersion;
+  const rosterBehind = currentVersion < newestReceiptVersion;
+  const attendanceBusy = loadingTrip || (!manifestError && rosterBehind);
   const draftEntry = draft && attendance[draft.passenger.studentId];
   const hasUnconfirmed = Object.values(attendance).some(
     (entry) => entry?.kind === 'unconfirmed',
@@ -308,10 +319,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
       }
     }
     if (result.kind === 'confirmed' && fromForm) closeAttendance();
-    setManifestError(false);
-    setRefreshingAttendance(true);
-    await load();
-    if (mounted.current) setRefreshingAttendance(false);
+    await load({ keepTripOnError: true });
   }
 
   function confirmAttendance(reason: string, tripStopId?: string) {
@@ -556,21 +564,29 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                 <AppText variant="sectionTitle" accessibilityRole="header">
                   Điểm dừng và học sinh
                 </AppText>
-                {hasUnconfirmed && !manifestError && (
+                {(hasUnconfirmed || rosterBehind) && !manifestError && (
                   <Button
                     variant="secondary"
                     size="compact"
+                    disabled={loadingTrip}
                     leftIcon={
                       <MaterialIcon
                         name="refresh"
-                        color={colors.primary}
+                        color={
+                          loadingTrip ? colors.textDisabled : colors.primary
+                        }
                         size={16}
                       />
                     }
-                    onPress={() => void load()}
+                    onPress={() => void load({ keepTripOnError: true })}
                   >
                     Tải lại danh sách
                   </Button>
+                )}
+                {hasUnconfirmed && (
+                  <AppText variant="label" tone="muted">
+                    Nếu vẫn chưa xác nhận được, liên hệ điều phối để đính chính.
+                  </AppText>
                 )}
                 {manifestError ? (
                   <Alert
@@ -582,7 +598,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                         leftIcon={
                           <MaterialIcon name="refresh" color={colors.primary} />
                         }
-                        onPress={() => reload()}
+                        onPress={() => void load({ keepTripOnError: true })}
                       >
                         Thử lại
                       </Button>

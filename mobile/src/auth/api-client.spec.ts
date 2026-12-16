@@ -109,6 +109,33 @@ describe('authenticated API client', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
+  it('does not replay an aborted request when its shared refresh finishes', async () => {
+    const refresh = deferred<ReturnType<typeof makeSession>>();
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(response(401))
+      .mockResolvedValueOnce(response(401))
+      .mockResolvedValue(response(200));
+    const { api, client, store } = setup(fetchImpl);
+    await store.getState().signIn('parent@example.com', 'password');
+    api.refresh.mockReturnValue(refresh.promise);
+    const controller = new AbortController();
+    const first = client('/api/first', { signal: controller.signal });
+    const second = client('/api/second');
+    await vi.waitFor(() => expect(api.refresh).toHaveBeenCalledOnce());
+
+    controller.abort();
+    refresh.resolve(makeSession('access-new', 'refresh-new'));
+
+    await expect(first).rejects.toThrow('Request aborted');
+    await expect(second).resolves.toMatchObject({ status: 200 });
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      'http://localhost:8000/api/first',
+      'http://localhost:8000/api/second',
+      'http://localhost:8000/api/second',
+    ]);
+  });
+
   it('retries a delayed 401 after rotation within the initiating login', async () => {
     const delayed = deferred<Response>();
     const fetchImpl = vi

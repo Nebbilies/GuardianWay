@@ -186,6 +186,7 @@ export function AttendanceForm({
                     <StopOption
                       label="Không ghi điểm"
                       checked={!selectedStop}
+                      disabled={busy}
                       onPress={() => chooseStop()}
                     />
                     {stops.map((stop) => (
@@ -194,6 +195,7 @@ export function AttendanceForm({
                         label={stop.name}
                         time={displayHour(stop.plannedAt, timezone)}
                         checked={stop.id === stopId}
+                        disabled={busy}
                         onPress={() => chooseStop(stop.id)}
                       />
                     ))}
@@ -237,11 +239,13 @@ function StopOption({
   label,
   time,
   checked,
+  disabled,
   onPress,
 }: {
   label: string;
   time?: string;
   checked: boolean;
+  disabled: boolean;
   onPress: () => void;
 }) {
   return (
@@ -249,6 +253,8 @@ function StopOption({
       accessibilityRole="radio"
       accessibilityLabel={time ? label + ', ' + time : label}
       aria-checked={checked}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
         styles.option,
