@@ -6,12 +6,18 @@ import { colors } from '@/constants/theme';
 export const materialIconFont = 'GuardianWayMaterialSymbols';
 
 const glyphs = {
+  check: '\ue5ca',
   chevron_left: '\ue5cb',
   chevron_right: '\ue5cc',
+  close: '\ue5cd',
   directions_bus: '\ue530',
   location_on: '\ue0c8',
+  login: '\uea77',
+  logout: '\ue9ba',
   play_arrow: '\ue037',
+  refresh: '\ue5d5',
   schedule: '\ue8b5',
+  search: '\ue8b6',
   smartphone: '\ue32c',
 } as const;
 

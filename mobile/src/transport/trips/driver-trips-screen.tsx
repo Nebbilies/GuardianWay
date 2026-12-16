@@ -212,7 +212,7 @@ function DailyTrips({
         !nextPage &&
         (trips.length ? (
           <AppText tone="muted">
-            Chuyến của ngày này nằm trong mục Đang chạy.
+            Chuyến của ngày này nằm trong mục Đang hoạt động.
           </AppText>
         ) : (
           <EmptyState
@@ -305,12 +305,12 @@ export default function DriverTripsScreen() {
             <>
               {pinned === null ? (
                 <AppText accessibilityLiveRegion="polite" tone="muted">
-                  Đang tải chuyến đang chạy…
+                  Đang tải danh sách chuyến hoạt động…
                 </AppText>
               ) : pinned === 'error' ? (
                 <Alert
                   severity="danger"
-                  title="Chưa tải được chuyến đang chạy"
+                  title="Chưa tải được chuyến đang hoạt động"
                   action={
                     <Button
                       variant="secondary"
@@ -329,7 +329,7 @@ export default function DriverTripsScreen() {
               ) : pinned.length > 0 ? (
                 <Stack gap="sm">
                   <AppText variant="sectionTitle" accessibilityRole="header">
-                    Đang chạy
+                    Đang hoạt động
                   </AppText>
                   {pinned.map((trip) => (
                     <TripCard
@@ -396,7 +396,7 @@ export default function DriverTripsScreen() {
               </Stack>
               {Array.isArray(pinned) && pinned.length === 0 ? (
                 <AppText variant="compact" tone="muted">
-                  Không có chuyến đang chạy.
+                  Không có chuyến đang hoạt động.
                 </AppText>
               ) : null}
             </>

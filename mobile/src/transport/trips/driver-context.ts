@@ -1,12 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
+import { useStore } from 'zustand';
 
 import { apiRequest } from '@/auth/api-client';
 import { HttpError } from '@/auth/auth-api';
 import { useAuthStore } from '@/auth/auth-store';
 
 import { createDriverTripApi } from './api';
+import {
+  createAttendanceSession,
+  type TripAttendance,
+} from './attendance-session';
 import type { DriverTrip } from './contracts';
+
+const attendanceSession = createAttendanceSession();
+const emptyTripAttendance: TripAttendance = {};
+useAuthStore.subscribe((state, previous) => {
+  if (state.sessionGeneration !== previous.sessionGeneration) {
+    attendanceSession.clear();
+  }
+});
+
+export const submitAttendance = attendanceSession.submit;
+
+export function useTripAttendance(tripId: string) {
+  return useStore(
+    attendanceSession.store,
+    (state) => state[tripId] ?? emptyTripAttendance,
+  );
+}
 
 export function useDriverApi() {
   const generation = useAuthStore((state) => state.sessionGeneration);
@@ -79,7 +101,7 @@ export const tripStates: Record<
   { label: string; tone: 'neutral' | 'info' | 'success' | 'danger' }
 > = {
   PLANNED: { label: 'Đang chuẩn bị', tone: 'neutral' },
-  OPEN: { label: 'Đang chạy', tone: 'success' },
+  OPEN: { label: 'Đang hoạt động', tone: 'success' },
   COMPLETED: { label: 'Đã hoàn thành', tone: 'info' },
   CANCELLED: { label: 'Đã hủy', tone: 'danger' },
 };

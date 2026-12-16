@@ -1,11 +1,13 @@
 import { HttpError } from '../../auth/auth-api';
 import {
   decodeDriverManifest,
+  decodeManualAttendanceReceipt,
   decodeDriverTripPage,
   decodeSchoolContext,
   decodeDriverTripDetail,
   decodeTripStart,
   startTripRequest,
+  type ManualAttendanceInput,
   type StartTripInput,
 } from './contracts';
 
@@ -80,6 +82,39 @@ export function createDriverTripApi(
       request(
         tripsPath + '/' + encodeURIComponent(id) + '/passengers',
         decodeDriverManifest,
+      ),
+    manualAttendance: (
+      tripId: string,
+      input: ManualAttendanceInput,
+      studentId: string,
+      vehicleId: string,
+      signal?: AbortSignal,
+    ) =>
+      request(
+        tripsPath + '/' + encodeURIComponent(tripId) + '/attendance/manual',
+        (value) => {
+          const receipt = decodeManualAttendanceReceipt(value);
+          const { event } = receipt;
+          if (
+            event.tripId !== tripId ||
+            event.tripPassengerId !== input.tripPassengerId ||
+            event.studentId !== studentId ||
+            event.assignmentId !== input.expectedAssignmentId ||
+            event.vehicleId !== vehicleId ||
+            event.eventKind !== input.eventKind ||
+            event.tripStopId !== (input.tripStopId ?? null) ||
+            Date.parse(event.occurredAt) !== Date.parse(input.occurredAt)
+          ) {
+            throw new Error('Attendance receipt does not match the request');
+          }
+          return receipt;
+        },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+          signal,
+        },
       ),
     start: (id: string, input: StartTripInput) => {
       const body = startTripRequest(input);

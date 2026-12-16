@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import request from "supertest";
 import type { Express } from "express";
@@ -10,6 +11,7 @@ import {
     manifestSchema,
     driverTripSchema,
     driverTripDetailSchema,
+    manualAttendanceResponse,
     tripStartResponseSchema,
 } from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
@@ -384,9 +386,12 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         "/api/service-registrations",
         {
             studentId: student.body.id,
-            days: ["PICKUP", "DROPOFF"].map((direction) => ({
-                serviceDate: "2026-12-20",
-                direction,
+            days: [
+                { serviceDate: "2026-12-20", direction: "PICKUP" },
+                { serviceDate: "2026-12-20", direction: "DROPOFF" },
+                { serviceDate: "2026-09-04", direction: "PICKUP" },
+            ].map((day) => ({
+                ...day,
                 requestedStopId: point.body.id,
                 requestedAddress: null,
             })),
@@ -560,7 +565,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
     const savedAssignment = await capture(
         "assignments.save",
         "put",
-        `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP")!.id}`,
+        `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP" && day.serviceDate === "2026-12-20")!.id}`,
         {
             expectedAssignmentId: null,
             target: {
@@ -621,6 +626,19 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         manifestSchema,
         200,
     );
+    await request(app)
+        .put(
+            `${assignments}/${registration.body.days.find((day) => day.serviceDate === "2026-09-04")!.id}`,
+        )
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: {
+                routeId: approved.body.routes[0]!.id,
+                plannedStopId: approved.body.routes[0]!.stops[0]!.id,
+            },
+        })
+        .expect(200);
     const driverTrip = await request(app)
         .post("/api/bus-trips")
         .set("Cookie", admin)
@@ -681,7 +699,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         409,
         driverCookies,
     );
-    await capture(
+    const driverStarted = await capture(
         "driver-trips.start",
         "post",
         driverPath + "/start",
@@ -699,7 +717,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         200,
         driverCookies,
     );
-    await capture(
+    const driverManifest = await capture(
         "driver-trips.passengers",
         "get",
         driverPath + "/passengers",
@@ -707,6 +725,51 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         manifestSchema,
         200,
         driverCookies,
+    );
+    const attendanceBody = {
+        operationKey: randomUUID(),
+        tripPassengerId: driverManifest.body.passengers[0]!.id,
+        expectedAssignmentId: driverStarted.body.assignment.id,
+        eventKind: "BOARD",
+        occurredAt: driverStarted.body.assignment.effectiveFrom,
+        reason: "Synthetic unreadable card",
+        tripStopId: driverManifest.body.passengers[0]!.tripStopId,
+    };
+    const attendancePath = driverPath + "/attendance/manual";
+    const recorded = await capture(
+        "driver-trips.attendance.record",
+        "post",
+        attendancePath,
+        attendanceBody,
+        manualAttendanceResponse,
+        200,
+        driverCookies,
+    );
+    expect(recorded.body).toMatchObject({
+        attendanceStatus: "ON_BOARD",
+        replayed: false,
+    });
+    const replay = await capture(
+        "driver-trips.attendance.replay",
+        "post",
+        attendancePath,
+        attendanceBody,
+        manualAttendanceResponse,
+        200,
+        driverCookies,
+    );
+    expect(replay.body).toEqual({ ...recorded.body, replayed: true });
+    const updatedManifest = await capture(
+        "driver-trips.attendance.manifest",
+        "get",
+        driverPath + "/passengers",
+        undefined,
+        manifestSchema,
+        200,
+        driverCookies,
+    );
+    expect(updatedManifest.body.passengers[0]?.attendanceStatus).toBe(
+        "ON_BOARD",
     );
     await capture(
         "driver-trips.recovery",
@@ -751,7 +814,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
     );
     await request(app)
         .put(
-            `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP")!.id}`,
+            `${assignments}/${registration.body.days.find((day) => day.direction === "PICKUP" && day.serviceDate === "2026-12-20")!.id}`,
         )
         .set("Cookie", admin)
         .send({

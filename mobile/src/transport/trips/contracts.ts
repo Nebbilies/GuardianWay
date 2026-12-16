@@ -160,6 +160,54 @@ export function decodeSchoolContext(value: unknown) {
   return { id: id(row.id), timezone };
 }
 
+export type AttendanceKind = 'BOARD' | 'ALIGHT';
+export type ManualAttendanceInput = {
+  operationKey: string;
+  tripPassengerId: string;
+  expectedAssignmentId: string;
+  eventKind: AttendanceKind;
+  occurredAt: string;
+  reason: string;
+  tripStopId?: string;
+};
+
+function decodeAttendanceStatus(value: unknown) {
+  return enumeration(value, [
+    'NOT_BOARDED',
+    'ON_BOARD',
+    'ALIGHTED',
+    'REVIEW_REQUIRED',
+  ] as const);
+}
+
+export function decodeManualAttendanceReceipt(value: unknown) {
+  const row = object(value);
+  const event = object(row.event);
+  return {
+    event: {
+      id: id(event.id),
+      tripId: id(event.tripId),
+      tripPassengerId: id(event.tripPassengerId),
+      studentId: id(event.studentId),
+      assignmentId: id(event.assignmentId),
+      vehicleId: id(event.vehicleId),
+      tripStopId: nullable(event.tripStopId, id),
+      eventKind: enumeration(event.eventKind, ['BOARD', 'ALIGHT'] as const),
+      method: enumeration(event.method, ['MANUAL_ONLINE'] as const),
+      occurredAt: instant(event.occurredAt),
+      createdAt: instant(event.createdAt),
+    },
+    attendanceStatus: decodeAttendanceStatus(row.attendanceStatus),
+    dataVersion: number(row.dataVersion),
+    replayed: bool(row.replayed),
+  };
+}
+
+export type ManualAttendanceReceipt = ReturnType<
+  typeof decodeManualAttendanceReceipt
+>;
+export type AttendanceStatus = ReturnType<typeof decodeAttendanceStatus>;
+
 export function decodeDriverManifest(value: unknown) {
   const row = object(value);
   const trip = object(row.trip);
@@ -176,6 +224,9 @@ export function decodeDriverManifest(value: unknown) {
         tripStopId: id(pupil.tripStopId),
         stopName: text(object(pupil.stop).name),
         studentName: text(object(pupil.student).name),
+        studentId: id(object(pupil.student).id),
+        disposition: text(pupil.disposition),
+        attendanceStatus: decodeAttendanceStatus(pupil.attendanceStatus),
         sequenceNo: number(pupil.sequenceNo),
         plannedAt: instant(pupil.plannedAt),
       };
