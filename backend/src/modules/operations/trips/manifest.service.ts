@@ -280,7 +280,9 @@ export async function prepareTripManifest(
     const preserveAbsences =
         options.allowAppliedAbsences &&
         (await repository.onlyAppliedAbsences(db, schoolId, tripId));
-    if (!preserveAbsences) await requireNoManifestOperationalChanges(db, trip);
+    if (!preserveAbsences) {
+        await requireNoManifestOperationalChanges(db, trip);
+    }
     const { schedule } = await tripBasis(db, trip);
     const assignments = await listEffectiveRouteAssignments(
         schoolId,
