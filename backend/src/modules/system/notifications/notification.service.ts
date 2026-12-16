@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+    createCipheriv,
+    createDecipheriv,
+    createHash,
+    randomBytes,
+} from "node:crypto";
 import { transaction, type Database } from "../../../config/database";
 import { requireSchoolRoles, type Principal } from "../../../http/principal";
 import {
@@ -174,17 +179,25 @@ export const notificationService = {
                 throw new NotFoundError("Notification not found");
             }
             await repository.markRead(db, scoped, id, new Date());
+            const saved = await repository.recipient(db, scoped, id);
+            if (!saved) {
+                throw new NotFoundError("Notification not found");
+            }
             return {
                 id,
-                readAt: (await repository.recipient(db, scoped, id))!.readAt,
+                readAt: saved.readAt,
             };
         });
     },
     async register(actor: Principal, input: unknown) {
         const scoped = requireSchoolRoles(actor, roles),
             data = pushEndpointBody.parse(input),
+            tokenFingerprint = createHash("sha256")
+                .update(data.token)
+                .digest("hex"),
             tokenProtected = protect(data.token);
         return transaction(async (db) => {
+            await repository.lockToken(db, tokenFingerprint);
             await repository.lockAccount(db, scoped.accountId);
             if (
                 (
@@ -198,6 +211,36 @@ export const notificationService = {
                 throw new AuthorizationError();
             }
             const at = new Date();
+            const matches = (
+                await repository.tokenEndpoints(db, tokenFingerprint)
+            ).filter(
+                (row) =>
+                    row.tokenFingerprint === tokenFingerprint ||
+                    unprotectToken(row.tokenProtected) === data.token,
+            );
+            const existing = matches.find(
+                (row) =>
+                    row.schoolId === scoped.schoolId &&
+                    row.accountId === scoped.accountId &&
+                    row.deviceKey === data.deviceKey,
+            );
+            await repository.retireEndpoints(
+                db,
+                matches
+                    .filter((row) => row.id !== existing?.id)
+                    .map((row) => row.id),
+                at,
+            );
+            if (existing) {
+                if (!existing.tokenFingerprint) {
+                    await repository.fingerprintEndpoint(
+                        db,
+                        existing.id,
+                        tokenFingerprint,
+                    );
+                }
+                return { id: existing.id };
+            }
             await repository.closeEndpoints(
                 db,
                 scoped.schoolId,
@@ -211,6 +254,7 @@ export const notificationService = {
                 deviceKey: data.deviceKey,
                 provider: "EXPO",
                 tokenProtected,
+                tokenFingerprint,
                 effectiveFrom: at,
             });
             return { id: row.id };

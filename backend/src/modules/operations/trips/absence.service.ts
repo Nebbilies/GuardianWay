@@ -7,7 +7,11 @@ import {
     requireSchoolRoles,
     type Principal,
 } from "../../../http/principal";
-import { ConflictError, NotFoundError } from "../../../errors/http-errors";
+import {
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+} from "../../../errors/http-errors";
 import { transaction } from "../../../config/database";
 import { pageResult } from "../../../http/contracts/pagination";
 import { dateText } from "../../../utils/school-time";
@@ -119,6 +123,11 @@ export async function submitAbsence(
     metadata: RequestMetadata = {},
 ) {
     const parent = requireParent(actor);
+    if (process.env.ABSENCE_SUBMISSIONS_ENABLED !== "true") {
+        throw new ServiceUnavailableError(
+            "Absence submissions are not enabled during this deployment",
+        );
+    }
     const data = absenceBody.parse(input);
     const date = new Date(data.serviceDate + "T00:00:00Z");
     return manifestTransaction(async (db) => {

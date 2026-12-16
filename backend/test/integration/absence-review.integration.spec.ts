@@ -1,0 +1,410 @@
+import { beforeAll, beforeEach, afterEach, it, expect, vi } from "vitest";
+import request from "supertest";
+import type { Express } from "express";
+import prisma from "../../src/config/prisma";
+import redis from "../../src/config/redis";
+import { transaction } from "../../src/config/database";
+import { resetAndSeed, type Fixture } from "./fixtures";
+import { loadApp, loginAs } from "./helpers/login";
+import { buildDriverTrip } from "./helpers/driver-trip";
+import { notificationRepository as repository } from "../../src/modules/system/notifications/notification.repository";
+import {
+    dispatchNotifications,
+    type PushTransport,
+} from "../../src/modules/system/notifications/notification.worker";
+
+let app: Express,
+    fx: Fixture,
+    admin: string[],
+    parent: string[],
+    driver: string[],
+    foreign: string[];
+beforeAll(async () => {
+    app = await loadApp();
+});
+beforeEach(async () => {
+    fx = await resetAndSeed();
+    await redis.flushDb();
+    [admin, parent, driver, foreign] = await Promise.all([
+        loginAs(app, fx.adminA.email),
+        loginAs(app, fx.parentA.email),
+        loginAs(app, fx.driverA.email),
+        loginAs(app, fx.adminB.email),
+    ]);
+    process.env.NOTIFICATION_TOKEN_KEY = "12".repeat(32);
+    process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
+});
+afterEach(() => {
+    vi.restoreAllMocks();
+    delete process.env.NOTIFICATION_TOKEN_KEY;
+    process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
+});
+const post = (path: string, body: unknown, cookies = admin) =>
+    request(app).post(path).set("Cookie", cookies).send(body);
+const build = (count = 1) => buildDriverTrip(app, fx, admin, parent, { count });
+const submit = () =>
+    post(
+        "/api/absence-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate: "2026-09-08",
+            direction: "PICKUP",
+        },
+        parent,
+    );
+const token = "ExpoPushToken[review-test]";
+const register = (cookies = parent, deviceToken = token) =>
+    post(
+        "/api/notifications/push-endpoints",
+        { deviceKey: "phone", token: deviceToken },
+        cookies,
+    );
+const provider = (): PushTransport => ({
+    send: vi.fn().mockResolvedValue({ status: "ok", id: "ticket" }),
+    receipt: vi.fn().mockResolvedValue({ status: "ok" }),
+});
+async function queuedPush() {
+    await build();
+    const endpoint = await register().expect(201);
+    await submit().expect(201);
+    const recipient = await prisma.notificationRecipient.findFirstOrThrow({
+        where: { accountId: fx.parentA.id },
+    });
+    return { endpointId: endpoint.body.id as string, recipient };
+}
+async function acceptedPush() {
+    const queued = await queuedPush();
+    await dispatchNotifications(provider());
+    const delivery = await prisma.pushDelivery.findFirstOrThrow();
+    await prisma.pushDelivery.update({
+        where: { id: delivery.id },
+        data: {
+            attemptedAt: new Date(Date.now() - 16 * 60000),
+            respondedAt: new Date(Date.now() - 16 * 60000),
+        },
+    });
+    return { ...queued, delivery };
+}
+
+it("excludes cancelled history and reports the absence against the live replacement trip", async () => {
+    const c = await build();
+    const first = await submit().expect(201);
+    await post(`/api/bus-trips/${c.trip.id}/cancel`, {
+        expectedDataVersion: 2,
+        reason: "Replacement schedule",
+    }).expect(200);
+    const history = await prisma.tripPassenger.findMany({
+        where: { tripId: c.trip.id },
+        orderBy: { id: "asc" },
+    });
+    await submit().expect(409);
+    const schedule = await post("/api/recurring-schedules", {
+        routeId: c.route.id,
+        effectiveFrom: "2026-09-01",
+        effectiveTo: "2026-12-31",
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        plannedStartTime: "06:45",
+        defaultVehicleId: fx.busA.id,
+        defaultDriverId: fx.resourcesA.driver.id,
+    }).expect(201);
+    await post(
+        `/api/recurring-schedules/${schedule.body.id}/activate`,
+        {},
+    ).expect(200);
+    const replacement = await post("/api/bus-trips", {
+        scheduleId: schedule.body.id,
+        serviceDate: "2026-09-08",
+    }).expect(201);
+    const next = await submit().expect(201);
+    expect(next.body.tripId).toBe(replacement.body.id);
+    expect(next.body.id).not.toBe(first.body.id);
+    expect(
+        await prisma.tripPassenger.findMany({
+            where: { tripId: c.trip.id },
+            orderBy: { id: "asc" },
+        }),
+    ).toEqual(history);
+});
+
+it("retimes and explicitly reconciles dispatch changes while retaining the absence decision", async () => {
+    const c = await build(2);
+    const absence = await submit().expect(201);
+    await request(app)
+        .patch(`/api/bus-trips/${c.trip.id}`)
+        .set("Cookie", admin)
+        .send({ expectedDataVersion: 2, plannedStartTime: "06:50" })
+        .expect(200);
+    const saved = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: c.trip.id,
+            studentId: fx.studentA.id,
+            effectiveTo: null,
+        },
+    });
+    expect(saved.absenceRequestId).toBe(absence.body.id);
+    expect(saved.disposition).toBe("ABSENT_APPROVED");
+    expect(saved.versionNo).toBe(3);
+    const other = c.demands[1]!;
+    await request(app)
+        .put(`${c.assignmentPath}/${other.dayId}`)
+        .set("Cookie", admin)
+        .send({ expectedAssignmentId: other.assignmentId, target: null })
+        .expect(200);
+    await post(
+        `/api/bus-trips/${c.trip.id}/start`,
+        { expectedDataVersion: 3, sourceDeviceKey: "phone" },
+        driver,
+    ).expect(409);
+    await post(`/api/bus-trips/${c.trip.id}/passengers/regenerate`, {
+        expectedDataVersion: 3,
+    }).expect(409);
+    const fixed = await post(
+        `/api/bus-trips/${c.trip.id}/passengers/regenerate`,
+        {
+            expectedDataVersion: 3,
+            preserveAppliedAbsences: true,
+            reason: "Dispatch reconciles assignments",
+        },
+    ).expect(200);
+    expect(fixed.body.passengers).toHaveLength(1);
+    expect(fixed.body.passengers[0].disposition).toBe("ABSENT_APPROVED");
+    expect(
+        await prisma.tripPassenger.findUnique({ where: { id: saved.id } }),
+    ).toEqual(saved);
+    await post(
+        `/api/bus-trips/${c.trip.id}/start`,
+        { expectedDataVersion: 4, sourceDeviceKey: "phone" },
+        driver,
+    ).expect(200);
+});
+
+it("restores the saved absence when an allocation leaves and returns", async () => {
+    const c = await build();
+    const absence = await submit().expect(201);
+    const demand = c.demands[0]!;
+    await request(app)
+        .put(`${c.assignmentPath}/${demand.dayId}`)
+        .set("Cookie", admin)
+        .send({ expectedAssignmentId: demand.assignmentId, target: null })
+        .expect(200);
+    const empty = await post(
+        `/api/bus-trips/${c.trip.id}/passengers/regenerate`,
+        { expectedDataVersion: 2, preserveAppliedAbsences: true },
+    ).expect(200);
+    expect(empty.body.passengers).toEqual([]);
+    await request(app)
+        .put(`${c.assignmentPath}/${demand.dayId}`)
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: c.route.id, plannedStopId: c.point.id },
+        })
+        .expect(200);
+    const restored = await post(
+        `/api/bus-trips/${c.trip.id}/passengers/regenerate`,
+        { expectedDataVersion: 3, preserveAppliedAbsences: true },
+    ).expect(200);
+    expect(restored.body.passengers[0].disposition).toBe("ABSENT_APPROVED");
+    expect(
+        (
+            await prisma.tripPassenger.findFirstOrThrow({
+                where: { tripId: c.trip.id, effectiveTo: null },
+            })
+        ).absenceRequestId,
+    ).toBe(absence.body.id);
+});
+
+it("keeps new submissions disabled unless compatible start handling has been enabled", async () => {
+    await build();
+    delete process.env.ABSENCE_SUBMISSIONS_ENABLED;
+    await submit().expect(503);
+    expect(await prisma.absenceRequest.count()).toBe(0);
+});
+
+it("reuses the original endpoint for the same token and excludes genuinely new devices", async () => {
+    const { endpointId, recipient } = await queuedPush();
+    const original = await prisma.pushEndpoint.findUniqueOrThrow({
+        where: { id: endpointId },
+    });
+    // Exercise the upgrade path for tokens encrypted before fingerprints were introduced.
+    await prisma.pushEndpoint.update({
+        where: { id: endpointId },
+        data: { tokenFingerprint: null },
+    });
+    expect((await register().expect(201)).body.id).toBe(endpointId);
+    expect(
+        (
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: endpointId },
+            })
+        ).effectiveFrom,
+    ).toEqual(original.effectiveFrom);
+    const send = provider();
+    await dispatchNotifications(send);
+    expect(send.send).toHaveBeenCalledTimes(1);
+    const replacement = await register(
+        parent,
+        "ExpoPushToken[changed-token]",
+    ).expect(201);
+    expect(replacement.body.id).not.toBe(endpointId);
+    expect(
+        (
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: endpointId },
+            })
+        ).effectiveTo,
+    ).not.toBeNull();
+    await dispatchNotifications(send);
+    expect(send.send).toHaveBeenCalledTimes(1);
+    expect(
+        await transaction((db) =>
+            repository.claim(db, recipient.id, replacement.body.id),
+        ),
+    ).toBeNull();
+});
+
+it("transfers a reused push token to the new account without transferring the inbox", async () => {
+    const { endpointId } = await queuedPush();
+    const next = await register(foreign).expect(201);
+    expect(next.body.id).not.toBe(endpointId);
+    expect(
+        (
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: endpointId },
+            })
+        ).effectiveTo,
+    ).not.toBeNull();
+    const send = provider();
+    await dispatchNotifications(send);
+    expect(send.send).not.toHaveBeenCalled();
+    expect(
+        (
+            await request(app)
+                .get("/api/notifications")
+                .set("Cookie", foreign)
+                .expect(200)
+        ).body.data,
+    ).toEqual([]);
+});
+
+it("rechecks the recipient send deadline after acquiring the claim lock", async () => {
+    const { endpointId, recipient } = await queuedPush();
+    await prisma.pushEndpoint.update({
+        where: { id: endpointId },
+        data: { effectiveFrom: new Date(Date.now() - 48 * 3600000) },
+    });
+    await prisma.notificationRecipient.update({
+        where: { id: recipient.id },
+        data: { createdAt: new Date(Date.now() - 25 * 3600000) },
+    });
+    expect(
+        await transaction((db) =>
+            repository.claim(db, recipient.id, endpointId),
+        ),
+    ).toBeNull();
+    expect(await prisma.pushDelivery.count()).toBe(0);
+    await prisma.notificationRecipient.update({
+        where: { id: recipient.id },
+        data: { createdAt: new Date(Date.now() - 23 * 3600000) },
+    });
+    expect(
+        await transaction((db) =>
+            repository.claim(db, recipient.id, endpointId),
+        ),
+    ).not.toBeNull();
+});
+
+it("returns 404 and rolls back a read if the recipient becomes inaccessible", async () => {
+    const { recipient } = await queuedPush();
+    const original = repository.recipient;
+    vi.spyOn(repository, "recipient")
+        .mockImplementationOnce(original)
+        .mockResolvedValueOnce(null);
+    await post(`/api/notifications/${recipient.id}/read`, {}, parent).expect(
+        404,
+    );
+    expect(
+        (
+            await prisma.notificationRecipient.findUniqueOrThrow({
+                where: { id: recipient.id },
+            })
+        ).readAt,
+    ).toBeNull();
+});
+
+it("expires receipt lookup failures but propagates database write failures", async () => {
+    const { delivery } = await acceptedPush();
+    const transport = provider();
+    vi.mocked(transport.receipt).mockRejectedValue(
+        new Error("provider offline"),
+    );
+    await dispatchNotifications(transport);
+    expect(
+        (
+            await prisma.pushDelivery.findUniqueOrThrow({
+                where: { id: delivery.id },
+            })
+        ).status,
+    ).toBe("ACCEPTED");
+    await prisma.pushDelivery.update({
+        where: { id: delivery.id },
+        data: {
+            attemptedAt: new Date(Date.now() - 25 * 3600000),
+            respondedAt: new Date(Date.now() - 16 * 60000),
+        },
+    });
+    await dispatchNotifications(transport);
+    expect(
+        await prisma.pushDelivery.findUniqueOrThrow({
+            where: { id: delivery.id },
+        }),
+    ).toMatchObject({ status: "FAILED", errorCode: "RECEIPT_EXPIRED" });
+    await prisma.pushDelivery.update({
+        where: { id: delivery.id },
+        data: {
+            status: "ACCEPTED",
+            respondedAt: new Date(Date.now() - 16 * 60000),
+        },
+    });
+    vi.mocked(transport.receipt).mockResolvedValue({ status: "ok" });
+    vi.spyOn(repository, "updateReceipt").mockRejectedValueOnce(
+        new Error("database unavailable"),
+    );
+    await expect(dispatchNotifications(transport)).rejects.toThrow(
+        "database unavailable",
+    );
+    expect(
+        (
+            await prisma.pushDelivery.findUniqueOrThrow({
+                where: { id: delivery.id },
+            })
+        ).status,
+    ).toBe("ACCEPTED");
+});
+
+it("does not overwrite a terminal receipt or invalidate an endpoint from a stale response", async () => {
+    const { endpointId, delivery } = await acceptedPush();
+    const transport = provider();
+    vi.mocked(transport.receipt).mockImplementation(async () => {
+        await prisma.pushDelivery.update({
+            where: { id: delivery.id },
+            data: { status: "DELIVERED" },
+        });
+        return { status: "error", details: { error: "DeviceNotRegistered" } };
+    });
+    await dispatchNotifications(transport);
+    expect(
+        (
+            await prisma.pushDelivery.findUniqueOrThrow({
+                where: { id: delivery.id },
+            })
+        ).status,
+    ).toBe("DELIVERED");
+    expect(
+        (
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: endpointId },
+            })
+        ).effectiveTo,
+    ).toBeNull();
+});

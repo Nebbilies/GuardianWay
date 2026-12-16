@@ -77,7 +77,7 @@ export const manifestRepository = {
                     where: { ...where, changeRequestId: { not: null } },
                 }),
                 db.tripPassenger.findMany({
-                    where: { ...where, effectiveTo: null },
+                    where,
                 }),
             ]);
         return (

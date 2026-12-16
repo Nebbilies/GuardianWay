@@ -13,7 +13,11 @@ export const absenceRepository = {
                 schoolId,
                 studentId,
                 effectiveTo: null,
-                tripIdRef: { serviceDate: date, direction },
+                tripIdRef: {
+                    serviceDate: date,
+                    direction,
+                    status: { not: "CANCELLED" },
+                },
             },
         });
     },

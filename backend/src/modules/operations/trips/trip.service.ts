@@ -352,7 +352,11 @@ export const tripService = {
                 );
             }
             if (delta) {
-                await requireNoManifestOperationalChanges(database, before);
+                await requireNoManifestOperationalChanges(
+                    database,
+                    before,
+                    true,
+                );
                 const history = await manifestRepository.history(
                     database,
                     schoolId,

@@ -67,10 +67,12 @@ it("sends the Expo wire payload and consumes receipts without exposing child dat
         "https://exp.host/--/api/v2/push/send",
     );
     const payload = JSON.parse(fetchMock.mock.calls[0]![1].body);
-    expect(payload).toMatchObject({
+    expect(payload).toEqual({
         to: "ExpoPushToken[test-token]",
         title: "GuardianWay",
+        body: "You have a transport update. Open your notifications.",
         data: { screen: "notifications" },
+        sound: "default",
     });
     expect(JSON.stringify(payload)).not.toContain(fx.studentA.id);
     expect(JSON.stringify(payload)).not.toContain("Sick");
@@ -247,6 +249,13 @@ it("delivers one inbox item per authorized recipient and reading never processes
         .set("Cookie", parent)
         .send({})
         .expect(200);
+    expect(first.body.readAt).not.toBeNull();
+    expect(typeof first.body.readAt).toBe("string");
+    expect(
+        (await inbox()).body.data.find(
+            (row: { id: string }) => row.id === item.id,
+        ).readAt,
+    ).toBe(first.body.readAt);
     expect(
         (
             await request(app)
@@ -375,6 +384,10 @@ it("revokes an unregistered device and does not send to guardians who lost acces
 
 it("rolls back the absence and manifest if saving the notification fails", async () => {
     const c = await build();
+    const before = await prisma.tripPassenger.findMany({
+        where: { tripId: c.trip.id },
+        orderBy: { id: "asc" },
+    });
     vi.spyOn(notificationRepository, "publish").mockRejectedValueOnce(
         new Error("database failure"),
     );
@@ -385,13 +398,13 @@ it("rolls back the absence and manifest if saving the notification fails", async
         (await prisma.trip.findUniqueOrThrow({ where: { id: c.trip.id } }))
             .dataVersion,
     ).toBe(1);
-    expect(
-        (
-            await prisma.tripPassenger.findFirstOrThrow({
-                where: { tripId: c.trip.id },
-            })
-        ).disposition,
-    ).toBe("EXPECTED");
+    const after = await prisma.tripPassenger.findMany({
+        where: { tripId: c.trip.id },
+        orderBy: { id: "asc" },
+    });
+    expect(after).toEqual(before);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.effectiveTo).toBeNull();
 });
 
 it("serializes concurrent late submissions into one pending request and notification", async () => {

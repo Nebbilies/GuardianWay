@@ -559,6 +559,7 @@ async function run() {
     JWT_ACCESS_SECRET: randomBytes(32).toString("hex"),
     JWT_REFRESH_SECRET: randomBytes(32).toString("hex"),
     NODE_ENV: "development",
+    ABSENCE_SUBMISSIONS_ENABLED: "true",
     GUARDIANWAY_ENV_LOADED: "1",
     WEB_BASE_URL: webOrigin,
     PORT: "8100",
@@ -950,10 +951,42 @@ async function run() {
       ),
     );
     const openTrip = manifests.DROPOFF.trip.id;
+    await api("/api/absence-requests", {
+      method: "POST",
+      token: parentToken,
+      status: 201,
+      body: {
+        studentId: students[1].id,
+        serviceDate: "2026-12-14",
+        direction: "DROPOFF",
+      },
+    });
+    await api(`/api/bus-trips/${openTrip}`, {
+      method: "PATCH",
+      token,
+      body: { expectedDataVersion: 2, plannedStartTime: "15:05" },
+    });
+    const reconciled = await api(
+      `/api/bus-trips/${openTrip}/passengers/regenerate`,
+      {
+        method: "POST",
+        token,
+        body: { expectedDataVersion: 3, preserveAppliedAbsences: true },
+      },
+    );
+    assert.equal(
+      reconciled.passengers.find((p) => p.student.id === students[1].id)
+        .disposition,
+      "ABSENT_APPROVED",
+    );
+    passed(
+      "smoke",
+      "Dispatch retiming and explicit reconciliation preserve applied absences",
+    );
     await api(`/api/bus-trips/${openTrip}/start`, {
       method: "POST",
       token: driverToken,
-      body: { expectedDataVersion: 1, sourceDeviceKey: "bl010-smoke" },
+      body: { expectedDataVersion: 3, sourceDeviceKey: "bl010-smoke" },
     });
     const late = await api("/api/absence-requests", {
       method: "POST",
@@ -1354,11 +1387,41 @@ async function run() {
         (n) => n.requestId === result.id && n.eventKind === "ABSENCE_APPLIED",
       ),
     );
-    await browserLogin(driverUser);
     const openTrip = manifests.DROPOFF.trip.id;
+    await swagger("POST", "/api/absence-requests", {
+      status: 201,
+      body: {
+        studentId: students[1].id,
+        serviceDate: "2026-12-14",
+        direction: "DROPOFF",
+      },
+    });
+    await browserLogin(adminUser);
+    await swagger("PATCH", "/api/bus-trips/{id}", {
+      params: { id: openTrip },
+      body: { expectedDataVersion: 2, plannedStartTime: "15:05" },
+    });
+    const reconciled = await swagger(
+      "POST",
+      "/api/bus-trips/{id}/passengers/regenerate",
+      {
+        params: { id: openTrip },
+        body: { expectedDataVersion: 3, preserveAppliedAbsences: true },
+      },
+    );
+    assert.equal(
+      reconciled.passengers.find((p) => p.student.id === students[1].id)
+        .disposition,
+      "ABSENT_APPROVED",
+    );
+    passed(
+      "e2e",
+      "Dispatch retimes and explicitly reconciles a planned trip while preserving an applied absence",
+    );
+    await browserLogin(driverUser);
     await swagger("POST", "/api/bus-trips/{id}/start", {
       params: { id: openTrip },
-      body: { expectedDataVersion: 1, sourceDeviceKey: "bl010-recording" },
+      body: { expectedDataVersion: 3, sourceDeviceKey: "bl010-recording" },
     });
     await browserLogin(parentUser);
     const late = await swagger("POST", "/api/absence-requests", {

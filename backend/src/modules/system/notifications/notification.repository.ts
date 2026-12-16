@@ -139,6 +139,36 @@ export const notificationRepository = {
     lockAccount(db: Database, id: string) {
         return db.$queryRaw`SELECT id FROM user_account WHERE id = ${id}::uuid FOR UPDATE`;
     },
+    lockToken(db: Database, fingerprint: string) {
+        return db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${fingerprint}, 0))`;
+    },
+    tokenEndpoints(db: Database, fingerprint: string) {
+        return db.pushEndpoint.findMany({
+            where: {
+                provider: "EXPO",
+                effectiveTo: null,
+                OR: [
+                    { tokenFingerprint: fingerprint },
+                    { tokenFingerprint: null },
+                ],
+            },
+        });
+    },
+    retireEndpoints(db: Database, ids: string[], at: Date) {
+        return db.pushEndpoint.updateMany({
+            where: { id: { in: ids }, effectiveTo: null },
+            data: {
+                effectiveTo: at,
+                revocationReason: "OWNERSHIP_TRANSFERRED",
+            },
+        });
+    },
+    fingerprintEndpoint(db: Database, id: string, tokenFingerprint: string) {
+        return db.pushEndpoint.update({
+            where: { id },
+            data: { tokenFingerprint },
+        });
+    },
     closeEndpoints(
         db: Database,
         schoolId: string,
@@ -211,6 +241,8 @@ export const notificationRepository = {
         if (
             !recipient ||
             !endpoint ||
+            recipient.createdAt.getTime() <= Date.now() - 86400000 ||
+            endpoint.effectiveFrom > recipient.createdAt ||
             endpoint.effectiveTo ||
             endpoint.accountId !== recipient.accountId ||
             endpoint.schoolId !== recipient.schoolId
@@ -246,13 +278,17 @@ export const notificationRepository = {
         if (!(await this.recipient(db, actor, recipientId))) {
             return null;
         }
+        const at = new Date();
+        if (recipient.createdAt.getTime() <= at.getTime() - 86400000) {
+            return null;
+        }
         const delivery = await db.pushDelivery.create({
             data: {
                 schoolId: recipient.schoolId,
                 recipientId,
                 endpointId,
                 attemptNo: (last?.attemptNo ?? 0) + 1,
-                attemptedAt: new Date(),
+                attemptedAt: at,
                 status: "SENDING",
             },
         });
@@ -268,6 +304,16 @@ export const notificationRepository = {
         data: Prisma.PushDeliveryUpdateInput,
     ) {
         return db.pushDelivery.update({ where: { id }, data });
+    },
+    updateReceipt(
+        db: Database,
+        id: string,
+        data: Prisma.PushDeliveryUpdateManyMutationInput,
+    ) {
+        return db.pushDelivery.updateMany({
+            where: { id, status: "ACCEPTED" },
+            data,
+        });
     },
     expireClaims(db: Database) {
         return db.pushDelivery.updateMany({

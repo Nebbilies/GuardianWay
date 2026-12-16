@@ -104,52 +104,44 @@ export async function dispatchNotifications(
     }
     const receipts = await transaction((db) => repository.receipts(db));
     for (const delivery of receipts) {
+        let ticket: Ticket | undefined;
         try {
-            const ticket = delivery.providerMessageId
+            ticket = delivery.providerMessageId
                 ? await provider.receipt(delivery.providerMessageId)
                 : undefined;
-            if (
-                !ticket &&
-                Date.now() - delivery.attemptedAt.getTime() < 86400000
-            ) {
-                await transaction((db) =>
-                    repository.updateDelivery(db, delivery.id, {
-                        respondedAt: new Date(),
-                    }),
-                );
-                continue;
-            }
-            await transaction(async (db) => {
-                const error = ticket?.details?.error;
-                await repository.updateDelivery(db, delivery.id, {
-                    status:
-                        ticket?.status === "ok"
-                            ? "DELIVERED"
-                            : error === "DeviceNotRegistered" ||
-                                !ticket ||
-                                delivery.attemptNo >= 5
-                              ? "FAILED"
-                              : "RETRY",
-                    respondedAt: new Date(),
-                    errorCode:
-                        ticket?.status === "ok"
-                            ? null
-                            : (error ?? "RECEIPT_EXPIRED"),
-                });
-                if (error === "DeviceNotRegistered") {
-                    await repository.invalidateEndpoint(
-                        db,
-                        delivery.endpointId,
-                    );
-                }
-            });
         } catch {
+            // Only provider lookup failures enter the no-receipt/deadline path.
+            ticket = undefined;
+        }
+        if (!ticket && Date.now() - delivery.attemptedAt.getTime() < 86400000) {
             await transaction((db) =>
-                repository.updateDelivery(db, delivery.id, {
+                repository.updateReceipt(db, delivery.id, {
                     respondedAt: new Date(),
                 }),
             );
+            continue;
         }
+        await transaction(async (db) => {
+            const error = ticket?.details?.error;
+            const updated = await repository.updateReceipt(db, delivery.id, {
+                status:
+                    ticket?.status === "ok"
+                        ? "DELIVERED"
+                        : error === "DeviceNotRegistered" ||
+                            !ticket ||
+                            delivery.attemptNo >= 5
+                          ? "FAILED"
+                          : "RETRY",
+                respondedAt: new Date(),
+                errorCode:
+                    ticket?.status === "ok"
+                        ? null
+                        : (error ?? "RECEIPT_EXPIRED"),
+            });
+            if (updated.count === 1 && error === "DeviceNotRegistered") {
+                await repository.invalidateEndpoint(db, delivery.endpointId);
+            }
+        });
     }
 }
 

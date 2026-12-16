@@ -588,7 +588,7 @@ export function buildOpenApi() {
         {
             body: absenceBody,
             status: 201,
-            note: "Requires an active guardian link with request permission. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Retries return the existing request and do not notify twice.",
+            note: "Requires an active guardian link with request permission and ABSENCE_SUBMISSIONS_ENABLED=true after compatible trip-start handling is deployed; disabled submissions return 503. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Cancelled trips are excluded. Retries return the existing request and do not notify twice.",
         },
     );
     group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
@@ -636,7 +636,7 @@ export function buildOpenApi() {
         {
             body: pushEndpointBody,
             status: 201,
-            note: "Requires configured token encryption. Device tokens are encrypted at rest and never returned.",
+            note: "Requires configured token encryption. An unchanged device/token returns the existing endpoint ID and registration time. Registering the same Expo token under another account retires the former owner's endpoint. Device tokens are encrypted at rest and never returned.",
         },
     );
     notifications(
@@ -733,7 +733,7 @@ export function buildOpenApi() {
         manifestSchema,
         {
             body: manifestRegenerationBody,
-            note: "Requires the current expectedDataVersion. Unchanged prepared manifests preserve IDs, timestamps and version. Started trips or operational overlays cannot be regenerated.",
+            note: "Requires the current expectedDataVersion. Unchanged prepared manifests preserve IDs, timestamps and version. Set preserveAppliedAbsences=true for explicit dispatch reconciliation that retains applied absence decisions and history. Started trips, attendance, stop changes and other operational evidence still block regeneration.",
         },
     );
     const ops = group("Service", "", []);

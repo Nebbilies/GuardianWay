@@ -126,7 +126,14 @@ export function manifestChangeInstant(
 export async function requireNoManifestOperationalChanges(
     db: Database,
     trip: Trip,
+    allowAppliedAbsences = false,
 ) {
+    if (
+        allowAppliedAbsences &&
+        (await repository.onlyAppliedAbsences(db, trip.schoolId, trip.id))
+    ) {
+        return;
+    }
     if (await repository.operationalChanges(db, trip.schoolId, trip.id)) {
         throw new ConflictError(
             "This manifest has operational changes requiring their own reconciliation",
@@ -269,6 +276,7 @@ export async function prepareTripManifest(
         initial?: boolean;
         reason?: string;
         allowAppliedAbsences?: boolean;
+        preserveAppliedAbsences?: boolean;
     },
     metadata: RequestMetadata = {},
 ) {
@@ -278,7 +286,7 @@ export async function prepareTripManifest(
     requirePlannedTrip(trip, options.expectedDataVersion);
     await authorizeTripDriver(db, actor, trip);
     const preserveAbsences =
-        options.allowAppliedAbsences &&
+        (options.allowAppliedAbsences || options.preserveAppliedAbsences) &&
         (await repository.onlyAppliedAbsences(db, schoolId, tripId));
     if (!preserveAbsences) {
         await requireNoManifestOperationalChanges(db, trip);
@@ -325,7 +333,11 @@ export async function prepareTripManifest(
     const added = targets.filter(
         (target) => !current.some((row) => same(row, target)),
     );
-    if (preserveAbsences && (removed.length || added.length)) {
+    if (
+        preserveAbsences &&
+        !options.preserveAppliedAbsences &&
+        (removed.length || added.length)
+    ) {
         throw new ConflictError(
             "Assignments changed after an absence was applied",
             "MANIFEST_HAS_OPERATIONAL_CHANGES",
@@ -343,6 +355,28 @@ export async function prepareTripManifest(
         const previous = history.find(
             (row) => row.studentId === target.studentId,
         );
+        const absence = preserveAbsences
+            ? history.find(
+                  (row) =>
+                      row.studentId === target.studentId &&
+                      row.registrationDayId === target.registrationDayId &&
+                      row.disposition === "ABSENT_APPROVED" &&
+                      row.absenceRequestId,
+              )
+            : undefined;
+        if (
+            preserveAbsences &&
+            !absence &&
+            history.some(
+                (row) =>
+                    row.studentId === target.studentId && row.absenceRequestId,
+            )
+        ) {
+            throw new ConflictError(
+                "The student's absence belongs to a different registration day; review the assignment",
+                "MANIFEST_HAS_OPERATIONAL_CHANGES",
+            );
+        }
         const row = await repository.create(db, {
             schoolId,
             tripId: trip.id,
@@ -352,7 +386,8 @@ export async function prepareTripManifest(
             tripStopId: target.tripStopId,
             versionNo: (previous?.versionNo ?? 0) + 1,
             previousPassengerId: previous?.id,
-            disposition: "EXPECTED",
+            disposition: absence ? "ABSENT_APPROVED" : "EXPECTED",
+            absenceRequestId: absence?.absenceRequestId,
             effectiveFrom: at,
             changedById: actor.accountId,
             changeReason: options.reason,

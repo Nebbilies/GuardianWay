@@ -1158,6 +1158,7 @@ model PushEndpoint {
   deviceKey                String         @map("device_key") @db.Text
   provider                 String         @map("provider") @db.Text
   tokenProtected           String         @map("token_protected") @db.Text
+  tokenFingerprint         String?        @map("token_fingerprint") @db.Text
   effectiveFrom            DateTime       @map("effective_from") @db.Timestamptz(3)
   effectiveTo              DateTime?      @map("effective_to") @db.Timestamptz(3)
   revocationReason         String?        @map("revocation_reason") @db.Text
