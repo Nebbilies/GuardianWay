@@ -1,18 +1,11 @@
 import type { AttendanceEvent } from "@prisma/client";
 import type { Database } from "../../../config/database";
-import {
-    AuthorizationError,
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-} from "../../../errors/http-errors";
+import { ConflictError, NotFoundError } from "../../../errors/http-errors";
 import {
     requireSchoolRoles,
     type Principal,
     type SchoolPrincipal,
 } from "../../../http/principal";
-import { requireLinkedAccount } from "../../system/accounts";
-import { readSchool } from "../../system/schools";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import {
     manualAttendanceBody,
@@ -29,38 +22,16 @@ import {
 } from "./attendance.repository";
 import type { AttendanceStatus } from "./attendance.responses";
 import { lockManifestTrip, manifestTransaction } from "./manifest.service";
-import { authorizeTripDriver } from "./trip-access.service";
+import {
+    authorizeTripDriver,
+    requireActiveDriver,
+} from "./trip-access.service";
 
 function invalidContext(): never {
     throw new ConflictError(
         "Refresh the trip, assignment and passenger list",
         "ATTENDANCE_CONTEXT_INVALID",
     );
-}
-
-async function requireActiveAccount(db: Database, actor: SchoolPrincipal) {
-    try {
-        const account = await requireLinkedAccount(
-            db,
-            actor.schoolId,
-            actor.accountId,
-            "DRIVER",
-        );
-        const school = await readSchool(actor.schoolId, db, true);
-        if (
-            account.status !== "ACTIVE" ||
-            !school ||
-            school.deletedAt ||
-            school.status !== "ACTIVE"
-        ) {
-            throw new AuthorizationError();
-        }
-    } catch (error) {
-        if (error instanceof ValidationError) {
-            throw new AuthorizationError();
-        }
-        throw error;
-    }
 }
 
 function receipt(
@@ -100,7 +71,7 @@ async function record(
 ) {
     const { schoolId, accountId } = actor;
     const trip = await lockManifestTrip(db, schoolId, id);
-    await requireActiveAccount(db, actor);
+    await requireActiveDriver(db, actor);
     const at = new Date();
     const profile = await authorizeTripDriver(db, actor, trip, at);
 

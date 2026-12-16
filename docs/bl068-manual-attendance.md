@@ -113,6 +113,11 @@ including after completion. A reassigned former driver loses access. A
 replacement driver on the same vehicle may record an alighting. A vehicle
 change alone never establishes that a student transferred.
 
+Before the trip ends, use [trip reconciliation](bl027-trip-completion.md)
+to check everyone who boarded, including students outside the current
+manifest. Each new movement changes the version the driver must review
+before confirming the vehicle inspection.
+
 ## Errors and recovery
 
 Read the RFC 7807 `code` field. Rejected requests make no attendance changes.

@@ -1,7 +1,9 @@
 import request from "supertest";
 import prisma from "../../../src/config/prisma";
 import type { Express } from "express";
-import type { Fixture } from "../fixtures";
+import { type Fixture, TEST_PASSWORD } from "../fixtures";
+import bcrypt from "bcrypt";
+import { loginAs } from "./login";
 import { planSchema } from "../../../src/modules/planning/route-plans";
 import { scheduleSchema } from "../../../src/modules/planning/schedules";
 import { registrationSchema } from "../../../src/modules/planning/service-registrations";
@@ -219,4 +221,29 @@ export async function buildDriverTrip(
         };
     }
     return build(options);
+}
+
+export async function replacementDriver(app: Express, schoolId: string) {
+    const user = await prisma.userAccount.create({
+        data: {
+            schoolId,
+            email: "replacement@gw.test",
+            displayName: "Replacement driver",
+            role: "DRIVER",
+            status: "ACTIVE",
+            activatedAt: new Date(),
+            passwordHash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+    });
+    const profile = await prisma.driverProfile.create({
+        data: {
+            schoolId,
+            accountId: user.id,
+            code: "REPLACEMENT",
+            fullName: "Replacement driver",
+            phone: "0900000001",
+            status: "AVAILABLE",
+        },
+    });
+    return { user, profile, cookies: await loginAs(app, user.email) };
 }

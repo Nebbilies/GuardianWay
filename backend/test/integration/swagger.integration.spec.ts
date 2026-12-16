@@ -36,6 +36,22 @@ it("publishes mounted operations and groups transport fixtures by module", async
     }
     expect(mounted).toContain("post /api/auth/token/login");
     expect(mounted).toContain("post /api/bus-trips/{id}/start");
+    const preview = spec.paths["/api/bus-trips/{id}/reconciliation"].get;
+    expect(preview.description).toContain("SCHOOL_ADMIN");
+    expect(preview.description).toContain("assigned DRIVER");
+    const completion = spec.paths["/api/bus-trips/{id}/complete"].post;
+    expect(completion.description).toContain("Access: assigned DRIVER.");
+    expect(
+        completion.requestBody.content["application/json"].schema.required,
+    ).toEqual([
+        "expectedDataVersion",
+        "expectedAssignmentId",
+        "vehicleCheckConfirmed",
+    ]);
+    expect(
+        completion.responses["200"].content["application/json"].schema
+            .properties,
+    ).toHaveProperty("reconciliation");
     const manual = spec.paths["/api/bus-trips/{id}/attendance/manual"].post;
     expect(manual.description).toContain("Access: assigned DRIVER.");
     expect(

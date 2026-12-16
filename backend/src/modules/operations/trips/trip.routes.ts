@@ -9,12 +9,20 @@ import {
     regeneratePassengers,
     start,
     manualAttendance,
+    reconciliation,
+    complete,
 } from "./trip.controller";
 import { authorize } from "../../../middlewares/authorize.middleware";
 export const tripRouter = Router();
 tripRouter.get("/", authorize(["SCHOOL_ADMIN", "DRIVER"]), list);
 tripRouter.get("/:id", authorize(["SCHOOL_ADMIN", "DRIVER"]), get);
 tripRouter.post("/:id/start", authorize(["DRIVER"]), start);
+tripRouter.get(
+    "/:id/reconciliation",
+    authorize(["SCHOOL_ADMIN", "DRIVER"]),
+    reconciliation,
+);
+tripRouter.post("/:id/complete", authorize(["DRIVER"]), complete);
 tripRouter.post(
     "/:id/attendance/manual",
     authorize(["DRIVER"]),

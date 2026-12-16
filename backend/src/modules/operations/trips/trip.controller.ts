@@ -7,6 +7,29 @@ import { tripService } from "./trip.service";
 import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
 import { attendanceService } from "./attendance.service";
+import { reconciliationService } from "./reconciliation.service";
+
+export async function reconciliation(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store");
+    res.json(
+        await reconciliationService.get(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.query,
+        ),
+    );
+}
+
+export async function complete(req: Request, res: Response) {
+    res.json(
+        await reconciliationService.complete(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
 
 export async function manualAttendance(req: Request, res: Response) {
     res.json(

@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import bcrypt from "bcrypt";
 import { Prisma } from "@prisma/client";
 import { beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { Express } from "express";
 import request from "supertest";
 import prisma from "../../src/config/prisma";
 import redis from "../../src/config/redis";
-import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
-import { buildDriverTrip } from "./helpers/driver-trip";
+import { resetAndSeed, type Fixture } from "./fixtures";
+import { latch } from "./helpers/trip-race";
+import { buildDriverTrip, replacementDriver } from "./helpers/driver-trip";
 import { loadApp, loginAs } from "./helpers/login";
 import {
     manualAttendanceResponse,
@@ -441,35 +441,9 @@ it("keeps an empty roster empty", async () => {
     expect(await events(id)).toHaveLength(0);
 });
 
-async function replacementDriver() {
-    const schoolId = fx.schoolA.id;
-    const user = await prisma.userAccount.create({
-        data: {
-            schoolId,
-            email: "replacement@gw.test",
-            displayName: "Replacement driver",
-            role: "DRIVER",
-            status: "ACTIVE",
-            activatedAt: new Date(),
-            passwordHash: await bcrypt.hash(TEST_PASSWORD, 10),
-        },
-    });
-    const profile = await prisma.driverProfile.create({
-        data: {
-            schoolId,
-            accountId: user.id,
-            code: "REPLACEMENT",
-            fullName: "Replacement driver",
-            phone: "0900000001",
-            status: "AVAILABLE",
-        },
-    });
-    return { user, profile, cookies: await loginAs(app, user.email) };
-}
-
 it("uses the current driver, accepts an alight on the same vehicle and denies the former driver even on retry", async () => {
     const { id, board, assignment } = await open();
-    const other = await replacementDriver();
+    const other = await replacementDriver(app, fx.schoolA.id);
     await post(id, board, other.cookies).expect(403);
     await post(id, board).expect(200);
     const switchAt = new Date();
@@ -835,36 +809,6 @@ it("scopes keys to the school, including when another school used the same key f
 const timedPost = (...args: Parameters<typeof post>) =>
     Promise.resolve(post(...args).timeout({ deadline: 15_000 }));
 
-function latch(label: string) {
-    let release!: () => void;
-    const ready = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    async function wait(...participants: Promise<unknown>[]) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-            await Promise.race([
-                ready,
-                ...participants.map((participant) =>
-                    participant.then(() => {
-                        throw new Error(`Participant finished before ${label}`);
-                    }),
-                ),
-                new Promise<never>((_, reject) => {
-                    timer = setTimeout(
-                        () =>
-                            reject(new Error(`Timed out waiting for ${label}`)),
-                        4_000,
-                    );
-                }),
-            ]);
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-    return { wait, release };
-}
-
 // Both requests must enter the lock path before either may finish.
 async function overlap(id: string, first: object, second: object) {
     const locked = latch("the first attendance insert"),
@@ -962,7 +906,7 @@ it("cannot add a boarding across a concurrent trip closure", async () => {
 
 it("isolates the school-wide key when different drivers submit it on two trips concurrently", async () => {
     const { id, board, passengers } = await open();
-    const other = await replacementDriver();
+    const other = await replacementDriver(app, fx.schoolA.id);
     const tripId = fx.tripA.id,
         schoolId = fx.schoolA.id;
     const stop = await prisma.tripStop.findFirstOrThrow({ where: { tripId } });
