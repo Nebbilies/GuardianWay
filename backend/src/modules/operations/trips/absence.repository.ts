@@ -7,11 +7,13 @@ export const absenceRepository = {
         studentId: string,
         date: Date,
         direction: string,
+        tripId?: string,
     ) {
         return db.tripPassenger.findMany({
             where: {
                 schoolId,
                 studentId,
+                tripId,
                 effectiveTo: null,
                 tripIdRef: {
                     serviceDate: date,
@@ -26,6 +28,28 @@ export const absenceRepository = {
     },
     request(db: Database, schoolId: string, id: string) {
         return db.absenceRequest.findFirst({ where: { schoolId, id } });
+    },
+    submittedRequest(
+        db: Database,
+        schoolId: string,
+        studentId: string,
+        date: Date,
+        direction: string,
+        tripId?: string,
+    ) {
+        return db.absenceRequest.findFirst({
+            where: {
+                schoolId,
+                tripId,
+                status: { in: ["APPLIED", "PENDING_COORDINATOR"] },
+                registrationDayIdRef: {
+                    serviceDate: date,
+                    direction,
+                    registrationIdRef: { studentId },
+                },
+            },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        });
     },
     createRequest(
         db: Database,

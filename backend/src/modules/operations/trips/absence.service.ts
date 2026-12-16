@@ -29,6 +29,7 @@ import { requireTripReader } from "./trip-access.service";
 export const absenceBody = z
     .object({
         studentId: z.uuid(),
+        tripId: z.uuid().optional(),
         serviceDate: localDateSchema,
         direction,
         reason: z.string().trim().max(1000).optional(),
@@ -139,12 +140,34 @@ export async function submitAbsence(
             { requireRequestPermission: true },
             db,
         );
+        // Recover a lost response before resolving replacement service. A fresh
+        // report for another trip must explicitly name that trip.
+        const submitted = await repository.submittedRequest(
+            db,
+            parent.schoolId,
+            data.studentId,
+            date,
+            data.direction,
+            data.tripId,
+        );
+        if (submitted?.tripId) {
+            return {
+                id: submitted.id,
+                tripId: submitted.tripId,
+                studentId: data.studentId,
+                serviceDate: data.serviceDate,
+                direction: data.direction,
+                status: submitted.status,
+                appliedAt: submitted.appliedAt,
+            };
+        }
         const matches = await repository.candidates(
             db,
             parent.schoolId,
             data.studentId,
             date,
             data.direction,
+            data.tripId,
         );
         if (matches.length !== 1) {
             throw new ConflictError(
@@ -171,6 +194,7 @@ export async function submitAbsence(
                 data.studentId,
                 date,
                 data.direction,
+                data.tripId,
             )
         ).filter((p) => p.tripId === trip.id);
         if (current.length !== 1 || !trip.passengerManifestPreparedAt) {

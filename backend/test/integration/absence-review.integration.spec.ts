@@ -42,11 +42,12 @@ afterEach(() => {
 const post = (path: string, body: unknown, cookies = admin) =>
     request(app).post(path).set("Cookie", cookies).send(body);
 const build = (count = 1) => buildDriverTrip(app, fx, admin, parent, { count });
-const submit = () =>
+const submit = (tripId?: string) =>
     post(
         "/api/absence-requests",
         {
             studentId: fx.studentA.id,
+            tripId,
             serviceDate: "2026-09-08",
             direction: "PICKUP",
         },
@@ -86,9 +87,14 @@ async function acceptedPush() {
     return { ...queued, delivery };
 }
 
-it("excludes cancelled history and reports the absence against the live replacement trip", async () => {
+it("recovers a lost absence response after cancellation and requires an explicit replacement trip", async () => {
     const c = await build();
     const first = await submit().expect(201);
+    // Operational timestamps can be later than the replacement's save time.
+    await prisma.absenceRequest.update({
+        where: { id: first.body.id },
+        data: { submittedAt: new Date(Date.now() + 3600000) },
+    });
     await post(`/api/bus-trips/${c.trip.id}/cancel`, {
         expectedDataVersion: 2,
         reason: "Replacement schedule",
@@ -97,7 +103,7 @@ it("excludes cancelled history and reports the absence against the live replacem
         where: { tripId: c.trip.id },
         orderBy: { id: "asc" },
     });
-    await submit().expect(409);
+    expect((await submit().expect(201)).body).toEqual(first.body);
     const schedule = await post("/api/recurring-schedules", {
         routeId: c.route.id,
         effectiveFrom: "2026-09-01",
@@ -115,9 +121,30 @@ it("excludes cancelled history and reports the absence against the live replacem
         scheduleId: schedule.body.id,
         serviceDate: "2026-09-08",
     }).expect(201);
-    const next = await submit().expect(201);
+    const before = await prisma.tripPassenger.findMany({
+        where: { tripId: replacement.body.id },
+        orderBy: { id: "asc" },
+    });
+    const notificationCount = await prisma.notification.count();
+    expect((await submit().expect(201)).body).toEqual(first.body);
+    expect((await submit(c.trip.id).expect(201)).body).toEqual(first.body);
+    expect(await prisma.absenceRequest.count()).toBe(1);
+    expect(await prisma.notification.count()).toBe(notificationCount);
+    expect(
+        await prisma.tripPassenger.findMany({
+            where: { tripId: replacement.body.id },
+            orderBy: { id: "asc" },
+        }),
+    ).toEqual(before);
+    const next = await submit(replacement.body.id).expect(201);
     expect(next.body.tripId).toBe(replacement.body.id);
     expect(next.body.id).not.toBe(first.body.id);
+    expect((await submit().expect(201)).body).toEqual(first.body);
+    expect((await submit(replacement.body.id).expect(201)).body).toEqual(
+        next.body,
+    );
+    expect(await prisma.absenceRequest.count()).toBe(2);
+    expect(await prisma.notification.count()).toBe(notificationCount + 1);
     expect(
         await prisma.tripPassenger.findMany({
             where: { tripId: c.trip.id },

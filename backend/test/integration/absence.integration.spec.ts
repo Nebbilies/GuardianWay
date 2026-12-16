@@ -277,6 +277,7 @@ it("delivers one inbox item per authorized recipient and reading never processes
         data: { effectiveTo: new Date() },
     });
     expect((await inbox()).body.data).toEqual([]);
+    await submit().expect(403);
     await request(app)
         .get(`/api/absence-requests/${result.body.id}`)
         .set("Cookie", parent)

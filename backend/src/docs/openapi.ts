@@ -588,7 +588,7 @@ export function buildOpenApi() {
         {
             body: absenceBody,
             status: 201,
-            note: "Requires an active guardian link with request permission and ABSENCE_SUBMISSIONS_ENABLED=true after compatible trip-start handling is deployed; disabled submissions return 503. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Cancelled trips are excluded. Retries return the existing request and do not notify twice.",
+            note: "Requires an active guardian link with request permission and ABSENCE_SUBMISSIONS_ENABLED=true after compatible trip-start handling is deployed; disabled submissions return 503. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Retries recover the saved request even after cancellation, without notifying twice. Without tripId, an existing request for this student/date/direction is returned before resolving service. To deliberately report against a replacement, supply its tripId and retain it on retries. Cancelled trips reject new requests.",
         },
     );
     group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
