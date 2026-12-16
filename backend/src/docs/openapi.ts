@@ -89,6 +89,9 @@ import {
     manifestRegenerationBody,
     manualAttendanceBody,
     manualAttendanceResponse,
+    tripCompletionBody,
+    reconciliationResponse,
+    tripCompletionReceipt,
     tripStartBody,
     driverTripSchema,
     driverTripDetailSchema,
@@ -527,6 +530,25 @@ export function buildOpenApi() {
         {
             body: manualAttendanceBody,
             note: "On an OPEN trip, use the current passenger row, expected assignment, explicit BOARD or ALIGHT, reason and observation time (offset required, millisecond precision or coarser). Optional tripStopId identifies the confirmed trip stop. Generate one UUID operationKey per action. Repeat the identical request after a lost response to recover the original event and current status. Reuse with different inputs returns ATTENDANCE_OPERATION_CONFLICT. A new event advances the trip version once.",
+        },
+    );
+    tripReads(
+        "get",
+        "/{id}/reconciliation",
+        "Review boarding and alighting before the vehicle check",
+        reconciliationResponse,
+        {
+            note: "OPEN returns all students with attendance evidence, outstanding boardings, review cases and actual vehicles to inspect. COMPLETED returns the saved receipt. This read never records a check.",
+        },
+    );
+    group("Trips", "/api/bus-trips", ["assigned DRIVER"])(
+        "post",
+        "/{id}/complete",
+        "Confirm vehicle inspection and complete the trip",
+        tripCompletionReceipt,
+        {
+            body: tripCompletionBody,
+            note: "Inspect every displayed vehicle, then send the reviewed version, assignment and explicit true confirmation. TRIP_STUDENTS_ON_BOARD or TRIP_RECONCILIATION_REQUIRED keeps the trip open. Refresh on TRIP_VERSION_CONFLICT. A successful close ends tracking. Recover a lost response from reconciliation instead of repeating the command.",
         },
     );
     trips("post", "", "Prepare trip", tripDetailSchema, {
