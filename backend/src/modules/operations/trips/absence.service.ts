@@ -1,8 +1,17 @@
 import { z } from "zod";
 import { direction } from "../../../http/normalization";
 import { localDateSchema } from "../../../utils/school-time";
-import { requireParent, type Principal } from "../../../http/principal";
-import { ConflictError } from "../../../errors/http-errors";
+import {
+    requireParent,
+    requireSchoolAdmin,
+    requireSchoolRoles,
+    type Principal,
+} from "../../../http/principal";
+import { ConflictError, NotFoundError } from "../../../errors/http-errors";
+import { transaction } from "../../../config/database";
+import { pageResult } from "../../../http/contracts/pagination";
+import { dateText } from "../../../utils/school-time";
+import { publishAbsenceNotification } from "../../system/notifications";
 import { requireGuardianAccess } from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import {
@@ -11,6 +20,7 @@ import {
     manifestChangeInstant,
 } from "./manifest.service";
 import { absenceRepository as repository } from "./absence.repository";
+import { requireTripReader } from "./trip-access.service";
 
 export const absenceBody = z
     .object({
@@ -26,9 +36,82 @@ export const absenceResponse = z.object({
     studentId: z.uuid(),
     serviceDate: localDateSchema,
     direction,
-    status: z.string(),
+    status: z.enum(["APPLIED", "PENDING_COORDINATOR"]),
     appliedAt: z.date().nullable(),
 });
+export const absenceDetailResponse = absenceResponse.extend({
+    reason: z.string().nullable(),
+    submittedAt: z.date(),
+});
+export const absenceQueueQuery = z
+    .object({
+        page: z.coerce.number().int().min(1).max(100000).default(1),
+        limit: z.coerce.number().int().min(1).max(100).default(10),
+    })
+    .strict();
+
+export async function absenceQueue(actor: Principal, query: unknown) {
+    const scoped = requireSchoolAdmin(actor);
+    const { schoolId } = scoped;
+    const data = absenceQueueQuery.parse(query);
+    return transaction(async (db) => {
+        await requireTripReader(db, scoped);
+        const { rows, total } = await repository.queue(
+            db,
+            schoolId,
+            data.page,
+            data.limit,
+        );
+        return pageResult(
+            rows.map((row) => ({
+                id: row.id,
+                tripId: row.tripId,
+                studentId: row.registrationDayIdRef.registrationIdRef.studentId,
+                serviceDate: dateText(row.registrationDayIdRef.serviceDate),
+                direction: row.registrationDayIdRef.direction,
+                status: row.status,
+                reason: row.reason,
+                submittedAt: row.submittedAt,
+                appliedAt: row.appliedAt,
+            })),
+            total,
+            data,
+        );
+    }, "RepeatableRead");
+}
+
+export async function readAbsence(actor: Principal, id: string) {
+    const scoped = requireSchoolRoles(actor, ["SCHOOL_ADMIN", "PARENT"]);
+    const { schoolId } = scoped;
+    return transaction(async (db) => {
+        await requireTripReader(db, scoped);
+        const row = await repository.detail(db, schoolId, id);
+        if (!row) {
+            throw new NotFoundError("Absence request not found");
+        }
+        const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
+        if (actor.role === "PARENT") {
+            await requireGuardianAccess(
+                schoolId,
+                studentId,
+                actor.accountId,
+                {},
+                db,
+            );
+        }
+        return {
+            id: row.id,
+            tripId: row.tripId,
+            studentId,
+            serviceDate: dateText(row.registrationDayIdRef.serviceDate),
+            direction: row.registrationDayIdRef.direction,
+            status: row.status,
+            reason: row.reason,
+            submittedAt: row.submittedAt,
+            appliedAt: row.appliedAt,
+        };
+    }, "RepeatableRead");
+}
 
 export async function submitAbsence(
     actor: Principal,
@@ -39,6 +122,7 @@ export async function submitAbsence(
     const data = absenceBody.parse(input);
     const date = new Date(data.serviceDate + "T00:00:00Z");
     return manifestTransaction(async (db) => {
+        await requireTripReader(db, parent);
         await requireGuardianAccess(
             parent.schoolId,
             data.studentId,
@@ -53,11 +137,12 @@ export async function submitAbsence(
             date,
             data.direction,
         );
-        if (matches.length !== 1)
+        if (matches.length !== 1) {
             throw new ConflictError(
                 "No unique prepared trip exists for this student, date and direction",
                 "ABSENCE_TRIP_NOT_FOUND",
             );
+        }
         const trip = await lockManifestTrip(
             db,
             parent.schoolId,
@@ -79,12 +164,30 @@ export async function submitAbsence(
                 data.direction,
             )
         ).filter((p) => p.tripId === trip.id);
-        if (current.length !== 1 || !trip.passengerManifestPreparedAt)
+        if (current.length !== 1 || !trip.passengerManifestPreparedAt) {
             throw new ConflictError(
                 "Passenger manifest changed",
                 "MANIFEST_CONCURRENT_CHANGE",
             );
+        }
         const passenger = current[0]!;
+        const prior = await repository.activeRequest(
+            db,
+            parent.schoolId,
+            trip.id,
+            passenger.registrationDayId,
+        );
+        if (prior) {
+            return {
+                id: prior.id,
+                tripId: trip.id,
+                studentId: data.studentId,
+                serviceDate: data.serviceDate,
+                direction: data.direction,
+                status: prior.status,
+                appliedAt: prior.appliedAt,
+            };
+        }
         if (
             passenger.absenceRequestId &&
             passenger.disposition === "ABSENT_APPROVED"
@@ -94,7 +197,7 @@ export async function submitAbsence(
                 parent.schoolId,
                 passenger.absenceRequestId,
             );
-            if (existing)
+            if (existing) {
                 return {
                     id: existing.id,
                     tripId: trip.id,
@@ -104,21 +207,26 @@ export async function submitAbsence(
                     status: existing.status,
                     appliedAt: existing.appliedAt,
                 };
+            }
         }
-        if (trip.status !== "PLANNED" || trip.startedAt !== null)
+        const late = trip.status === "OPEN" && trip.startedAt !== null;
+        if (!late && (trip.status !== "PLANNED" || trip.startedAt !== null)) {
             throw new ConflictError(
-                "Trip has started or is unavailable; coordinator handling is required",
+                "Trip is unavailable for absence reporting",
                 "ABSENCE_TRIP_NOT_PLANNED",
             );
+        }
         if (
-            passenger.disposition !== "EXPECTED" ||
-            passenger.absenceRequestId ||
-            passenger.stopChangeRequestId
-        )
+            !late &&
+            (passenger.disposition !== "EXPECTED" ||
+                passenger.absenceRequestId ||
+                passenger.stopChangeRequestId)
+        ) {
             throw new ConflictError(
                 "Passenger has operational changes",
                 "MANIFEST_HAS_OPERATIONAL_CHANGES",
             );
+        }
         const at = manifestChangeInstant(
             await repository.history(db, parent.schoolId, trip.id),
         );
@@ -128,32 +236,55 @@ export async function submitAbsence(
             tripId: trip.id,
             submittedById: parent.accountId,
             submittedAt: at,
-            appliedAt: at,
-            status: "APPLIED",
+            appliedAt: late ? null : at,
+            status: late ? "PENDING_COORDINATOR" : "APPLIED",
             reason: data.reason,
         });
-        await repository.close(db, passenger.id, at);
-        await repository.createPassenger(db, {
+        if (!late) {
+            await repository.close(db, passenger.id, at);
+            await repository.createPassenger(db, {
+                schoolId: parent.schoolId,
+                tripId: trip.id,
+                studentId: passenger.studentId,
+                registrationDayId: passenger.registrationDayId,
+                plannedPassengerId: passenger.plannedPassengerId,
+                tripStopId: passenger.tripStopId,
+                versionNo: passenger.versionNo + 1,
+                previousPassengerId: passenger.id,
+                disposition: "ABSENT_APPROVED",
+                absenceRequestId: request.id,
+                effectiveFrom: at,
+                changedById: parent.accountId,
+                changeReason: data.reason,
+            });
+            await repository.bump(db, trip.id);
+        }
+        const recipients = await repository.notificationRecipients(
+            db,
+            parent.schoolId,
+            trip.id,
+            data.studentId,
+            trip.initialDriverId,
+            late,
+            at,
+        );
+        await publishAbsenceNotification(db, {
             schoolId: parent.schoolId,
+            requestId: request.id,
             tripId: trip.id,
-            studentId: passenger.studentId,
-            registrationDayId: passenger.registrationDayId,
-            plannedPassengerId: passenger.plannedPassengerId,
-            tripStopId: passenger.tripStopId,
-            versionNo: passenger.versionNo + 1,
-            previousPassengerId: passenger.id,
-            disposition: "ABSENT_APPROVED",
-            absenceRequestId: request.id,
-            effectiveFrom: at,
-            changedById: parent.accountId,
-            changeReason: data.reason,
+            studentId: data.studentId,
+            actorId: parent.accountId,
+            at,
+            status: late ? "PENDING_COORDINATOR" : "APPLIED",
+            accountIds: recipients.map((r) => r.id),
         });
-        await repository.bump(db, trip.id);
         await recordAudit(
             db,
             actor,
             {
-                action: "absence.applied",
+                action: late
+                    ? "absence.pending_coordinator"
+                    : "absence.applied",
                 subjectKind: "ABSENCE_REQUEST",
                 subjectReference: request.id,
                 after: { tripId: trip.id, studentId: data.studentId },

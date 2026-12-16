@@ -82,6 +82,8 @@ import {
     tripBody,
     absenceBody,
     absenceResponse,
+    absenceDetailResponse,
+    absenceQueueQuery,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -100,6 +102,12 @@ import {
     tripStartResponseSchema,
 } from "../modules/operations/trips";
 import { z } from "zod";
+import {
+    inboxQuery,
+    inboxRow,
+    pushEndpointBody,
+    pushEndpointResponse,
+} from "../modules/system/notifications";
 import { activationBody, invitationBody } from "../modules/system/accounts";
 import {
     listQuerySchema,
@@ -580,8 +588,62 @@ export function buildOpenApi() {
         {
             body: absenceBody,
             status: 201,
-            note: "Requires an active guardian link with request permission. Trips already started are rejected pending coordinator workflow.",
+            note: "Requires an active guardian link with request permission. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Retries return the existing request and do not notify twice.",
         },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "get",
+        "/pending",
+        "List late absences awaiting coordinator review",
+        pageResponseSchema(absenceDetailResponse),
+        { query: absenceQueueQuery },
+    );
+    group("Absence requests", "/api/absence-requests", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ])("get", "/{id}", "Read absence request outcome", absenceDetailResponse, {
+        note: "Parents must retain an active link to the student. Reading a request does not process it.",
+    });
+    const notifications = group("Notifications", "/api/notifications", [
+        "SCHOOL_ADMIN",
+        "DRIVER",
+        "PARENT",
+    ]);
+    notifications(
+        "get",
+        "",
+        "Read your notification inbox",
+        pageResponseSchema(inboxRow),
+        {
+            query: inboxQuery,
+            note: "Only the recipient can read the item, subject to current school, student and trip permissions.",
+        },
+    );
+    notifications(
+        "post",
+        "/{id}/read",
+        "Mark your notification as read",
+        z.object({ id: z.uuid(), readAt: z.date() }),
+        {
+            note: "This records reading only; it never processes an absence request.",
+        },
+    );
+    notifications(
+        "post",
+        "/push-endpoints",
+        "Register your Expo push device",
+        pushEndpointResponse,
+        {
+            body: pushEndpointBody,
+            status: 201,
+            note: "Requires configured token encryption. Device tokens are encrypted at rest and never returned.",
+        },
+    );
+    notifications(
+        "delete",
+        "/push-endpoints/{id}",
+        "Revoke your push device",
+        z.object({ message: z.string() }),
     );
     registrations(
         "get",

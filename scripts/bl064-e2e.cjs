@@ -285,11 +285,13 @@ async function finishRecording() {
   );
   const video = path.join(
     output,
-    bl017
-      ? "BL-017_E2E_Recording.webm"
-      : bl091
-        ? "BL-091_E2E_Recording.webm"
-        : "BL-064_E2E_Recording.webm",
+    bl010
+      ? "BL-010_E2E_Recording.webm"
+      : bl017
+        ? "BL-017_E2E_Recording.webm"
+        : bl091
+          ? "BL-091_E2E_Recording.webm"
+          : "BL-064_E2E_Recording.webm",
   );
   const encoder = spawn(
     ffmpeg,
@@ -625,7 +627,7 @@ async function run() {
       [
         require.resolve("next/dist/bin/next"),
         "dev",
-                ...(bl091 || bl017 || bl010 ? ["--webpack"] : []),
+        ...(bl091 || bl017 || bl010 ? ["--webpack"] : []),
         "--port",
         "3100",
       ],
@@ -941,6 +943,52 @@ async function run() {
       "ABSENT_APPROVED",
     );
     passed("smoke", "Parent absence updates the assigned driver's manifest");
+    const inbox = await api("/api/notifications", { token: parentToken });
+    assert(
+      inbox.data.some(
+        (n) => n.requestId === absence.id && n.eventKind === "ABSENCE_APPLIED",
+      ),
+    );
+    const openTrip = manifests.DROPOFF.trip.id;
+    await api(`/api/bus-trips/${openTrip}/start`, {
+      method: "POST",
+      token: driverToken,
+      body: { expectedDataVersion: 1, sourceDeviceKey: "bl010-smoke" },
+    });
+    const late = await api("/api/absence-requests", {
+      method: "POST",
+      token: parentToken,
+      status: 201,
+      body: {
+        studentId: students[0].id,
+        serviceDate: "2026-12-14",
+        direction: "DROPOFF",
+      },
+    });
+    assert.equal(late.status, "PENDING_COORDINATOR");
+    assert.equal(late.appliedAt, null);
+    const queue = await api("/api/absence-requests/pending", { token });
+    assert(queue.data.some((r) => r.id === late.id));
+    const lateManifest = await api(`/api/bus-trips/${openTrip}/passengers`, {
+      token: driverToken,
+    });
+    assert.equal(
+      lateManifest.passengers.find((p) => p.student.id === students[0].id)
+        .disposition,
+      "EXPECTED",
+    );
+    const notices = await api("/api/notifications", { token });
+    assert(
+      notices.data.some(
+        (n) =>
+          n.requestId === late.id &&
+          n.eventKind === "ABSENCE_PENDING_COORDINATOR",
+      ),
+    );
+    passed(
+      "smoke",
+      "Late absence reaches coordinator queue and inbox without changing the passenger",
+    );
     return;
   }
   await ready(webOrigin + "/login");
@@ -1299,6 +1347,47 @@ async function run() {
       "ABSENT_APPROVED",
     );
     passed("e2e", "Parent reports absence and driver reads updated manifest");
+    await browserLogin(parentUser);
+    const inbox = await swagger("GET", "/api/notifications");
+    assert(
+      inbox.data.some(
+        (n) => n.requestId === result.id && n.eventKind === "ABSENCE_APPLIED",
+      ),
+    );
+    await browserLogin(driverUser);
+    const openTrip = manifests.DROPOFF.trip.id;
+    await swagger("POST", "/api/bus-trips/{id}/start", {
+      params: { id: openTrip },
+      body: { expectedDataVersion: 1, sourceDeviceKey: "bl010-recording" },
+    });
+    await browserLogin(parentUser);
+    const late = await swagger("POST", "/api/absence-requests", {
+      status: 201,
+      body: {
+        studentId: students[0].id,
+        serviceDate: "2026-12-14",
+        direction: "DROPOFF",
+      },
+    });
+    assert.equal(late.status, "PENDING_COORDINATOR");
+    assert.equal(late.appliedAt, null);
+    await browserLogin(adminUser);
+    const queue = await swagger("GET", "/api/absence-requests/pending");
+    assert(queue.data.some((r) => r.id === late.id));
+    const notices = await swagger("GET", "/api/notifications");
+    const notice = notices.data.find((n) => n.requestId === late.id);
+    assert.equal(notice.eventKind, "ABSENCE_PENDING_COORDINATOR");
+    await swagger("POST", "/api/notifications/{id}/read", {
+      params: { id: notice.id },
+    });
+    const stillPending = await swagger("GET", "/api/absence-requests/{id}", {
+      params: { id: late.id },
+    });
+    assert.equal(stillPending.status, "PENDING_COORDINATOR");
+    passed(
+      "e2e",
+      "Late absence is handed to coordinator with an inbox notification; reading does not process it",
+    );
   }
   await delay(1000);
   await capture();

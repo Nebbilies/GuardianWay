@@ -1,5 +1,6 @@
 import express from "express";
 import { docsRouter } from "./docs/router";
+import { notificationRouter } from "./modules/system/notifications/notification.routes";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -158,6 +159,7 @@ app.use(
 );
 app.use("/api/bus-trips", authenticate, tripRouter);
 app.use("/api/absence-requests", authenticate, absenceRouter);
+app.use("/api/notifications", authenticate, notificationRouter);
 app.use(
     "/api/service-registrations",
     authenticate,
