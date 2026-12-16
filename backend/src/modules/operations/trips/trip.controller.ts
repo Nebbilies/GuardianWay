@@ -10,6 +10,7 @@ import { attendanceService } from "./attendance.service";
 import { reconciliationService } from "./reconciliation.service";
 
 export async function reconciliation(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store");
     res.json(
         await reconciliationService.get(
             authenticatedActor(req),

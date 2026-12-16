@@ -54,8 +54,10 @@ const movement = (id: string, body: object) =>
         .post(path(id) + "/attendance/manual")
         .set("Cookie", driver)
         .send(body);
-async function read(id: string) {
-    const { body } = await preview(id).expect(200);
+async function read(id: string, cookies = driver) {
+    const { body } = await preview(id, cookies)
+        .expect(200)
+        .expect("Cache-Control", "no-store");
     expect(reconciliationResponse.parse(body)).toEqual(body);
     return body;
 }
@@ -158,7 +160,7 @@ it.each(["PICKUP", "DROPOFF"] as const)(
         await movement(id, action(0, "ALIGHT")).expect(200);
         const before = await state(id);
         const pending = await read(id);
-        expect((await preview(id, admin).expect(200)).body).toEqual(pending);
+        expect(await read(id, admin)).toEqual(pending);
         expect(pending).toMatchObject({
             trip: {
                 id,
@@ -301,7 +303,7 @@ it.each(["PICKUP", "DROPOFF"] as const)(
             ).toEqual(events.map((row) => row.id).sort());
         }
         expect(await read(id)).toEqual(result);
-        expect((await preview(id, admin).expect(200)).body).toEqual(result);
+        expect(await read(id, admin)).toEqual(result);
         expect((await complete(id, command).expect(409)).body.code).toBe(
             "TRIP_NOT_OPEN",
         );
@@ -817,7 +819,7 @@ it("closes a bounded replacement assignment only for the current driver and pres
             expectedAssignmentId: current.id,
         })
         .expect(200);
-    const view = (await preview(id, other.cookies).expect(200)).body;
+    const view = await read(id, other.cookies);
     expect(view.vehiclesToCheck).toHaveLength(1);
     expect(view.students[0].tripPassengerId).toBe(old.id);
     const receipt = (
@@ -832,9 +834,7 @@ it("closes a bounded replacement assignment only for the current driver and pres
         ).expect(200)
     ).body;
     await preview(id).expect(403);
-    expect((await preview(id, other.cookies).expect(200)).body).toEqual(
-        receipt,
-    );
+    expect(await read(id, other.cookies)).toEqual(receipt);
     const after = await state(id);
     expect(after.items[0]!.tripPassengerId).toBe(old.id);
     expect(
