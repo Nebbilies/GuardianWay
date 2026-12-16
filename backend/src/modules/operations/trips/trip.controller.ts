@@ -8,6 +8,17 @@ import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
 import { attendanceService } from "./attendance.service";
 import { reconciliationService } from "./reconciliation.service";
+import { submitAbsence } from "./absence.service";
+
+export async function absence(req: Request, res: Response) {
+    res.status(201).json(
+        await submitAbsence(
+            authenticatedActor(req),
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
 
 export async function reconciliation(req: Request, res: Response) {
     res.set("Cache-Control", "no-store");

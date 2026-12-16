@@ -1,0 +1,5 @@
+# BL-010 pre-trip absence
+
+`POST /api/absence-requests` accepts a parent-authorized student ID, local service date, direction and optional reason. It applies the absence to the current prepared trip manifest and returns the request and trip IDs with status `APPLIED`. Repeating the request for an already absent passenger returns the existing request. The driver and coordinator see `ABSENT_APPROVED` in the saved passenger manifest. Normal manifest regeneration rejects operational changes; trip start preserves an applied absence only if the manifest still matches current assignments.
+
+When the trip has started, the API returns `409 ABSENCE_TRIP_NOT_PLANNED`; it does not create a coordinator work item or alter the passenger. The coordinator handoff required by UC-DKX-003 is outstanding with BL-011. The update notification required by that use case is also outstanding; the audit entry and the changed manifest are not notification delivery. Do not treat the full use case as complete until these integrations are delivered and verified.

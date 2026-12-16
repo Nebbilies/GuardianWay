@@ -11,9 +11,12 @@ import {
     manualAttendance,
     reconciliation,
     complete,
+    absence,
 } from "./trip.controller";
 import { authorize } from "../../../middlewares/authorize.middleware";
 export const tripRouter = Router();
+export const absenceRouter = Router();
+absenceRouter.post("/", authorize(["PARENT"]), absence);
 tripRouter.get("/", authorize(["SCHOOL_ADMIN", "DRIVER"]), list);
 tripRouter.get("/:id", authorize(["SCHOOL_ADMIN", "DRIVER"]), get);
 tripRouter.post("/:id/start", authorize(["DRIVER"]), start);

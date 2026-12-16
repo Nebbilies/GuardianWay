@@ -80,6 +80,8 @@ import {
 } from "../modules/planning/schedules";
 import {
     tripBody,
+    absenceBody,
+    absenceResponse,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -569,6 +571,17 @@ export function buildOpenApi() {
         "Service registrations",
         "/api/service-registrations",
         ["SCHOOL_ADMIN", "PARENT"],
+    );
+    group("Absence requests", "/api/absence-requests", ["PARENT"])(
+        "post",
+        "",
+        "Report pre-trip absence",
+        absenceResponse,
+        {
+            body: absenceBody,
+            status: 201,
+            note: "Requires an active guardian link with request permission. Trips already started are rejected pending coordinator workflow.",
+        },
     );
     registrations(
         "get",

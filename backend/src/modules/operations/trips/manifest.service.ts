@@ -268,6 +268,7 @@ export async function prepareTripManifest(
         expectedDataVersion: number;
         initial?: boolean;
         reason?: string;
+        allowAppliedAbsences?: boolean;
     },
     metadata: RequestMetadata = {},
 ) {
@@ -276,7 +277,10 @@ export async function prepareTripManifest(
     const trip = await lockManifestTrip(db, schoolId, tripId);
     requirePlannedTrip(trip, options.expectedDataVersion);
     await authorizeTripDriver(db, actor, trip);
-    await requireNoManifestOperationalChanges(db, trip);
+    const preserveAbsences =
+        options.allowAppliedAbsences &&
+        (await repository.onlyAppliedAbsences(db, schoolId, tripId));
+    if (!preserveAbsences) await requireNoManifestOperationalChanges(db, trip);
     const { schedule } = await tripBasis(db, trip);
     const assignments = await listEffectiveRouteAssignments(
         schoolId,
@@ -309,13 +313,22 @@ export async function prepareTripManifest(
         row.registrationDayId === target.registrationDayId &&
         row.plannedPassengerId === target.plannedPassengerId &&
         row.tripStopId === target.tripStopId &&
-        row.disposition === "EXPECTED";
+        (row.disposition === "EXPECTED" ||
+            (preserveAbsences &&
+                row.disposition === "ABSENT_APPROVED" &&
+                !!row.absenceRequestId));
     const removed = current.filter(
         (row) => !targets.some((target) => same(row, target)),
     );
     const added = targets.filter(
         (target) => !current.some((row) => same(row, target)),
     );
+    if (preserveAbsences && (removed.length || added.length)) {
+        throw new ConflictError(
+            "Assignments changed after an absence was applied",
+            "MANIFEST_HAS_OPERATIONAL_CHANGES",
+        );
+    }
     if (trip.passengerManifestPreparedAt && !removed.length && !added.length) {
         return readSaved(db, trip);
     }
