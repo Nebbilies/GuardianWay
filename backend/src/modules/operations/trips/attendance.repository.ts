@@ -83,8 +83,8 @@ export const attendanceRepository = {
     },
     // A null kind marks evidence for review without inventing a movement.
     // The left join keeps the movement even when its assignment was inactive.
-    // School foreign keys alone cannot prove the passenger and stop belong to
-    // this trip. Only flag a second pupil for a conflicting link on this trip.
+    // Check passenger and stop versions at the observation time. Keep the ID
+    // joins unfiltered so a conflicting passenger link flags both pupils.
     history(
         db: Database,
         schoolId: string,
@@ -116,8 +116,18 @@ export const attendanceRepository = {
                     AND s.trip_id = e.trip_id AND s.id = e.trip_stop_id
                 CROSS JOIN LATERAL (VALUES (e.student_id), (NULLIF(p.student_id, e.student_id))) affected(id)
                 WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
-                    AND ((e.trip_passenger_id IS NOT NULL AND p.student_id IS DISTINCT FROM e.student_id)
-                        OR (e.trip_stop_id IS NOT NULL AND s.id IS NULL))
+                    AND (
+                        (e.trip_passenger_id IS NOT NULL AND (
+                            p.student_id IS DISTINCT FROM e.student_id
+                            OR e.occurred_at < p.effective_from
+                            OR (p.effective_to IS NOT NULL AND e.occurred_at >= p.effective_to)
+                        ))
+                        OR (e.trip_stop_id IS NOT NULL AND (
+                            s.id IS NULL
+                            OR e.occurred_at < s.effective_from
+                            OR (s.effective_to IS NOT NULL AND e.occurred_at >= s.effective_to)
+                        ))
+                    )
                     AND affected.id IS NOT NULL
                 UNION ALL
                 SELECT affected.id, NULL, r.created_at, NULL, r.id, NULL, NULL, NULL

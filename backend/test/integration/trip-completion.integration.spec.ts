@@ -533,6 +533,106 @@ it("includes old roster entries and out-of-list boardings and refuses equal but 
     expect((await state(id)).checks).toEqual([]);
 });
 
+it.each(["passenger", "stop"] as const)(
+    "blocks completion when a saved alighting is at the end of its %s version",
+    async (reference) => {
+        const { id, trip, passengers, action, input } = await open();
+        const board = action(0, "BOARD");
+        await movement(id, board).expect(200);
+        const stopId = trip.stops[1]!.id;
+        const alight = {
+            ...action(0, "ALIGHT"),
+            ...(reference === "stop" ? { tripStopId: stopId } : {}),
+        };
+        await movement(id, alight).expect(200);
+        const boardAt = new Date(board.occurredAt);
+        const alightAt = new Date(alight.occurredAt);
+        const justAfter = new Date(alightAt.getTime() + 1);
+        const passengerId = passengers[0]!.id;
+        let currentPassengerId = passengerId;
+
+        // An observation at the start and before the end is valid even when
+        // the referenced version is no longer the current one.
+        if (reference === "passenger") {
+            await prisma.tripPassenger.update({
+                where: { id: passengerId },
+                data: { effectiveFrom: boardAt, effectiveTo: justAfter },
+            });
+        } else {
+            await prisma.tripStop.update({
+                where: { id: stopId },
+                data: { effectiveFrom: alightAt, effectiveTo: justAfter },
+            });
+        }
+        expect((await read(id)).summary.readyForVehicleCheck).toBe(true);
+
+        // Model a stored observation whose reference expired at its timestamp.
+        if (reference === "passenger") {
+            const old = await prisma.tripPassenger.update({
+                where: { id: passengerId },
+                data: { effectiveTo: alightAt },
+            });
+            const current = await prisma.tripPassenger.create({
+                data: {
+                    schoolId: old.schoolId,
+                    tripId: id,
+                    studentId: old.studentId,
+                    previousPassengerId: old.id,
+                    versionNo: 2,
+                    registrationDayId: old.registrationDayId,
+                    tripStopId: old.tripStopId,
+                    disposition: "EXPECTED",
+                    effectiveFrom: alightAt,
+                },
+            });
+            currentPassengerId = current.id;
+        } else {
+            await prisma.tripStop.update({
+                where: { id: stopId },
+                data: { effectiveFrom: boardAt, effectiveTo: alightAt },
+            });
+        }
+
+        const before = await state(id);
+        const view = await read(id);
+        const response = await complete(id, {
+            ...input,
+            expectedDataVersion: view.trip.dataVersion,
+        });
+        expect({
+            status: response.status,
+            code: response.body.code,
+            ready: view.summary.readyForVehicleCheck,
+            pupil: view.students[0].attendanceStatus,
+        }).toEqual({
+            status: 409,
+            code: "TRIP_RECONCILIATION_REQUIRED",
+            ready: false,
+            pupil: "REVIEW_REQUIRED",
+        });
+        const moves = [
+            { kind: "BOARD", occurredAt: board.occurredAt },
+            { kind: "ALIGHT", occurredAt: alight.occurredAt },
+        ];
+        expect(view.students[0]).toMatchObject({
+            tripPassengerId: null,
+            blockingCode: "TRIP_RECONCILIATION_REQUIRED",
+            movements: moves,
+        });
+        expect((await manifest(id)).passengers[0]).toMatchObject({
+            id: currentPassengerId,
+            attendanceStatus: "REVIEW_REQUIRED",
+            attendance: moves,
+        });
+        const next = await movement(id, {
+            ...action(0, "ALIGHT"),
+            tripPassengerId: currentPassengerId,
+        }).expect(409);
+        expect(next.body.code).toBe("ATTENDANCE_TRANSITION_INVALID");
+        expect(await state(id)).toEqual(before);
+    },
+);
+
 it("withholds conflicting passenger references and blocks both affected students", async () => {
     const { id, passengers, action, input } = await open(2);
     const board = (await movement(id, action(0, "BOARD")).expect(200)).body;
