@@ -1,6 +1,18 @@
 import type { Database } from "../../../config/database";
-import { AuthorizationError } from "../../../errors/http-errors";
-import { requireSchoolRoles, type Principal } from "../../../http/principal";
+import {
+    AuthorizationError,
+    ValidationError,
+} from "../../../errors/http-errors";
+import {
+    requireSchoolRoles,
+    type Principal,
+    type SchoolPrincipal,
+} from "../../../http/principal";
+import {
+    requireLinkedAccount,
+    readAuthenticationAccountById,
+} from "../../system/accounts";
+import { readSchool } from "../../system/schools";
 import { driverTripRepository as repository } from "./driver-trip.repository";
 
 export async function driverProfile(db: Database, actor: Principal) {
@@ -32,4 +44,49 @@ export async function authorizeTripDriver(
         );
     }
     return profile;
+}
+
+export async function requireActiveDriver(
+    db: Database,
+    actor: SchoolPrincipal,
+) {
+    try {
+        const account = await requireLinkedAccount(
+            db,
+            actor.schoolId,
+            actor.accountId,
+            "DRIVER",
+        );
+        const school = await readSchool(actor.schoolId, db, true);
+        if (
+            account.status !== "ACTIVE" ||
+            !school ||
+            school.deletedAt ||
+            school.status !== "ACTIVE"
+        ) {
+            throw new AuthorizationError();
+        }
+    } catch (error) {
+        if (error instanceof ValidationError) {
+            throw new AuthorizationError();
+        }
+        throw error;
+    }
+}
+
+export async function requireTripReader(db: Database, actor: SchoolPrincipal) {
+    const account = await readAuthenticationAccountById(actor.accountId, db);
+    const school = await readSchool(actor.schoolId, db);
+    if (
+        !account ||
+        account.deletedAt ||
+        account.status !== "ACTIVE" ||
+        account.schoolId !== actor.schoolId ||
+        account.role !== actor.role ||
+        !school ||
+        school.deletedAt ||
+        school.status !== "ACTIVE"
+    ) {
+        throw new AuthorizationError();
+    }
 }
