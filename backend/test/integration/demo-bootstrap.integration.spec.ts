@@ -5,7 +5,7 @@ import type { Express } from "express";
 import prisma from "../../src/config/prisma";
 import redisClient from "../../src/config/redis";
 import { resetAndSeed, TEST_PASSWORD } from "./fixtures";
-import { loadApp } from "./helpers/login";
+import { loadApp, loginAs } from "./helpers/login";
 const { seedDemo } = require("../../prisma/seed-demo.cjs");
 let app: Express;
 beforeAll(async () => {
@@ -93,6 +93,19 @@ it("seeds registration, access and trip scenarios and preserves edits on repeat"
     const closed = before.find((t) => t.status === "COMPLETED")!;
     expect(closed.TripPassengerByTripId).toHaveLength(2);
     expect(closed.closedReconciliationId).toBeTruthy();
+    const admin = await loginAs(app, environment.DEMO_ADMIN_EMAIL);
+    const saved = await request(app)
+        .get("/api/bus-trips/" + closed.id + "/reconciliation")
+        .set("Cookie", admin)
+        .expect(200);
+    expect(saved.body).toMatchObject({
+        trip: { id: closed.id, status: "COMPLETED", dataVersion: 2 },
+        reconciliation: {
+            id: closed.closedReconciliationId,
+            evaluatedDataVersion: 2,
+            reconciledCount: 2,
+        },
+    });
     for (const passenger of closed.TripPassengerByTripId) {
         const events = await prisma.attendanceEvent.findMany({
             where: { tripPassengerId: passenger.id },
