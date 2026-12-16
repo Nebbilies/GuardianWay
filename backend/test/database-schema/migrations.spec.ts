@@ -96,7 +96,7 @@ describe("independent migration history", () => {
                 );
             }
             const { seed } = await import("./fixtures/sql-seed.cjs");
-            await seed(second.toString());
+            await seed(second.toString(), { legacyPushEndpoints: true });
             const before = await other.query(
                 "SELECT id, planned_passenger_id FROM trip_passenger ORDER BY id",
             );
@@ -152,6 +152,38 @@ describe("independent migration history", () => {
                     )
                 ).rows,
             ).toEqual(before.rows);
+            const endpoints = await other.query(
+                "SELECT id, token_protected, effective_from, effective_to FROM push_endpoint ORDER BY id",
+            );
+            for (const migration of [
+                "20261216000000_push_token_ownership",
+                "20261217000000_push_installation_version",
+            ]) {
+                await other.query(
+                    readFileSync(
+                        path.join(
+                            "prisma/migrations",
+                            migration,
+                            "migration.sql",
+                        ),
+                        "utf8",
+                    ),
+                );
+            }
+            expect(
+                (
+                    await other.query(
+                        "SELECT installation_version FROM push_endpoint",
+                    )
+                ).rows,
+            ).toEqual([{ installation_version: 0 }]);
+            expect(
+                (
+                    await other.query(
+                        "SELECT id, token_protected, effective_from, effective_to FROM push_endpoint ORDER BY id",
+                    )
+                ).rows,
+            ).toEqual(endpoints.rows);
             expect(await catalog(other)).toEqual(await catalog(db));
         } finally {
             await other.end();

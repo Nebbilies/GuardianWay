@@ -142,6 +142,26 @@ export const notificationRepository = {
     lockToken(db: Database, fingerprint: string) {
         return db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${fingerprint}, 0))`;
     },
+    lockInstallation(db: Database, deviceKey: string) {
+        return db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${deviceKey}, 1))`;
+    },
+    latestInstallation(db: Database, deviceKey: string) {
+        return db.pushEndpoint.findFirst({
+            where: { provider: "EXPO", deviceKey },
+            orderBy: { installationVersion: "desc" },
+        });
+    },
+    installationEndpoints(db: Database, deviceKey: string) {
+        return db.pushEndpoint.findMany({
+            where: { provider: "EXPO", deviceKey, effectiveTo: null },
+        });
+    },
+    versionEndpoint(db: Database, id: string, installationVersion: number) {
+        return db.pushEndpoint.update({
+            where: { id },
+            data: { installationVersion },
+        });
+    },
     tokenEndpoints(db: Database, fingerprint: string) {
         return db.pushEndpoint.findMany({
             where: {

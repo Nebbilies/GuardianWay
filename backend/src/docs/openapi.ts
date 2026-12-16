@@ -636,7 +636,7 @@ export function buildOpenApi() {
         {
             body: pushEndpointBody,
             status: 201,
-            note: "Requires configured token encryption. An unchanged device/token returns the existing endpoint ID and registration time. Registering the same Expo token under another account retires the former owner's endpoint. Device tokens are encrypted at rest and never returned.",
+            note: "Requires configured token encryption, a stable installation deviceKey and a persisted installationVersion. Increment the version for each new registration intent, including account switches or token changes; retries reuse the same body. An unchanged device/token retains its endpoint ID and registration time. Older versions, changed inputs at the same version, or a different deviceKey for an already claimed token return PUSH_INSTALLATION_STALE (409); discard stale work. A newer version retires the installation's former endpoints across accounts and schools. Device tokens are encrypted at rest and never returned.",
         },
     );
     notifications(

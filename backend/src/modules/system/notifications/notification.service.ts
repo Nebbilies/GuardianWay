@@ -9,6 +9,7 @@ import { transaction, type Database } from "../../../config/database";
 import { requireSchoolRoles, type Principal } from "../../../http/principal";
 import {
     AuthorizationError,
+    ConflictError,
     NotFoundError,
     ServiceUnavailableError,
 } from "../../../errors/http-errors";
@@ -35,6 +36,7 @@ export const inboxRow = z.object({
 export const pushEndpointBody = z
     .object({
         deviceKey: z.string().trim().min(1).max(200),
+        installationVersion: z.number().int().min(1).max(2147483647),
         token: z
             .string()
             .regex(/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/)
@@ -197,6 +199,7 @@ export const notificationService = {
                 .digest("hex"),
             tokenProtected = protect(data.token);
         return transaction(async (db) => {
+            await repository.lockInstallation(db, data.deviceKey);
             await repository.lockToken(db, tokenFingerprint);
             await repository.lockAccount(db, scoped.accountId);
             if (
@@ -210,7 +213,6 @@ export const notificationService = {
             ) {
                 throw new AuthorizationError();
             }
-            const at = new Date();
             const matches = (
                 await repository.tokenEndpoints(db, tokenFingerprint)
             ).filter(
@@ -224,14 +226,60 @@ export const notificationService = {
                     row.accountId === scoped.accountId &&
                     row.deviceKey === data.deviceKey,
             );
+            // Keep the installation's high-water mark even after revocation or token rotation.
+            const latest = await repository.latestInstallation(
+                db,
+                data.deviceKey,
+            );
+            if (
+                (latest &&
+                    (data.installationVersion < latest.installationVersion ||
+                        (data.installationVersion ===
+                            latest.installationVersion &&
+                            existing?.id !== latest.id))) ||
+                matches.some(
+                    (row) =>
+                        row.installationVersion > 0 &&
+                        row.deviceKey !== data.deviceKey,
+                )
+            ) {
+                throw new ConflictError(
+                    "Push installation changed; discard this registration",
+                    "PUSH_INSTALLATION_STALE",
+                );
+            }
+            const endpoints = [
+                ...matches,
+                ...(await repository.installationEndpoints(db, data.deviceKey)),
+            ];
+            const at = new Date(
+                Math.max(
+                    Date.now(),
+                    ...endpoints.map((row) => row.effectiveFrom.getTime() + 1),
+                ),
+            );
+            if (!existing) {
+                await repository.closeEndpoints(
+                    db,
+                    scoped.schoolId,
+                    scoped.accountId,
+                    data.deviceKey,
+                    at,
+                );
+            }
             await repository.retireEndpoints(
                 db,
-                matches
+                endpoints
                     .filter((row) => row.id !== existing?.id)
                     .map((row) => row.id),
                 at,
             );
             if (existing) {
+                await repository.versionEndpoint(
+                    db,
+                    existing.id,
+                    data.installationVersion,
+                );
                 if (!existing.tokenFingerprint) {
                     await repository.fingerprintEndpoint(
                         db,
@@ -241,17 +289,11 @@ export const notificationService = {
                 }
                 return { id: existing.id };
             }
-            await repository.closeEndpoints(
-                db,
-                scoped.schoolId,
-                scoped.accountId,
-                data.deviceKey,
-                at,
-            );
             const row = await repository.createEndpoint(db, {
                 schoolId: scoped.schoolId,
                 accountId: scoped.accountId,
                 deviceKey: data.deviceKey,
+                installationVersion: data.installationVersion,
                 provider: "EXPO",
                 tokenProtected,
                 tokenFingerprint,

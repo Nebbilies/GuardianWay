@@ -54,10 +54,14 @@ const submit = (tripId?: string) =>
         parent,
     );
 const token = "ExpoPushToken[review-test]";
-const register = (cookies = parent, deviceToken = token) =>
+const register = (
+    cookies = parent,
+    deviceToken = token,
+    installationVersion = 1,
+) =>
     post(
         "/api/notifications/push-endpoints",
-        { deviceKey: "phone", token: deviceToken },
+        { deviceKey: "phone", token: deviceToken, installationVersion },
         cookies,
     );
 const provider = (): PushTransport => ({
@@ -256,7 +260,7 @@ it("reuses the original endpoint for the same token and excludes genuinely new d
     // Exercise the upgrade path for tokens encrypted before fingerprints were introduced.
     await prisma.pushEndpoint.update({
         where: { id: endpointId },
-        data: { tokenFingerprint: null },
+        data: { tokenFingerprint: null, installationVersion: 0 },
     });
     expect((await register().expect(201)).body.id).toBe(endpointId);
     expect(
@@ -272,6 +276,7 @@ it("reuses the original endpoint for the same token and excludes genuinely new d
     const replacement = await register(
         parent,
         "ExpoPushToken[changed-token]",
+        2,
     ).expect(201);
     expect(replacement.body.id).not.toBe(endpointId);
     expect(
@@ -292,7 +297,7 @@ it("reuses the original endpoint for the same token and excludes genuinely new d
 
 it("transfers a reused push token to the new account without transferring the inbox", async () => {
     const { endpointId } = await queuedPush();
-    const next = await register(foreign).expect(201);
+    const next = await register(foreign, token, 2).expect(201);
     expect(next.body.id).not.toBe(endpointId);
     expect(
         (
@@ -312,6 +317,104 @@ it("transfers a reused push token to the new account without transferring the in
                 .expect(200)
         ).body.data,
     ).toEqual([]);
+});
+
+it("rejects an older installation registration that reaches the lock after an account handoff", async () => {
+    const { endpointId } = await queuedPush();
+    let release!: () => void;
+    let reached!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+        reached = resolve;
+    });
+    const lock = repository.lockInstallation;
+    vi.spyOn(repository, "lockInstallation").mockImplementationOnce(
+        async (...args) => {
+            reached();
+            await blocked;
+            return lock(...args);
+        },
+    );
+    const stale = register().then((response) => response);
+    await entered;
+    let successorId: string;
+    try {
+        const successor = await register(foreign, token, 2).expect(201);
+        successorId = successor.body.id;
+    } finally {
+        release();
+    }
+    const rejected = await stale;
+    expect([rejected.status, rejected.body.code]).toEqual([
+        409,
+        "PUSH_INSTALLATION_STALE",
+    ]);
+    expect(
+        await prisma.pushEndpoint.findMany({ where: { effectiveTo: null } }),
+    ).toEqual([
+        expect.objectContaining({
+            id: successorId,
+            accountId: fx.adminB.id,
+            installationVersion: 2,
+        }),
+    ]);
+    expect(
+        (
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: endpointId },
+            })
+        ).revocationReason,
+    ).toBe("OWNERSHIP_TRANSFERRED");
+    const send = provider();
+    await dispatchNotifications(send);
+    expect(send.send).not.toHaveBeenCalled();
+    await request(app)
+        .delete(`/api/notifications/push-endpoints/${successorId}`)
+        .set("Cookie", foreign)
+        .expect(200);
+    await register().expect(409);
+    await register(foreign, token, 2).expect(409);
+    await register(parent, token, 3).expect(201);
+});
+
+it("keeps installation ordering through token rotation and permits only identical version retries", async () => {
+    const original = await register().expect(201);
+    expect((await register(parent, token, 2).expect(201)).body).toEqual(
+        original.body,
+    );
+    await register().expect(409);
+    await register(parent, "ExpoPushToken[other]", 2).expect(409);
+    const rotated = await register(foreign, "ExpoPushToken[other]", 3).expect(
+        201,
+    );
+    await register(parent, token, 2).expect(409);
+    expect(
+        (await register(foreign, "ExpoPushToken[other]", 3).expect(201)).body,
+    ).toEqual(rotated.body);
+    expect(
+        await prisma.pushEndpoint.findMany({ where: { effectiveTo: null } }),
+    ).toEqual([
+        expect.objectContaining({
+            id: rotated.body.id,
+            accountId: fx.adminB.id,
+        }),
+    ]);
+    await post(
+        "/api/notifications/push-endpoints",
+        {
+            deviceKey: "different-installation",
+            token: "ExpoPushToken[other]",
+            installationVersion: 4,
+        },
+        parent,
+    ).expect(409);
+    await post(
+        "/api/notifications/push-endpoints",
+        { deviceKey: "phone", token },
+        parent,
+    ).expect(400);
 });
 
 it("rechecks the recipient send deadline after acquiring the claim lock", async () => {

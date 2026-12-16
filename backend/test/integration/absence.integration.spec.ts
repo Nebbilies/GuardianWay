@@ -44,7 +44,11 @@ it("sends the Expo wire payload and consumes receipts without exposing child dat
     await request(app)
         .post("/api/notifications/push-endpoints")
         .set("Cookie", parent)
-        .send({ deviceKey: "phone", token: "ExpoPushToken[test-token]" })
+        .send({
+            deviceKey: "phone",
+            installationVersion: 1,
+            token: "ExpoPushToken[test-token]",
+        })
         .expect(201);
     await submit().expect(201);
     const fetchMock = vi
@@ -289,7 +293,11 @@ it("encrypts device tokens, retries push failures and confirms provider receipts
     const endpoint = await request(app)
         .post("/api/notifications/push-endpoints")
         .set("Cookie", parent)
-        .send({ deviceKey: "phone", token: "ExpoPushToken[test-token]" })
+        .send({
+            deviceKey: "phone",
+            installationVersion: 1,
+            token: "ExpoPushToken[test-token]",
+        })
         .expect(201);
     expect(endpoint.body).toEqual({ id: expect.any(String) });
     expect(
@@ -350,7 +358,11 @@ it("revokes an unregistered device and does not send to guardians who lost acces
     const endpoint = await request(app)
         .post("/api/notifications/push-endpoints")
         .set("Cookie", parent)
-        .send({ deviceKey: "phone", token: "ExpoPushToken[test-token]" })
+        .send({
+            deviceKey: "phone",
+            installationVersion: 1,
+            token: "ExpoPushToken[test-token]",
+        })
         .expect(201);
     await submit().expect(201);
     const provider: PushTransport = {

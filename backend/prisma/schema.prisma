@@ -1156,6 +1156,7 @@ model PushEndpoint {
   schoolId                 String         @map("school_id") @db.Uuid
   accountId                String         @map("account_id") @db.Uuid
   deviceKey                String         @map("device_key") @db.Text
+  installationVersion      Int            @default(0) @map("installation_version")
   provider                 String         @map("provider") @db.Text
   tokenProtected           String         @map("token_protected") @db.Text
   tokenFingerprint         String?        @map("token_fingerprint") @db.Text
@@ -1169,6 +1170,7 @@ model PushEndpoint {
   PushDeliveryByEndpointId PushDelivery[] @relation("PushDelivery_endpointId")
 
   @@unique([schoolId, id], map: "uq_push_endpoint_school_id_id")
+  @@index([deviceKey, installationVersion(sort: Desc)], map: "ix_push_endpoint_installation_version")
   @@map("push_endpoint")
 }
 
