@@ -412,6 +412,63 @@ it.each([0, 3])(
     },
 );
 
+it.each(["same account", "other school"])(
+    "bootstraps the active legacy endpoint despite retired token history from %s",
+    async (owner) => {
+        const oldToken = "ExpoPushToken[retired-legacy]";
+        const retired = await register(
+            owner === "same account" ? parent : foreign,
+            oldToken,
+        ).expect(201);
+        const active = await register(parent, token, 2).expect(201);
+        // Both additive migrations preserve historical rows with version zero
+        // and no installation secret or token fingerprint.
+        await prisma.pushEndpoint.updateMany({
+            data: {
+                installationVersion: 0,
+                installationSecretHash: null,
+                tokenFingerprint: null,
+            },
+        });
+        const history = await prisma.pushEndpoint.findUniqueOrThrow({
+            where: { id: retired.body.id },
+        });
+        const original = await prisma.pushEndpoint.findUniqueOrThrow({
+            where: { id: active.body.id },
+        });
+        await register(foreign, token).expect(409);
+        await register(parent, oldToken).expect(409);
+        await post(
+            "/api/notifications/push-endpoints",
+            {
+                deviceKey: "different-installation",
+                token,
+                installationVersion: 1,
+                installationSecret,
+            },
+            parent,
+        ).expect(409);
+        expect((await register().expect(201)).body.id).toBe(active.body.id);
+        expect(
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: active.body.id },
+            }),
+        ).toMatchObject({
+            effectiveFrom: original.effectiveFrom,
+            installationVersion: 1,
+            installationSecretHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+        expect(
+            await prisma.pushEndpoint.findUniqueOrThrow({
+                where: { id: retired.body.id },
+            }),
+        ).toEqual(history);
+        await register(foreign, "ExpoPushToken[after-bootstrap]", 2).expect(
+            201,
+        );
+    },
+);
+
 it("requires an installation secret and retains it through revocation and rotation", async () => {
     await post(
         "/api/notifications/push-endpoints",

@@ -148,7 +148,14 @@ export const notificationRepository = {
     latestInstallation(db: Database, deviceKey: string) {
         return db.pushEndpoint.findFirst({
             where: { provider: "EXPO", deviceKey },
-            orderBy: { installationVersion: "desc" },
+            // Migrated legacy history shares version zero. Its active endpoint
+            // supplies bootstrap proof, ahead of retired rows with older tokens.
+            orderBy: [
+                { installationVersion: "desc" },
+                { effectiveTo: { sort: "desc", nulls: "first" } },
+                { effectiveFrom: "desc" },
+                { id: "desc" },
+            ],
         });
     },
     installationEndpoints(db: Database, deviceKey: string) {
