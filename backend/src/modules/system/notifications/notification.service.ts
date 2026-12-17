@@ -36,6 +36,7 @@ export const inboxRow = z.object({
 export const pushEndpointBody = z
     .object({
         deviceKey: z.string().trim().min(1).max(200),
+        installationSecret: z.string().regex(/^[0-9a-f]{64}$/),
         installationVersion: z.number().int().min(1).max(2147483647),
         token: z
             .string()
@@ -197,6 +198,9 @@ export const notificationService = {
             tokenFingerprint = createHash("sha256")
                 .update(data.token)
                 .digest("hex"),
+            installationSecretHash = createHash("sha256")
+                .update(data.installationSecret)
+                .digest("hex"),
             tokenProtected = protect(data.token);
         return transaction(async (db) => {
             await repository.lockInstallation(db, data.deviceKey);
@@ -231,16 +235,19 @@ export const notificationService = {
                 db,
                 data.deviceKey,
             );
+            const installationEndpoints =
+                await repository.installationEndpoints(db, data.deviceKey);
+            // A public installation identifier is not authority to rotate or transfer it.
+            // Bootstrap older installations only with the original owner's key and token.
             if (
-                (latest &&
-                    (data.installationVersion < latest.installationVersion ||
-                        (data.installationVersion ===
-                            latest.installationVersion &&
-                            existing?.id !== latest.id))) ||
-                matches.some(
+                [...(latest ? [latest] : []), ...installationEndpoints].some(
                     (row) =>
-                        row.installationVersion > 0 &&
-                        row.deviceKey !== data.deviceKey,
+                        row.installationSecretHash
+                            ? row.installationSecretHash !==
+                              installationSecretHash
+                            : row.schoolId !== scoped.schoolId ||
+                              row.accountId !== scoped.accountId ||
+                              unprotectToken(row.tokenProtected) !== data.token,
                 )
             ) {
                 throw new ConflictError(
@@ -248,10 +255,20 @@ export const notificationService = {
                     "PUSH_INSTALLATION_STALE",
                 );
             }
-            const endpoints = [
-                ...matches,
-                ...(await repository.installationEndpoints(db, data.deviceKey)),
-            ];
+            if (
+                (latest &&
+                    (data.installationVersion < latest.installationVersion ||
+                        (data.installationVersion ===
+                            latest.installationVersion &&
+                            existing?.id !== latest.id))) ||
+                matches.some((row) => row.deviceKey !== data.deviceKey)
+            ) {
+                throw new ConflictError(
+                    "Push installation changed; discard this registration",
+                    "PUSH_INSTALLATION_STALE",
+                );
+            }
+            const endpoints = [...matches, ...installationEndpoints];
             const at = new Date(
                 Math.max(
                     Date.now(),
@@ -279,6 +296,7 @@ export const notificationService = {
                     db,
                     existing.id,
                     data.installationVersion,
+                    installationSecretHash,
                 );
                 if (!existing.tokenFingerprint) {
                     await repository.fingerprintEndpoint(
@@ -294,6 +312,7 @@ export const notificationService = {
                 accountId: scoped.accountId,
                 deviceKey: data.deviceKey,
                 installationVersion: data.installationVersion,
+                installationSecretHash,
                 provider: "EXPO",
                 tokenProtected,
                 tokenFingerprint,

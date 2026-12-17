@@ -156,10 +156,15 @@ export const notificationRepository = {
             where: { provider: "EXPO", deviceKey, effectiveTo: null },
         });
     },
-    versionEndpoint(db: Database, id: string, installationVersion: number) {
+    versionEndpoint(
+        db: Database,
+        id: string,
+        installationVersion: number,
+        installationSecretHash: string,
+    ) {
         return db.pushEndpoint.update({
             where: { id },
-            data: { installationVersion },
+            data: { installationVersion, installationSecretHash },
         });
     },
     tokenEndpoints(db: Database, fingerprint: string) {
@@ -207,16 +212,19 @@ export const notificationRepository = {
     ) {
         return db.pushEndpoint.create({ data });
     },
-    revokeEndpoint(
+    async revokeEndpoint(
         db: Database,
         schoolId: string,
         accountId: string,
         id: string,
     ) {
-        return db.pushEndpoint.updateMany({
-            where: { id, schoolId, accountId, effectiveTo: null },
-            data: { effectiveTo: new Date(), revocationReason: "USER_REVOKED" },
-        });
+        const count = await db.$executeRaw`
+            UPDATE push_endpoint
+            SET effective_to = GREATEST(clock_timestamp(), effective_from + interval '1 millisecond'),
+                revocation_reason = 'USER_REVOKED', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ${id}::uuid AND school_id = ${schoolId}::uuid
+                AND account_id = ${accountId}::uuid AND effective_to IS NULL`;
+        return { count };
     },
     // The recipient and endpoint rows form a durable outbox: candidates survive process restarts.
     jobs(db: Database) {
@@ -321,9 +329,12 @@ export const notificationRepository = {
     updateDelivery(
         db: Database,
         id: string,
-        data: Prisma.PushDeliveryUpdateInput,
+        data: Prisma.PushDeliveryUpdateManyMutationInput,
     ) {
-        return db.pushDelivery.update({ where: { id }, data });
+        return db.pushDelivery.updateMany({
+            where: { id, status: "SENDING" },
+            data,
+        });
     },
     updateReceipt(
         db: Database,
@@ -363,13 +374,12 @@ export const notificationRepository = {
             take: 50,
         });
     },
-    invalidateEndpoint(db: Database, id: string) {
-        return db.pushEndpoint.updateMany({
-            where: { id, effectiveTo: null },
-            data: {
-                effectiveTo: new Date(),
-                revocationReason: "DEVICE_NOT_REGISTERED",
-            },
-        });
+    async invalidateEndpoint(db: Database, id: string) {
+        const count = await db.$executeRaw`
+            UPDATE push_endpoint
+            SET effective_to = GREATEST(clock_timestamp(), effective_from + interval '1 millisecond'),
+                revocation_reason = 'DEVICE_NOT_REGISTERED', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ${id}::uuid AND effective_to IS NULL`;
+        return { count };
     },
 };

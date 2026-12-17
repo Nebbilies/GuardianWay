@@ -68,23 +68,27 @@ export async function dispatchNotifications(
             );
             const error = ticket.details?.error;
             await transaction(async (db) => {
-                await repository.updateDelivery(db, claimed.delivery.id, {
-                    status:
-                        ticket.status === "ok" && ticket.id
-                            ? "ACCEPTED"
-                            : error === "DeviceNotRegistered" ||
-                                claimed.delivery.attemptNo >= 5
-                              ? "FAILED"
-                              : "RETRY",
-                    providerMessageId: ticket.id,
-                    respondedAt: new Date(),
-                    errorCode:
-                        error ??
-                        (ticket.status === "error"
-                            ? "PROVIDER_REJECTED"
-                            : null),
-                });
-                if (error === "DeviceNotRegistered") {
+                const updated = await repository.updateDelivery(
+                    db,
+                    claimed.delivery.id,
+                    {
+                        status:
+                            ticket.status === "ok" && ticket.id
+                                ? "ACCEPTED"
+                                : error === "DeviceNotRegistered" ||
+                                    claimed.delivery.attemptNo >= 5
+                                  ? "FAILED"
+                                  : "RETRY",
+                        providerMessageId: ticket.id,
+                        respondedAt: new Date(),
+                        errorCode:
+                            error ??
+                            (ticket.status === "error"
+                                ? "PROVIDER_REJECTED"
+                                : null),
+                    },
+                );
+                if (updated.count === 1 && error === "DeviceNotRegistered") {
                     await repository.invalidateEndpoint(
                         db,
                         claimed.endpoint.id,

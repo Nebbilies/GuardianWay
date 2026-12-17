@@ -47,6 +47,7 @@ it("sends the Expo wire payload and consumes receipts without exposing child dat
         .send({
             deviceKey: "phone",
             installationVersion: 1,
+            installationSecret: "34".repeat(32),
             token: "ExpoPushToken[test-token]",
         })
         .expect(201);
@@ -296,6 +297,7 @@ it("encrypts device tokens, retries push failures and confirms provider receipts
         .send({
             deviceKey: "phone",
             installationVersion: 1,
+            installationSecret: "34".repeat(32),
             token: "ExpoPushToken[test-token]",
         })
         .expect(201);
@@ -361,6 +363,7 @@ it("revokes an unregistered device and does not send to guardians who lost acces
         .send({
             deviceKey: "phone",
             installationVersion: 1,
+            installationSecret: "34".repeat(32),
             token: "ExpoPushToken[test-token]",
         })
         .expect(201);
