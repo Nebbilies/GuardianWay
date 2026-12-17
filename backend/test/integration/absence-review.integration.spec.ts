@@ -6,7 +6,7 @@ import redis from "../../src/config/redis";
 import { transaction } from "../../src/config/database";
 import { resetAndSeed, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
-import { buildDriverTrip } from "./helpers/driver-trip";
+import { buildDriverTrip, replacementDriver } from "./helpers/driver-trip";
 import { latch } from "./helpers/trip-race";
 import { notificationRepository as repository } from "../../src/modules/system/notifications/notification.repository";
 import {
@@ -163,6 +163,72 @@ it("recovers a lost absence response after cancellation and requires an explicit
             orderBy: { id: "asc" },
         }),
     ).toEqual(history);
+});
+
+it("reports an absence only against the current prepared route after reassignment", async () => {
+    const c = await buildDriverTrip(app, fx, admin, parent, {
+        siblingRoute: true,
+    });
+    const demand = c.demands[0]!;
+    const route = c.plan.routes[1]!;
+    const point = route.stops.find((stop) => stop.stopId === fx.stopA.id)!;
+    await request(app)
+        .put(`${c.assignmentPath}/${demand.dayId}`)
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: demand.assignmentId,
+            target: { routeId: route.id, plannedStopId: point.id },
+        })
+        .expect(200);
+
+    const originalTripId: string = c.trip.id;
+    const originalRoster = () =>
+        prisma.tripPassenger.findMany({ where: { tripId: originalTripId } });
+    const original = await originalRoster();
+    expect(original).toMatchObject([
+        { plannedPassengerId: demand.assignmentId, disposition: "EXPECTED" },
+    ]);
+    for (const tripId of [undefined, originalTripId]) {
+        expect((await submit(tripId).expect(409)).body.code).toBe(
+            "ABSENCE_TRIP_NOT_FOUND",
+        );
+    }
+    expect(await prisma.absenceRequest.count()).toBe(0);
+    expect(await originalRoster()).toEqual(original);
+
+    const replacement = await replacementDriver(app, fx.schoolA.id);
+    const schedule = await post("/api/recurring-schedules", {
+        routeId: route.id,
+        effectiveFrom: "2026-09-01",
+        effectiveTo: "2026-12-31",
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        plannedStartTime: "06:45",
+        defaultVehicleId: route.vehicleId,
+        defaultDriverId: replacement.profile.id,
+    }).expect(201);
+    await post(
+        `/api/recurring-schedules/${schedule.body.id}/activate`,
+        {},
+    ).expect(200);
+    const trip = await post("/api/bus-trips", {
+        scheduleId: schedule.body.id,
+        serviceDate: "2026-09-08",
+    }).expect(201);
+
+    const absence = await submit().expect(201);
+    expect(absence.body).toMatchObject({
+        tripId: trip.body.id,
+        status: "APPLIED",
+    });
+    const manifest = await request(app)
+        .get(`/api/bus-trips/${trip.body.id}/passengers`)
+        .set("Cookie", replacement.cookies)
+        .expect(200);
+    expect(manifest.body.passengers).toMatchObject([
+        { student: { id: demand.studentId }, disposition: "ABSENT_APPROVED" },
+    ]);
+    expect(await prisma.absenceRequest.count()).toBe(1);
+    expect(await originalRoster()).toEqual(original);
 });
 
 it("retimes and explicitly reconciles dispatch changes while retaining the absence decision", async () => {

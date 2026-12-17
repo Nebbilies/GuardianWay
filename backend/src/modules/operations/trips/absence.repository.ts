@@ -20,6 +20,11 @@ export const absenceRepository = {
                     direction,
                     status: { not: "CANCELLED" },
                 },
+                // A prepared roster can outlive its allocation until dispatch regenerates it.
+                OR: [
+                    { tripIdRef: { status: { not: "PLANNED" } } },
+                    { plannedPassengerIdRef: { is: { endedAt: null } } },
+                ],
             },
         });
     },
