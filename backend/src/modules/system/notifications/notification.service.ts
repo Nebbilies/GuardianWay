@@ -324,6 +324,16 @@ export const notificationService = {
     async revoke(actor: Principal, id: string) {
         const scoped = requireSchoolRoles(actor, roles);
         return transaction(async (db) => {
+            const endpoint = await repository.ownedEndpoint(
+                db,
+                scoped.schoolId,
+                scoped.accountId,
+                id,
+            );
+            if (!endpoint) {
+                throw new NotFoundError("Push endpoint not found");
+            }
+            await repository.lockInstallation(db, endpoint.deviceKey);
             if (
                 (
                     await repository.account(

@@ -62,10 +62,31 @@ export async function dispatchNotifications(
         if (!claimed) {
             continue;
         }
-        try {
-            const ticket = await provider.send(
-                unprotectToken(claimed.endpoint.tokenProtected),
+        const sending = await transaction(async (db) => {
+            await repository.lockInstallation(db, claimed.endpoint.deviceKey);
+            const endpoint = await repository.sendingEndpoint(
+                db,
+                claimed.delivery,
             );
+            if (!endpoint) {
+                return null;
+            }
+            // Start the provider request while revoke and handoff are excluded.
+            // Await its result after releasing the lock; observe failures immediately.
+            return {
+                response: provider
+                    .send(unprotectToken(endpoint.tokenProtected))
+                    .catch(() => null),
+            };
+        });
+        if (!sending) {
+            continue;
+        }
+        try {
+            const ticket = await sending.response;
+            if (!ticket) {
+                throw new Error("PUSH_PROVIDER_UNAVAILABLE");
+            }
             const error = ticket.details?.error;
             await transaction(async (db) => {
                 const updated = await repository.updateDelivery(

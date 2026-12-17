@@ -212,6 +212,16 @@ export const notificationRepository = {
     ) {
         return db.pushEndpoint.create({ data });
     },
+    ownedEndpoint(
+        db: Database,
+        schoolId: string,
+        accountId: string,
+        id: string,
+    ) {
+        return db.pushEndpoint.findFirst({
+            where: { id, schoolId, accountId, provider: "EXPO" },
+        });
+    },
     async revokeEndpoint(
         db: Database,
         schoolId: string,
@@ -325,6 +335,37 @@ export const notificationRepository = {
             endpoint,
             notification: recipient.notificationIdRef,
         };
+    },
+    async sendingEndpoint(
+        db: Database,
+        delivery: {
+            id: string;
+            recipientId: string;
+            endpointId: string;
+            attemptNo: number;
+        },
+    ) {
+        await db.$queryRaw`
+            SELECT d.id FROM push_delivery d
+            JOIN notification_recipient r ON r.id = d.recipient_id
+            WHERE d.id = ${delivery.id}::uuid FOR UPDATE OF r, d`;
+        return db.pushEndpoint.findFirst({
+            where: {
+                id: delivery.endpointId,
+                effectiveTo: null,
+                PushDeliveryByEndpointId: {
+                    some: {
+                        id: delivery.id,
+                        status: "SENDING",
+                        attemptedAt: { gt: new Date(Date.now() - 60000) },
+                    },
+                    none: {
+                        recipientId: delivery.recipientId,
+                        attemptNo: { gt: delivery.attemptNo },
+                    },
+                },
+            },
+        });
     },
     updateDelivery(
         db: Database,

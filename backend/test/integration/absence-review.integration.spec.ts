@@ -7,6 +7,7 @@ import { transaction } from "../../src/config/database";
 import { resetAndSeed, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
 import { buildDriverTrip } from "./helpers/driver-trip";
+import { latch } from "./helpers/trip-race";
 import { notificationRepository as repository } from "../../src/modules/system/notifications/notification.repository";
 import {
     dispatchNotifications,
@@ -717,6 +718,103 @@ it("does not overwrite a terminal receipt or invalidate an endpoint from a stale
         ).effectiveTo,
     ).toBeNull();
 });
+
+it.each(["revoke", "handoff", "expire"])(
+    "does not start a claimed send after %s wins the installation lock",
+    async (action) => {
+        const { endpointId } = await queuedPush();
+        const paused = latch("worker before send lock");
+        const resume = latch("resume send check");
+        const lock = repository.lockInstallation;
+        vi.spyOn(repository, "lockInstallation").mockImplementationOnce(
+            async (...args) => {
+                paused.release();
+                await resume.wait();
+                return lock(...args);
+            },
+        );
+        const transport = provider();
+        const running = dispatchNotifications(transport);
+        try {
+            await paused.wait(running);
+            if (action === "revoke") {
+                await request(app)
+                    .delete(`/api/notifications/push-endpoints/${endpointId}`)
+                    .set("Cookie", parent)
+                    .expect(200);
+            } else if (action === "handoff") {
+                await register(foreign, token, 2).expect(201);
+            } else {
+                await prisma.pushDelivery.updateMany({
+                    data: { status: "FAILED", errorCode: "CLAIM_EXPIRED" },
+                });
+            }
+        } finally {
+            resume.release();
+            await running;
+        }
+        expect(transport.send).not.toHaveBeenCalled();
+        expect(transport.receipt).not.toHaveBeenCalled();
+        expect(await prisma.pushDelivery.count()).toBe(1);
+    },
+);
+
+it.each(["revoke", "handoff"])(
+    "orders a checked send before a competing %s can succeed",
+    async (action) => {
+        const { endpointId } = await queuedPush();
+        const checked = latch("send ownership checked");
+        const resume = latch("start checked send");
+        const competing = latch("competing installation lock");
+        const lookup = repository.sendingEndpoint;
+        vi.spyOn(repository, "sendingEndpoint").mockImplementationOnce(
+            async (...args) => {
+                const endpoint = await lookup(...args);
+                checked.release();
+                await resume.wait();
+                return endpoint;
+            },
+        );
+        const lock = repository.lockInstallation;
+        let locks = 0;
+        vi.spyOn(repository, "lockInstallation").mockImplementation(
+            async (...args) => {
+                if (++locks === 2) {
+                    competing.release();
+                }
+                return lock(...args);
+            },
+        );
+        const order: string[] = [];
+        const transport = provider();
+        vi.mocked(transport.send).mockImplementation(async () => {
+            order.push("send");
+            return { status: "ok", id: "ticket" };
+        });
+        const running = dispatchNotifications(transport);
+        let change: Promise<unknown> | undefined;
+        try {
+            await checked.wait(running);
+            change = (
+                action === "revoke"
+                    ? request(app)
+                          .delete(
+                              `/api/notifications/push-endpoints/${endpointId}`,
+                          )
+                          .set("Cookie", parent)
+                          .expect(200)
+                    : register(foreign, token, 2).expect(201)
+            ).then(() => {
+                order.push(action);
+            });
+            await competing.wait(running, change);
+        } finally {
+            resume.release();
+            await Promise.all([running, change]);
+        }
+        expect(order).toEqual(["send", action]);
+    },
+);
 
 it.each(["accepted", "unregistered", "unavailable"])(
     "discards a late %s send result after recovery expires the final claim",
