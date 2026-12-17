@@ -45,6 +45,9 @@ export const pushEndpointBody = z
     })
     .strict();
 export const pushEndpointResponse = z.object({ id: z.uuid() });
+export const pushEndpointRevocationBody = pushEndpointBody.pick({
+    installationVersion: true,
+});
 const roles = ["SCHOOL_ADMIN", "PARENT", "DRIVER"] as const;
 
 function key() {
@@ -321,8 +324,9 @@ export const notificationService = {
             return { id: row.id };
         });
     },
-    async revoke(actor: Principal, id: string) {
-        const scoped = requireSchoolRoles(actor, roles);
+    async revoke(actor: Principal, id: string, input: unknown) {
+        const scoped = requireSchoolRoles(actor, roles),
+            data = pushEndpointRevocationBody.parse(input);
         return transaction(async (db) => {
             const endpoint = await repository.ownedEndpoint(
                 db,
@@ -345,15 +349,38 @@ export const notificationService = {
             ) {
                 throw new AuthorizationError();
             }
-            const result = await repository.revokeEndpoint(
+            const latest = await repository.latestInstallation(
+                db,
+                endpoint.deviceKey,
+            );
+            if (
+                !latest ||
+                latest.schoolId !== scoped.schoolId ||
+                latest.accountId !== scoped.accountId
+            ) {
+                throw new NotFoundError("Push endpoint not found");
+            }
+            if (
+                data.installationVersion < latest.installationVersion ||
+                (data.installationVersion === latest.installationVersion &&
+                    latest.revocationReason !== "USER_REVOKED")
+            ) {
+                throw new ConflictError(
+                    "Push installation changed; discard this revocation",
+                    "PUSH_INSTALLATION_STALE",
+                );
+            }
+            if (data.installationVersion === latest.installationVersion) {
+                return { message: "Push endpoint revoked" };
+            }
+            await repository.revokeEndpoint(
                 db,
                 scoped.schoolId,
                 scoped.accountId,
-                id,
+                latest.id,
+                endpoint.deviceKey,
+                data.installationVersion,
             );
-            if (!result.count) {
-                throw new NotFoundError("Push endpoint not found");
-            }
             return { message: "Push endpoint revoked" };
         });
     },

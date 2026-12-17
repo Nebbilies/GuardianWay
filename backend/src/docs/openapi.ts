@@ -107,6 +107,7 @@ import {
     inboxRow,
     pushEndpointBody,
     pushEndpointResponse,
+    pushEndpointRevocationBody,
 } from "../modules/system/notifications";
 import { activationBody, invitationBody } from "../modules/system/accounts";
 import {
@@ -644,6 +645,10 @@ export function buildOpenApi() {
         "/push-endpoints/{id}",
         "Revoke your push device",
         z.object({ message: z.string() }),
+        {
+            body: pushEndpointRevocationBody,
+            note: "Before logout, persist an installationVersion greater than every registration or revocation intent already issued, stop issuing registrations for the old account, and submit that version here. The named endpoint may have been replaced by same-account token rotation; this retires its installation's current endpoints for the caller and preserves the revocation version as a barrier. Identical revocation retries succeed. Registrations at or below that version return PUSH_INSTALLATION_STALE (409). A later deliberate login or account handoff must use a still newer persisted version and the installation secret. An endpoint belonging to a former owner cannot revoke the new owner's installation.",
+        },
     );
     registrations(
         "get",

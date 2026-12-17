@@ -227,13 +227,18 @@ export const notificationRepository = {
         schoolId: string,
         accountId: string,
         id: string,
+        deviceKey: string,
+        installationVersion: number,
     ) {
         const count = await db.$executeRaw`
             UPDATE push_endpoint
-            SET effective_to = GREATEST(clock_timestamp(), effective_from + interval '1 millisecond'),
+            SET effective_to = COALESCE(effective_to,
+                    GREATEST(clock_timestamp(), effective_from + interval '1 millisecond')),
+                installation_version = ${installationVersion},
                 revocation_reason = 'USER_REVOKED', updated_at = CURRENT_TIMESTAMP
-            WHERE id = ${id}::uuid AND school_id = ${schoolId}::uuid
-                AND account_id = ${accountId}::uuid AND effective_to IS NULL`;
+            WHERE school_id = ${schoolId}::uuid AND account_id = ${accountId}::uuid
+                AND provider = 'EXPO' AND device_key = ${deviceKey}
+                AND (id = ${id}::uuid OR effective_to IS NULL)`;
         return { count };
     },
     // The recipient and endpoint rows form a durable outbox: candidates survive process restarts.

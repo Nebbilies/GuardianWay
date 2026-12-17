@@ -348,10 +348,12 @@ it("encrypts device tokens, retries push failures and confirms provider receipts
     await request(app)
         .delete(`/api/notifications/push-endpoints/${endpoint.body.id}`)
         .set("Cookie", foreign)
+        .send({ installationVersion: 2 })
         .expect(404);
     await request(app)
         .delete(`/api/notifications/push-endpoints/${endpoint.body.id}`)
         .set("Cookie", parent)
+        .send({ installationVersion: 2 })
         .expect(200);
 });
 

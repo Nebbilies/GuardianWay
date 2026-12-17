@@ -427,17 +427,18 @@ it("requires an installation secret and retains it through revocation and rotati
     await request(app)
         .delete(`/api/notifications/push-endpoints/${original.body.id}`)
         .set("Cookie", parent)
+        .send({ installationVersion: 2 })
         .expect(200);
     await register(
         foreign,
         "ExpoPushToken[rotated]",
-        2,
+        3,
         "56".repeat(32),
     ).expect(409);
-    const rotated = await register(foreign, "ExpoPushToken[rotated]", 2).expect(
+    const rotated = await register(foreign, "ExpoPushToken[rotated]", 3).expect(
         201,
     );
-    await register(parent, token, 3, "56".repeat(32)).expect(409);
+    await register(parent, token, 4, "56".repeat(32)).expect(409);
     expect(
         await prisma.pushEndpoint.findMany({ where: { effectiveTo: null } }),
     ).toEqual([
@@ -471,12 +472,14 @@ it.each(["revoke", "invalidate"])(
                     `/api/notifications/push-endpoints/${successor.body.id}`,
                 )
                 .set("Cookie", parent)
+                .send({ installationVersion: 3 })
                 .expect(404);
             await request(app)
                 .delete(
                     `/api/notifications/push-endpoints/${successor.body.id}`,
                 )
                 .set("Cookie", foreign)
+                .send({ installationVersion: 3 })
                 .expect(200);
         } else {
             await transaction((db) =>
@@ -552,10 +555,128 @@ it("rejects an older installation registration that reaches the lock after an ac
     await request(app)
         .delete(`/api/notifications/push-endpoints/${successorId}`)
         .set("Cookie", foreign)
+        .send({ installationVersion: 3 })
         .expect(200);
     await register().expect(409);
     await register(foreign, token, 2).expect(409);
+    await register(parent, token, 4).expect(201);
+});
+
+it("fences all older registration intents when revoke wins the installation lock", async () => {
+    const { endpointId } = await queuedPush();
+    const paused = latch("pending rotations before installation lock");
+    const resume = latch("release old registration intents");
+    const lock = repository.lockInstallation;
+    let waiting = 0;
+    vi.spyOn(repository, "lockInstallation").mockImplementation(
+        async (...args) => {
+            if (++waiting <= 2) {
+                if (waiting === 2) {
+                    paused.release();
+                }
+                await resume.wait();
+            }
+            return lock(...args);
+        },
+    );
+    const rotations = Promise.all([
+        register(parent, "ExpoPushToken[pending-two]", 2).then((r) => r),
+        register(parent, "ExpoPushToken[pending-four]", 4).then((r) => r),
+    ]);
+    try {
+        await paused.wait(rotations);
+        await request(app)
+            .delete(`/api/notifications/push-endpoints/${endpointId}`)
+            .set("Cookie", parent)
+            .send({ installationVersion: 5 })
+            .expect(200);
+    } finally {
+        resume.release();
+        await rotations;
+    }
+    for (const rejected of await rotations) {
+        expect([rejected.status, rejected.body.code]).toEqual([
+            409,
+            "PUSH_INSTALLATION_STALE",
+        ]);
+    }
+    expect(await prisma.pushEndpoint.findMany()).toEqual([
+        expect.objectContaining({
+            id: endpointId,
+            installationVersion: 5,
+            revocationReason: "USER_REVOKED",
+            effectiveTo: expect.any(Date),
+        }),
+    ]);
+    const transport = provider();
+    await dispatchNotifications(transport);
+    expect(transport.send).not.toHaveBeenCalled();
+    // A deliberate login/handoff after the revocation uses a new intent.
+    await register(foreign, token, 6).expect(201);
+});
+
+it("revokes the current same-account rotation even when logout names its retired predecessor", async () => {
+    const original = await register().expect(201);
+    const rotated = await register(
+        parent,
+        "ExpoPushToken[rotation-won]",
+        2,
+    ).expect(201);
+    await request(app)
+        .delete(`/api/notifications/push-endpoints/${original.body.id}`)
+        .set("Cookie", parent)
+        .send({ installationVersion: 5 })
+        .expect(200);
+    expect(
+        await prisma.pushEndpoint.count({ where: { effectiveTo: null } }),
+    ).toBe(0);
+    expect(
+        await prisma.pushEndpoint.findUniqueOrThrow({
+            where: { id: rotated.body.id },
+        }),
+    ).toMatchObject({
+        installationVersion: 5,
+        revocationReason: "USER_REVOKED",
+    });
+    await register(parent, "ExpoPushToken[rotation-won]", 4).expect(409);
+    await register(parent, "ExpoPushToken[rotation-won]", 5).expect(409);
+});
+
+it("requires a newer revoke intent, retries it safely, and protects a successor account", async () => {
+    const original = await register().expect(201);
+    const revoke = (installationVersion?: number) =>
+        request(app)
+            .delete(`/api/notifications/push-endpoints/${original.body.id}`)
+            .set("Cookie", parent)
+            .send(
+                installationVersion === undefined
+                    ? {}
+                    : { installationVersion },
+            );
+    await revoke().expect(400);
+    await revoke(0).expect(400);
+    await revoke(1).expect(409);
+    expect(
+        await prisma.pushEndpoint.count({ where: { effectiveTo: null } }),
+    ).toBe(1);
+    await revoke(2).expect(200);
+    const revoked = await prisma.pushEndpoint.findMany();
+    await revoke(2).expect(200);
+    expect(await prisma.pushEndpoint.findMany()).toEqual(revoked);
+    await register(parent, token, 2).expect(409);
     await register(parent, token, 3).expect(201);
+    const successor = await register(foreign, token, 4).expect(201);
+    const before = await prisma.pushEndpoint.findMany();
+    await revoke(5).expect(404);
+    expect(await prisma.pushEndpoint.findMany()).toEqual(before);
+    expect(
+        await prisma.pushEndpoint.findMany({ where: { effectiveTo: null } }),
+    ).toEqual([
+        expect.objectContaining({
+            id: successor.body.id,
+            accountId: fx.adminB.id,
+        }),
+    ]);
 });
 
 it("keeps installation ordering through token rotation and permits only identical version retries", async () => {
@@ -741,6 +862,7 @@ it.each(["revoke", "handoff", "expire"])(
                 await request(app)
                     .delete(`/api/notifications/push-endpoints/${endpointId}`)
                     .set("Cookie", parent)
+                    .send({ installationVersion: 2 })
                     .expect(200);
             } else if (action === "handoff") {
                 await register(foreign, token, 2).expect(201);
@@ -802,6 +924,7 @@ it.each(["revoke", "handoff"])(
                               `/api/notifications/push-endpoints/${endpointId}`,
                           )
                           .set("Cookie", parent)
+                          .send({ installationVersion: 2 })
                           .expect(200)
                     : register(foreign, token, 2).expect(201)
             ).then(() => {

@@ -25,6 +25,7 @@ export async function revoke(req: Request, res: Response) {
         await notificationService.revoke(
             authenticatedActor(req),
             idParams.parse(req.params).id,
+            req.body,
         ),
     );
 }
