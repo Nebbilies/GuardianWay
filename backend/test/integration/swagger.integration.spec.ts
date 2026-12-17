@@ -95,6 +95,10 @@ it("publishes mounted operations and groups transport fixtures by module", async
             .description,
     ).toContain("Access: SCHOOL_ADMIN.");
     const documented = [];
+    expect(
+        spec.paths["/api/notifications/push-endpoints/{id}"].delete.requestBody
+            .content["application/json"].schema.required,
+    ).toEqual(["installationVersion"]);
     for (const [path, item] of Object.entries(spec.paths)) {
         if (!path.startsWith("/api/")) {
             continue;

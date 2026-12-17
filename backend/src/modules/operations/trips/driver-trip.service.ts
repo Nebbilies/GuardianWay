@@ -261,6 +261,7 @@ export const driverTripService = {
                 id,
                 {
                     expectedDataVersion: data.expectedDataVersion,
+                    allowAppliedAbsences: true,
                 },
                 metadata,
             );

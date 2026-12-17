@@ -126,7 +126,14 @@ export function manifestChangeInstant(
 export async function requireNoManifestOperationalChanges(
     db: Database,
     trip: Trip,
+    allowAppliedAbsences = false,
 ) {
+    if (
+        allowAppliedAbsences &&
+        (await repository.onlyAppliedAbsences(db, trip.schoolId, trip.id))
+    ) {
+        return;
+    }
     if (await repository.operationalChanges(db, trip.schoolId, trip.id)) {
         throw new ConflictError(
             "This manifest has operational changes requiring their own reconciliation",
@@ -268,6 +275,8 @@ export async function prepareTripManifest(
         expectedDataVersion: number;
         initial?: boolean;
         reason?: string;
+        allowAppliedAbsences?: boolean;
+        preserveAppliedAbsences?: boolean;
     },
     metadata: RequestMetadata = {},
 ) {
@@ -276,7 +285,12 @@ export async function prepareTripManifest(
     const trip = await lockManifestTrip(db, schoolId, tripId);
     requirePlannedTrip(trip, options.expectedDataVersion);
     await authorizeTripDriver(db, actor, trip);
-    await requireNoManifestOperationalChanges(db, trip);
+    const preserveAbsences =
+        (options.allowAppliedAbsences || options.preserveAppliedAbsences) &&
+        (await repository.onlyAppliedAbsences(db, schoolId, tripId));
+    if (!preserveAbsences) {
+        await requireNoManifestOperationalChanges(db, trip);
+    }
     const { schedule } = await tripBasis(db, trip);
     const assignments = await listEffectiveRouteAssignments(
         schoolId,
@@ -309,13 +323,26 @@ export async function prepareTripManifest(
         row.registrationDayId === target.registrationDayId &&
         row.plannedPassengerId === target.plannedPassengerId &&
         row.tripStopId === target.tripStopId &&
-        row.disposition === "EXPECTED";
+        (row.disposition === "EXPECTED" ||
+            (preserveAbsences &&
+                row.disposition === "ABSENT_APPROVED" &&
+                !!row.absenceRequestId));
     const removed = current.filter(
         (row) => !targets.some((target) => same(row, target)),
     );
     const added = targets.filter(
         (target) => !current.some((row) => same(row, target)),
     );
+    if (
+        preserveAbsences &&
+        !options.preserveAppliedAbsences &&
+        (removed.length || added.length)
+    ) {
+        throw new ConflictError(
+            "Assignments changed after an absence was applied",
+            "MANIFEST_HAS_OPERATIONAL_CHANGES",
+        );
+    }
     if (trip.passengerManifestPreparedAt && !removed.length && !added.length) {
         return readSaved(db, trip);
     }
@@ -328,6 +355,28 @@ export async function prepareTripManifest(
         const previous = history.find(
             (row) => row.studentId === target.studentId,
         );
+        const absence = preserveAbsences
+            ? history.find(
+                  (row) =>
+                      row.studentId === target.studentId &&
+                      row.registrationDayId === target.registrationDayId &&
+                      row.disposition === "ABSENT_APPROVED" &&
+                      row.absenceRequestId,
+              )
+            : undefined;
+        if (
+            preserveAbsences &&
+            !absence &&
+            history.some(
+                (row) =>
+                    row.studentId === target.studentId && row.absenceRequestId,
+            )
+        ) {
+            throw new ConflictError(
+                "The student's absence belongs to a different registration day; review the assignment",
+                "MANIFEST_HAS_OPERATIONAL_CHANGES",
+            );
+        }
         const row = await repository.create(db, {
             schoolId,
             tripId: trip.id,
@@ -337,7 +386,8 @@ export async function prepareTripManifest(
             tripStopId: target.tripStopId,
             versionNo: (previous?.versionNo ?? 0) + 1,
             previousPassengerId: previous?.id,
-            disposition: "EXPECTED",
+            disposition: absence ? "ABSENT_APPROVED" : "EXPECTED",
+            absenceRequestId: absence?.absenceRequestId,
             effectiveFrom: at,
             changedById: actor.accountId,
             changeReason: options.reason,

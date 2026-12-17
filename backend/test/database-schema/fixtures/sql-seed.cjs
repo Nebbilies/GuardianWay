@@ -5,7 +5,7 @@ const { PrismaPg } = require("@prisma/adapter-pg");
 const { targetUrl } = require("../../../prisma/target-guard.cjs");
 const records = require("./sql-seed-data.json");
 
-async function seed(connectionString) {
+async function seed(connectionString, { legacyPushEndpoints = false } = {}) {
     const prisma = new PrismaClient({
         adapter: new PrismaPg({
             connectionString: targetUrl(connectionString),
@@ -27,10 +27,24 @@ async function seed(connectionString) {
                             select: { id: true },
                         }))
                     ) {
-                        await tx[record.model].create({
-                            data,
-                            select: { id: true },
-                        });
+                        if (
+                            legacyPushEndpoints &&
+                            record.model === "pushEndpoint"
+                        ) {
+                            // Seed the pre-version schema without current ORM defaults.
+                            await tx.$executeRaw`
+                                INSERT INTO push_endpoint
+                                (id, school_id, account_id, device_key, provider, token_protected, effective_from, created_at, updated_at)
+                                VALUES (${data.id}::uuid, ${data.schoolId}::uuid, ${data.accountId}::uuid,
+                                    ${data.deviceKey}, ${data.provider}, ${data.tokenProtected},
+                                    ${data.effectiveFrom}, ${data.createdAt}, ${data.updatedAt})
+                            `;
+                        } else {
+                            await tx[record.model].create({
+                                data,
+                                select: { id: true },
+                            });
+                        }
                         if (record.model === "trip") {
                             newTrips.add(data.id);
                         }

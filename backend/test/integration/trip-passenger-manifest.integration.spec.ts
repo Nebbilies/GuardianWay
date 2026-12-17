@@ -242,6 +242,53 @@ async function build(
     };
 }
 type Context = Awaited<ReturnType<typeof build>>;
+
+it("applies a parent's absence to only the matching passenger and preserves history", async () => {
+    const c = await build({ count: 2 });
+    const before = await read(c.trip.id).expect(200);
+    const body = {
+        studentId: c.demands[0]!.studentId,
+        serviceDate,
+        direction: "PICKUP",
+        reason: "Ill",
+    };
+    const response = await request(app)
+        .post("/api/absence-requests")
+        .set("Cookie", parent)
+        .send(body)
+        .expect(201);
+    expect(response.body.status).toBe("APPLIED");
+    const repeated = await request(app)
+        .post("/api/absence-requests")
+        .set("Cookie", parent)
+        .send(body)
+        .expect(201);
+    expect(repeated.body.id).toBe(response.body.id);
+    const after = await read(c.trip.id).expect(200);
+    const passenger = after.body.passengers.find(
+        (p: { student: { id: string } }) => p.student.id === body.studentId,
+    );
+    expect(passenger.disposition).toBe("ABSENT_APPROVED");
+    expect(
+        after.body.passengers.find(
+            (p: { student: { id: string } }) => p.student.id !== body.studentId,
+        ),
+    ).toEqual(
+        before.body.passengers.find(
+            (p: { student: { id: string } }) => p.student.id !== body.studentId,
+        ),
+    );
+    expect(
+        await prisma.tripPassenger.count({
+            where: { tripId: c.trip.id, studentId: body.studentId },
+        }),
+    ).toBe(2);
+    await post(
+        `/api/bus-trips/${c.trip.id}/passengers/regenerate`,
+        { expectedDataVersion: after.body.trip.dataVersion },
+        409,
+    );
+});
 async function allocation(context: Context, assign: boolean, index = 0) {
     const demand = context.demands[index]!;
     const response = await request(app)

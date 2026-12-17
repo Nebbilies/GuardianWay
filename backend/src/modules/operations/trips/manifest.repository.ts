@@ -66,6 +66,38 @@ export const manifestRepository = {
         ]);
         return counts.some(Boolean);
     },
+    async onlyAppliedAbsences(db: Database, schoolId: string, tripId: string) {
+        const where = { schoolId, tripId };
+        const [attendance, resolutions, reconciliations, stops, passengers] =
+            await Promise.all([
+                db.attendanceEvent.count({ where }),
+                db.studentTripResolution.count({ where }),
+                db.tripReconciliation.count({ where }),
+                db.tripStop.count({
+                    where: { ...where, changeRequestId: { not: null } },
+                }),
+                db.tripPassenger.findMany({
+                    where,
+                }),
+            ]);
+        return (
+            !attendance &&
+            !resolutions &&
+            !reconciliations &&
+            !stops &&
+            passengers.some(
+                (p) =>
+                    p.disposition === "ABSENT_APPROVED" && p.absenceRequestId,
+            ) &&
+            passengers.every(
+                (p) =>
+                    !p.stopChangeRequestId &&
+                    ((p.disposition === "EXPECTED" && !p.absenceRequestId) ||
+                        (p.disposition === "ABSENT_APPROVED" &&
+                            !!p.absenceRequestId)),
+            )
+        );
+    },
     close(
         db: Database,
         schoolId: string,

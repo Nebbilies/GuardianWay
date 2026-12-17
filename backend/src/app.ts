@@ -1,5 +1,6 @@
 import express from "express";
 import { docsRouter } from "./docs/router";
+import { notificationRouter } from "./modules/system/notifications/notification.routes";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -18,7 +19,10 @@ import { driverRouter } from "./modules/records/drivers/driver.routes";
 import { policyRouter } from "./modules/system/school-policies/policy.routes";
 import { planRouter } from "./modules/planning/route-plans/plan.routes";
 import { scheduleRouter } from "./modules/planning/schedules/schedule.routes";
-import { tripRouter } from "./modules/operations/trips/trip.routes";
+import {
+    tripRouter,
+    absenceRouter,
+} from "./modules/operations/trips/trip.routes";
 import { publicRouter } from "./modules/public-reporting/public.routes";
 import healthRoutes from "./routes/health.routes";
 import { authenticate } from "./middlewares/auth.middleware";
@@ -154,6 +158,8 @@ app.use(
     scheduleRouter,
 );
 app.use("/api/bus-trips", authenticate, tripRouter);
+app.use("/api/absence-requests", authenticate, absenceRouter);
+app.use("/api/notifications", authenticate, notificationRouter);
 app.use(
     "/api/service-registrations",
     authenticate,

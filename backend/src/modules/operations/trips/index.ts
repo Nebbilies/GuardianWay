@@ -1,4 +1,10 @@
 export { tripBody, tripPatch, cancelBody, tripQuery } from "./trip.contracts";
+export {
+    absenceBody,
+    absenceResponse,
+    absenceDetailResponse,
+    absenceQueueQuery,
+} from "./absence.service";
 export { tripSchema, tripDetailSchema } from "./trip.responses";
 export { manifestSchema } from "./manifest.responses";
 export { manualAttendanceBody } from "./attendance.contracts";

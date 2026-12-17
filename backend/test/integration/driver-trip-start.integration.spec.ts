@@ -208,6 +208,22 @@ it("opens at the driver-read clock even when Date.now reports a later time", asy
     );
 });
 
+it("starts with an applied pre-trip absence preserved in the driver manifest", async () => {
+    const c = await build();
+    await request(app)
+        .post("/api/absence-requests")
+        .set("Cookie", parent)
+        .send({
+            studentId: fx.studentA.id,
+            serviceDate: "2026-09-08",
+            direction: "PICKUP",
+        })
+        .expect(201);
+    await start(c.trip.id, 2).expect(200);
+    const manifest = await get(c.trip.id, "/passengers").expect(200);
+    expect(manifest.body.passengers[0].disposition).toBe("ABSENT_APPROVED");
+});
+
 it.each([
     "marker",
     "regenerated-marker",

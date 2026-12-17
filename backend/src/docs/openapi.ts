@@ -80,6 +80,10 @@ import {
 } from "../modules/planning/schedules";
 import {
     tripBody,
+    absenceBody,
+    absenceResponse,
+    absenceDetailResponse,
+    absenceQueueQuery,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -98,6 +102,13 @@ import {
     tripStartResponseSchema,
 } from "../modules/operations/trips";
 import { z } from "zod";
+import {
+    inboxQuery,
+    inboxRow,
+    pushEndpointBody,
+    pushEndpointResponse,
+    pushEndpointRevocationBody,
+} from "../modules/system/notifications";
 import { activationBody, invitationBody } from "../modules/system/accounts";
 import {
     listQuerySchema,
@@ -570,6 +581,75 @@ export function buildOpenApi() {
         "/api/service-registrations",
         ["SCHOOL_ADMIN", "PARENT"],
     );
+    group("Absence requests", "/api/absence-requests", ["PARENT"])(
+        "post",
+        "",
+        "Report pre-trip absence",
+        absenceResponse,
+        {
+            body: absenceBody,
+            status: 201,
+            note: "Requires an active guardian link with request permission and ABSENCE_SUBMISSIONS_ENABLED=true after compatible trip-start handling is deployed; disabled submissions return 503. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Retries recover the saved request even after cancellation, without notifying twice. Without tripId, an existing request for this student/date/direction is returned before resolving service. To deliberately report against a replacement, supply its tripId and retain it on retries. Cancelled trips reject new requests.",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "get",
+        "/pending",
+        "List late absences awaiting coordinator review",
+        pageResponseSchema(absenceDetailResponse),
+        { query: absenceQueueQuery },
+    );
+    group("Absence requests", "/api/absence-requests", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ])("get", "/{id}", "Read absence request outcome", absenceDetailResponse, {
+        note: "Parents must retain an active link to the student. Reading a request does not process it.",
+    });
+    const notifications = group("Notifications", "/api/notifications", [
+        "SCHOOL_ADMIN",
+        "DRIVER",
+        "PARENT",
+    ]);
+    notifications(
+        "get",
+        "",
+        "Read your notification inbox",
+        pageResponseSchema(inboxRow),
+        {
+            query: inboxQuery,
+            note: "Only the recipient can read the item, subject to current school, student and trip permissions.",
+        },
+    );
+    notifications(
+        "post",
+        "/{id}/read",
+        "Mark your notification as read",
+        z.object({ id: z.uuid(), readAt: z.date() }),
+        {
+            note: "This records reading only; it never processes an absence request.",
+        },
+    );
+    notifications(
+        "post",
+        "/push-endpoints",
+        "Register your Expo push device",
+        pushEndpointResponse,
+        {
+            body: pushEndpointBody,
+            status: 201,
+            note: "Requires configured token encryption, a stable installation deviceKey, a secret installationSecret (32 cryptographically random bytes encoded as 64 lowercase hex characters) and a persisted installationVersion. Persist all three securely across token changes, revocation and account switches. Increment the version for each new registration intent; retries reuse the same body. An unchanged device/token retains its endpoint ID and registration time. An incorrect secret, older versions, changed inputs at the same version, or a different deviceKey for any active token (including legacy tokens) return PUSH_INSTALLATION_STALE (409); discard stale work. Legacy installations without a secret can bootstrap only under the original account and school with the original key and token, before rotation or account switching. Subsequent rotation and handoff require the installation secret, without the old token. A newer authorized version retires former installation endpoints across accounts and schools. Tokens are encrypted at rest; installation secrets are hashed. Neither is returned.",
+        },
+    );
+    notifications(
+        "delete",
+        "/push-endpoints/{id}",
+        "Revoke your push device",
+        z.object({ message: z.string() }),
+        {
+            body: pushEndpointRevocationBody,
+            note: "Before logout, persist an installationVersion greater than every registration or revocation intent already issued, stop issuing registrations for the old account, and submit that version here. The named endpoint may have been replaced by same-account token rotation; this retires its installation's current endpoints for the caller and preserves the revocation version as a barrier. Identical revocation retries succeed. Registrations at or below that version return PUSH_INSTALLATION_STALE (409). A later deliberate login or account handoff must use a still newer persisted version and the installation secret. An endpoint belonging to a former owner cannot revoke the new owner's installation.",
+        },
+    );
     registrations(
         "get",
         "",
@@ -658,7 +738,7 @@ export function buildOpenApi() {
         manifestSchema,
         {
             body: manifestRegenerationBody,
-            note: "Requires the current expectedDataVersion. Unchanged prepared manifests preserve IDs, timestamps and version. Started trips or operational overlays cannot be regenerated.",
+            note: "Requires the current expectedDataVersion. Unchanged prepared manifests preserve IDs, timestamps and version. Set preserveAppliedAbsences=true for explicit dispatch reconciliation that retains applied absence decisions and history. Started trips, attendance, stop changes and other operational evidence still block regeneration.",
         },
     );
     const ops = group("Service", "", []);

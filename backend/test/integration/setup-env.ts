@@ -13,3 +13,4 @@ process.env.JWT_REFRESH_SECRET = "test-refresh-secret";
 process.env.WEB_BASE_URL = "http://localhost:3000";
 process.env.TRUST_PROXY_HOPS = "0";
 process.env.NODE_ENV = "test";
+process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
