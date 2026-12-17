@@ -158,6 +158,7 @@ describe("independent migration history", () => {
             for (const migration of [
                 "20261216000000_push_token_ownership",
                 "20261217000000_push_installation_version",
+                "20261218000000_push_installation_secret",
             ]) {
                 await other.query(
                     readFileSync(
@@ -177,6 +178,13 @@ describe("independent migration history", () => {
                     )
                 ).rows,
             ).toEqual([{ installation_version: 0 }]);
+            expect(
+                (
+                    await other.query(
+                        "SELECT installation_secret_hash FROM push_endpoint",
+                    )
+                ).rows,
+            ).toEqual([{ installation_secret_hash: null }]);
             expect(
                 (
                     await other.query(

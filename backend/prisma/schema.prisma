@@ -1157,6 +1157,7 @@ model PushEndpoint {
   accountId                String         @map("account_id") @db.Uuid
   deviceKey                String         @map("device_key") @db.Text
   installationVersion      Int            @default(0) @map("installation_version")
+  installationSecretHash   String?        @map("installation_secret_hash") @db.Text
   provider                 String         @map("provider") @db.Text
   tokenProtected           String         @map("token_protected") @db.Text
   tokenFingerprint         String?        @map("token_fingerprint") @db.Text
