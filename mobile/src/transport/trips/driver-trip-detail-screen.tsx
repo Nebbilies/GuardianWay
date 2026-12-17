@@ -1,6 +1,7 @@
+import { randomUUID } from 'expo-crypto';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Keyboard, StyleSheet, View } from 'react-native';
 
 import { AppHeader } from '@/components/app-header';
 import { BottomActionBar } from '@/components/bottom-action-bar';
@@ -13,44 +14,37 @@ import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, radius, spacing } from '@/constants/theme';
 
 import { DriverTripApiError } from './api';
-import type { DriverManifest, DriverTripDetail } from './contracts';
+import { AttendanceForm } from './attendance-form';
+import { AttendanceItinerary } from './attendance-itinerary';
+import { attendanceError, type AttendancePassenger } from './attendance-row';
+import type { AttendanceOperation } from './attendance-session';
+import type {
+  AttendanceKind,
+  DriverManifest,
+  DriverTripDetail,
+} from './contracts';
 import {
+  submitAttendance,
   tripDirection,
   tripStates,
   useDriverApi,
   useSchoolContext,
+  useTripAttendance,
 } from './driver-context';
 import { getInstallationKey } from './installation-key';
+import { withTripRequestTimeout } from './request-timeout';
 import { displayDay, displayHour } from './trip-schedule';
 import { createTripStartFlow, type TripStartState } from './trip-start';
 
-function groupStops(trip: DriverTripDetail, manifest: DriverManifest | null) {
-  const stops = new Map(
-    trip.stops.map((stop) => [
-      stop.id,
-      { ...stop, students: [] as DriverManifest['passengers'] },
-    ]),
-  );
-  for (const pupil of manifest?.passengers ?? []) {
-    const stop = stops.get(pupil.tripStopId);
-    if (stop) {
-      stop.students.push(pupil);
-    } else {
-      stops.set(pupil.tripStopId, {
-        id: pupil.tripStopId,
-        stopId: pupil.tripStopId,
-        name: pupil.stopName,
-        code: '',
-        sequenceNo: pupil.sequenceNo,
-        plannedAt: pupil.plannedAt,
-        students: [pupil],
-      });
-    }
-  }
-  return [...stops.values()].sort(
-    (left, right) => left.sequenceNo - right.sequenceNo,
-  );
-}
+type AttendanceDraft = {
+  passenger: AttendancePassenger;
+  eventKind: AttendanceKind;
+  occurredAt: string;
+  assignmentId: string;
+  vehicleId: string;
+  vehicle: string;
+  returnFocus: () => void;
+};
 
 function backToTrips() {
   if (router.canGoBack()) router.back();
@@ -83,7 +77,18 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   const [attempt, setAttempt] = useState(0);
   const [outcome, setOutcome] =
     useState<TripStartState<DriverTripDetail> | null>(null);
-  const request = useRef(0);
+  const attendance = useTripAttendance(id);
+  const [draft, setDraft] = useState<AttendanceDraft | null>(null);
+  const [attendanceFormError, setAttendanceFormError] = useState<string>();
+  const [loadingTrip, setLoadingTrip] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const request = useRef<AbortController | null>(null);
   const flow = useRef<ReturnType<
     typeof createTripStartFlow<DriverTripDetail>
   > | null>(null);
@@ -105,12 +110,21 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
     };
   }, [attempt]);
 
-  const deny = useCallback((status: number) => {
-    request.current++;
-    setTrip(null);
-    setManifest(null);
-    setDetailError(status);
+  const invalidate = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
   }, []);
+
+  const deny = useCallback(
+    (status: number) => {
+      invalidate();
+      setLoadingTrip(false);
+      setTrip(null);
+      setManifest(null);
+      setDetailError(status);
+    },
+    [invalidate],
+  );
 
   const reportError = useCallback(
     (error: unknown, hasTrip = false) => {
@@ -123,69 +137,70 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   );
 
   const load = useCallback(
-    async (known?: DriverTripDetail) => {
-      const revision = ++request.current;
+    async ({
+      known,
+      keepTripOnError = false,
+    }: { known?: DriverTripDetail; keepTripOnError?: boolean } = {}) => {
+      invalidate();
+      const controller = new AbortController();
+      request.current = controller;
+      setLoadingTrip(true);
+      setManifestError(false);
       let current = known;
-      for (let round = 0; round < 2; round++) {
-        try {
-          current = await (current ?? api.get(id));
-          if (revision !== request.current) return;
-          if (current.id !== id) throw new Error('Unexpected trip');
-          setDetailError(null);
-          setTrip(current);
-          const roster = await api.passengers(id);
-          if (revision !== request.current) return;
-          if (
-            roster.trip.id === id &&
-            roster.trip.dataVersion === current.dataVersion
-          ) {
-            setManifest(roster);
-            return;
-          }
-          if (round === 0) {
+      try {
+        await withTripRequestTimeout(async (signal) => {
+          for (let round = 0; round < 2; round++) {
+            current ??= await api.get(id, signal);
+            if (signal.aborted) return;
+            if (current.id !== id) throw new Error('Unexpected trip');
+            keepTripOnError = true;
+            setDetailError(null);
+            setTrip(current);
+            const roster = await api.passengers(id, signal);
+            if (signal.aborted) return;
+            if (
+              roster.trip.id === id &&
+              roster.trip.dataVersion === current.dataVersion
+            ) {
+              setManifest(roster);
+              return;
+            }
             current = undefined;
-            continue;
           }
           setManifestError(true);
-        } catch (error) {
-          if (revision !== request.current) return;
-          reportError(error, current?.id === id);
-          return;
+        }, controller);
+      } catch (error) {
+        if (request.current === controller) reportError(error, keepTripOnError);
+      } finally {
+        if (request.current === controller) {
+          request.current = null;
+          setLoadingTrip(false);
         }
       }
     },
-    [api, id, reportError],
+    [api, id, invalidate, reportError],
   );
 
   const reload = useCallback(
     (known?: DriverTripDetail) => {
       setDetailError(null);
       setManifest(null);
-      setManifestError(false);
       if (known) setTrip(known);
-      void load(known);
+      void load({ known });
     },
     [load],
   );
 
-  const invalidate = useCallback(() => {
-    request.current++;
-  }, []);
   useEffect(() => {
     let active = true;
-    api.get(id).then(
-      (result) => {
-        if (active) void load(result);
-      },
-      (error: unknown) => {
-        if (active) reportError(error);
-      },
-    );
+    void Promise.resolve().then(() => {
+      if (active) return load();
+    });
     return () => {
       active = false;
       invalidate();
     };
-  }, [api, id, invalidate, load, reportError]);
+  }, [invalidate, load]);
 
   useEffect(() => {
     let active = true;
@@ -216,15 +231,124 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
     !manifest ||
     manifest.trip.dataVersion !== trip?.dataVersion;
   const status = trip ? tripStates[trip.status] : null;
-  const stops = useMemo(
-    () => (trip ? groupStops(trip, manifest) : []),
-    [trip, manifest],
-  );
 
   const showStart =
     trip?.status === 'PLANNED' &&
     detailError === null &&
     !['unconfirmed', 'checking', 'blocked'].includes(outcome?.kind ?? '');
+
+  const currentVersion = manifest?.trip.dataVersion ?? 0;
+  const newestReceiptVersion = Object.values(attendance).reduce(
+    (version, entry) =>
+      entry?.kind === 'confirmed'
+        ? Math.max(version, entry.receipt.dataVersion)
+        : version,
+    0,
+  );
+  const activeAssignment = trip?.effectiveAssignment;
+  const mayRecord = !!(
+    trip?.status === 'OPEN' &&
+    timezone &&
+    trip.vehicle &&
+    activeAssignment?.vehicleId === trip.vehicle.id &&
+    manifest?.trip.passengerManifestPrepared &&
+    currentVersion === trip.dataVersion &&
+    !manifestError
+  );
+  const rosterBehind = currentVersion < newestReceiptVersion;
+  const attendanceBusy = loadingTrip || (!manifestError && rosterBehind);
+  const draftEntry = draft && attendance[draft.passenger.studentId];
+  const hasUnconfirmed = Object.values(attendance).some(
+    (entry) => entry?.kind === 'unconfirmed',
+  );
+
+  function closeAttendance() {
+    setDraft(null);
+    if (draft) requestAnimationFrame(draft.returnFocus);
+  }
+
+  function openAttendance(
+    passenger: AttendancePassenger,
+    eventKind: AttendanceKind,
+    returnFocus: () => void,
+  ) {
+    if (!mayRecord || attendanceBusy || !trip?.vehicle || !activeAssignment)
+      return;
+    Keyboard.dismiss();
+    setAttendanceFormError(undefined);
+    setDraft({
+      passenger,
+      eventKind,
+      occurredAt: new Date().toISOString(),
+      assignmentId: activeAssignment.id,
+      vehicleId: activeAssignment.vehicleId,
+      vehicle: trip.vehicle.plateNumber,
+      returnFocus,
+    });
+  }
+
+  async function runAttendance(
+    operation: AttendanceOperation,
+    fromForm = false,
+  ) {
+    if (fromForm) setAttendanceFormError(undefined);
+    const result = await submitAttendance(id, operation, (saved, signal) =>
+      api.manualAttendance(
+        id,
+        saved.input,
+        saved.studentId,
+        saved.vehicleId,
+        signal,
+      ),
+    );
+    if (!mounted.current || !result) return;
+    if (result.kind === 'unconfirmed') {
+      if (fromForm) closeAttendance();
+      return;
+    }
+    if (result.kind === 'rejected') {
+      const { status } = result.error;
+      if (status === 400) {
+        if (fromForm) setAttendanceFormError(attendanceError(result.error));
+        return;
+      }
+      if (fromForm) closeAttendance();
+      if ([401, 403].includes(status)) {
+        deny(status);
+        return;
+      }
+    }
+    if (result.kind === 'confirmed' && fromForm) closeAttendance();
+    await load({ keepTripOnError: true });
+  }
+
+  function confirmAttendance(reason: string, tripStopId?: string) {
+    if (
+      !draft ||
+      !mayRecord ||
+      attendanceBusy ||
+      draftEntry?.kind === 'sending' ||
+      draft.assignmentId !== activeAssignment?.id ||
+      !manifest?.passengers.some((student) => student.id === draft.passenger.id)
+    )
+      return;
+    void runAttendance(
+      {
+        studentId: draft.passenger.studentId,
+        vehicleId: draft.vehicleId,
+        input: {
+          operationKey: randomUUID(),
+          tripPassengerId: draft.passenger.id,
+          expectedAssignmentId: draft.assignmentId,
+          eventKind: draft.eventKind,
+          occurredAt: draft.occurredAt,
+          reason,
+          ...(tripStopId ? { tripStopId } : {}),
+        },
+      },
+      true,
+    );
+  }
 
   return (
     <View style={styles.page} testID="driver-trip-detail">
@@ -259,7 +383,13 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                 ) : [403, 404].includes(detailError) ? (
                   <BackButton />
                 ) : (
-                  <Button variant="secondary" onPress={() => reload()}>
+                  <Button
+                    variant="secondary"
+                    leftIcon={
+                      <MaterialIcon name="refresh" color={colors.primary} />
+                    }
+                    onPress={() => reload()}
+                  >
                     Thử lại
                   </Button>
                 )
@@ -331,7 +461,13 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                   severity="danger"
                   title="Chưa tải được múi giờ của trường"
                   action={
-                    <Button variant="secondary" onPress={school.retry}>
+                    <Button
+                      variant="secondary"
+                      leftIcon={
+                        <MaterialIcon name="refresh" color={colors.primary} />
+                      }
+                      onPress={school.retry}
+                    >
                       Thử lại
                     </Button>
                   }
@@ -428,12 +564,42 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                 <AppText variant="sectionTitle" accessibilityRole="header">
                   Điểm dừng và học sinh
                 </AppText>
+                {(hasUnconfirmed || rosterBehind) && !manifestError && (
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    disabled={loadingTrip}
+                    leftIcon={
+                      <MaterialIcon
+                        name="refresh"
+                        color={
+                          loadingTrip ? colors.textDisabled : colors.primary
+                        }
+                        size={16}
+                      />
+                    }
+                    onPress={() => void load({ keepTripOnError: true })}
+                  >
+                    Tải lại danh sách
+                  </Button>
+                )}
+                {hasUnconfirmed && (
+                  <AppText variant="label" tone="muted">
+                    Nếu vẫn chưa xác nhận được, liên hệ điều phối để đính chính.
+                  </AppText>
+                )}
                 {manifestError ? (
                   <Alert
                     severity="danger"
                     title="Chưa tải được danh sách học sinh"
                     action={
-                      <Button variant="secondary" onPress={() => reload()}>
+                      <Button
+                        variant="secondary"
+                        leftIcon={
+                          <MaterialIcon name="refresh" color={colors.primary} />
+                        }
+                        onPress={() => void load({ keepTripOnError: true })}
+                      >
                         Thử lại
                       </Button>
                     }
@@ -451,56 +617,16 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                     Đang tải danh sách học sinh…
                   </AppText>
                 )}
-                {stops.length > 0 ? (
-                  <View style={styles.itinerary}>
-                    {stops.map((stop, index) => (
-                      <View key={stop.id} style={styles.stopRow}>
-                        <View style={styles.rail} aria-hidden>
-                          {index < stops.length - 1 ? (
-                            <View style={styles.railLine} />
-                          ) : null}
-                          <View style={styles.marker}>
-                            <MaterialIcon
-                              name="location_on"
-                              color={colors.accent}
-                            />
-                          </View>
-                        </View>
-                        <Stack gap="sm" style={styles.stopContent}>
-                          <View style={styles.stopHeading}>
-                            <AppText
-                              variant="componentTitle"
-                              style={styles.stopName}
-                            >
-                              {stop.name}
-                            </AppText>
-                            {timezone ? (
-                              <AppText
-                                variant="compact"
-                                tone="info"
-                                style={styles.stopTime}
-                              >
-                                {displayHour(stop.plannedAt, timezone)}
-                              </AppText>
-                            ) : null}
-                          </View>
-                          {stop.students.length > 0 ? (
-                            <Stack gap="xs" style={styles.students}>
-                              <AppText variant="label" tone="muted">
-                                Học sinh
-                              </AppText>
-                              {stop.students.map((student) => (
-                                <AppText key={student.id}>
-                                  {student.studentName}
-                                </AppText>
-                              ))}
-                            </Stack>
-                          ) : null}
-                        </Stack>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
+                <AttendanceItinerary
+                  trip={trip}
+                  manifest={manifest}
+                  timezone={timezone}
+                  attendance={attendance}
+                  canRecord={mayRecord}
+                  busy={attendanceBusy}
+                  onChoose={openAttendance}
+                  onRetry={(operation) => void runAttendance(operation)}
+                />
               </Stack>
             </>
           ) : (
@@ -510,6 +636,22 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
           )}
         </Stack>
       </Screen>
+      {draft && timezone && trip && detailError === null && (
+        <AttendanceForm
+          key={draft.passenger.id + draft.eventKind}
+          studentName={draft.passenger.studentName}
+          eventKind={draft.eventKind}
+          occurredAt={draft.occurredAt}
+          vehicle={draft.vehicle}
+          timezone={timezone}
+          stops={trip.stops}
+          busy={draftEntry?.kind === 'sending'}
+          error={attendanceFormError}
+          canConfirm={mayRecord && !attendanceBusy}
+          onClose={closeAttendance}
+          onConfirm={confirmAttendance}
+        />
+      )}
       {showStart && trip ? (
         <BottomActionBar testID="driver-trip-actions">
           <Button
@@ -578,47 +720,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderCurve: 'continuous',
     backgroundColor: colors.successSurface,
-  },
-  itinerary: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xs,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  stopRow: { flexDirection: 'row', gap: spacing.md },
-  rail: { width: 20, alignItems: 'center', paddingTop: spacing.lg + 3 },
-  railLine: {
-    position: 'absolute',
-    width: 2,
-    top: spacing.lg + 12,
-    bottom: -(spacing.lg + 12),
-    backgroundColor: colors.border,
-  },
-  marker: { backgroundColor: colors.surface },
-  stopContent: { flex: 1, paddingVertical: spacing.lg },
-  stopHeading: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: spacing.sm,
-    justifyContent: 'space-between',
-  },
-  stopName: { flexGrow: 1, flexBasis: 120 },
-  stopTime: {
-    fontVariant: ['tabular-nums'],
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    backgroundColor: colors.infoSurface,
-    borderRadius: radius.sm,
-    borderCurve: 'continuous',
-  },
-  students: {
-    padding: spacing.md,
-    backgroundColor: colors.surfaceMuted,
-    borderRadius: radius.md,
-    borderCurve: 'continuous',
   },
 });

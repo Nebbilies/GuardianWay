@@ -7,6 +7,8 @@ import {
   decodeDriverTripDetail,
   decodeDriverTripPage,
   decodeDriverManifest,
+  decodeManualAttendanceReceipt,
+  type ManualAttendanceInput,
   decodeSchoolContext,
   decodeTripStart,
   type StartTripInput,
@@ -76,9 +78,22 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
         expected = decodeDriverTripPage(record.response.body);
         break;
       case 'driver-trips.passengers':
+      case 'driver-trips.attendance.manifest':
         result = await trips.passengers(record.request.path.split('/')[3]!);
         expected = decodeDriverManifest(record.response.body);
         break;
+      case 'driver-trips.attendance.record':
+      case 'driver-trips.attendance.replay': {
+        const receipt = decodeManualAttendanceReceipt(record.response.body);
+        result = await trips.manualAttendance(
+          record.request.path.split('/')[3]!,
+          record.request.body as ManualAttendanceInput,
+          receipt.event.studentId,
+          receipt.event.vehicleId,
+        );
+        expected = receipt;
+        break;
+      }
       case 'driver-trips.list':
         result = await trips.list('2026-09-04');
         expected = decodeDriverTripPage(record.response.body);

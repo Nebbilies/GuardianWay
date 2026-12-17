@@ -14,11 +14,13 @@ import { useTheme } from '@/hooks/use-theme';
 
 type ButtonVariant = 'primary' | 'secondary' | 'destructive';
 type ButtonSize = 'default' | 'compact';
+type ButtonTone = 'info' | 'success' | 'warning';
 
 export type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
   children: string;
   variant?: ButtonVariant;
   size?: ButtonSize;
+  tone?: ButtonTone;
   loading?: boolean;
   leftIcon?: ReactNode;
   fullWidth?: boolean;
@@ -29,6 +31,7 @@ export function Button({
   children,
   variant = 'primary',
   size = 'default',
+  tone,
   loading = false,
   leftIcon,
   fullWidth = false,
@@ -42,11 +45,30 @@ export function Button({
     useTheme();
   const [focused, setFocused] = useState(false);
   const inactive = disabled || loading;
-  const foreground = inactive
-    ? colors.textDisabled
-    : variant === 'secondary'
-      ? colors.primary
-      : colors.onPrimary;
+  const accent = variant === 'secondary' ? tone : undefined;
+  const palette = {
+    primary: {
+      background: colors.primary,
+      pressed: colors.primaryPressed,
+      border: colors.primary,
+      text: colors.onPrimary,
+    },
+    secondary: {
+      background: accent ? colors[`${accent}Surface`] : colors.surface,
+      pressed: colors.surfaceMuted,
+      border: colors[accent ?? 'primary'],
+      text: colors[accent ?? 'primary'],
+    },
+    destructive: {
+      background: colors.danger,
+      pressed: colors.dangerPressed,
+      border: colors.danger,
+      text: colors.onPrimary,
+    },
+  }[variant];
+  const foreground = inactive ? colors.textDisabled : palette.text;
+  const mutedBorder =
+    inactive && (variant !== 'secondary' || accent !== undefined);
 
   return (
     <Pressable
@@ -69,26 +91,14 @@ export function Button({
           paddingHorizontal: size === 'compact' ? spacing.md : spacing.lg,
           backgroundColor: inactive
             ? colors.disabled
-            : variant === 'primary'
-              ? pressed
-                ? colors.primaryPressed
-                : colors.primary
-              : variant === 'destructive'
-                ? pressed
-                  ? colors.dangerPressed
-                  : colors.danger
-                : pressed
-                  ? colors.surfaceMuted
-                  : colors.surface,
+            : pressed
+              ? palette.pressed
+              : palette.background,
           borderColor: focused
             ? colors.focus
-            : variant === 'secondary'
-              ? colors.primary
-              : inactive
-                ? colors.disabled
-                : variant === 'destructive'
-                  ? colors.danger
-                  : colors.primary,
+            : mutedBorder
+              ? colors.disabled
+              : palette.border,
           alignSelf: fullWidth ? 'stretch' : 'flex-start',
         },
         style,
