@@ -5,9 +5,12 @@ import {
   decodeDriverTripPage,
   decodeSchoolContext,
   decodeDriverTripDetail,
+  decodeTripCompletionReceipt,
+  decodeTripReconciliation,
   decodeTripStart,
   startTripRequest,
   type ManualAttendanceInput,
+  type ReconciliationPreview,
   type StartTripInput,
 } from './contracts';
 
@@ -87,6 +90,55 @@ export function createDriverTripApi(
         tripsPath + '/' + encodeURIComponent(id) + '/passengers',
         decodeDriverManifest,
         signal ? { signal } : undefined,
+      ),
+    reconciliation: (id: string, signal?: AbortSignal) =>
+      request(
+        tripsPath + '/' + encodeURIComponent(id) + '/reconciliation',
+        (value) => {
+          const result = decodeTripReconciliation(value);
+          if (result.trip.id !== id) throw new Error('Unexpected trip');
+          return result;
+        },
+        signal ? { signal } : undefined,
+      ),
+    complete: (
+      id: string,
+      preview: ReconciliationPreview,
+      signal?: AbortSignal,
+    ) =>
+      request(
+        tripsPath + '/' + encodeURIComponent(id) + '/complete',
+        (value) => {
+          const receipt = decodeTripCompletionReceipt(value);
+          const expectedVehicles = new Set(
+            preview.vehiclesToCheck.map((vehicle) => vehicle.id),
+          );
+          if (
+            receipt.trip.id !== id ||
+            receipt.trip.direction !== preview.trip.direction ||
+            receipt.trip.dataVersion !== preview.trip.dataVersion + 1 ||
+            receipt.reconciliation.evaluatedDataVersion !==
+              preview.trip.dataVersion ||
+            receipt.reconciliation.vehicleIds.length !==
+              expectedVehicles.size ||
+            !receipt.reconciliation.vehicleIds.every((id) =>
+              expectedVehicles.delete(id),
+            )
+          ) {
+            throw new Error('Completion receipt does not match the review');
+          }
+          return receipt;
+        },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            expectedDataVersion: preview.trip.dataVersion,
+            expectedAssignmentId: preview.assignment.id,
+            vehicleCheckConfirmed: true,
+          }),
+          signal,
+        },
       ),
     manualAttendance: (
       tripId: string,

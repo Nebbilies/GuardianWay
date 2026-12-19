@@ -12,12 +12,15 @@ import {
   type TripAttendance,
 } from './attendance-session';
 import type { DriverTrip } from './contracts';
+import { createTripCompletionSession } from './trip-completion-session';
 
 const attendanceSession = createAttendanceSession();
+export const tripCompletionSession = createTripCompletionSession();
 const emptyTripAttendance: TripAttendance = {};
 useAuthStore.subscribe((state, previous) => {
   if (state.sessionGeneration !== previous.sessionGeneration) {
     attendanceSession.clear();
+    tripCompletionSession.clear();
   }
 });
 
@@ -28,6 +31,10 @@ export function useTripAttendance(tripId: string) {
     attendanceSession.store,
     (state) => state[tripId] ?? emptyTripAttendance,
   );
+}
+
+export function useTripCompletion(tripId: string) {
+  return useStore(tripCompletionSession.store, (state) => state[tripId]);
 }
 
 export function useDriverApi() {
