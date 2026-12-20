@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest';
 
-import { resolveAttendanceRowAction } from './attendance-action';
+import {
+  canSubmitAttendanceDraft,
+  isLateAbsenceDraft,
+  resolveAttendanceRowAction,
+} from './attendance-action';
 import {
   decodeDriverManifest,
   type ManualAttendanceReceipt,
@@ -146,4 +150,66 @@ it('decodes lateAbsenceApproved when present, defaults to false when omitted, an
   expect(() =>
     decodeDriverManifest(manifestPayload({ lateAbsenceApproved: 'yes' })),
   ).toThrow();
+});
+
+it('allows submitting an open EXPECTED draft via its predecessor ID after a post-start late approval refresh', () => {
+  const successorId = '00000000-0000-4000-8000-000000000099';
+  const draft = {
+    passenger: {
+      id: passengerId,
+      studentId,
+      disposition: 'EXPECTED',
+      lateAbsenceApproved: false,
+    },
+    eventKind: 'BOARD' as const,
+    assignmentId,
+  };
+  const refreshedManifest = decodeDriverManifest(
+    manifestPayload({ id: successorId, lateAbsenceApproved: true }),
+  );
+  expect(canSubmitAttendanceDraft(draft, refreshedManifest, assignmentId)).toBe(
+    true,
+  );
+  expect(isLateAbsenceDraft(draft, refreshedManifest.passengers[0])).toBe(true);
+});
+
+it('rejects a stale draft when assignment changed or passenger was replaced without post-start late approval', () => {
+  const successorId = '00000000-0000-4000-8000-000000000099';
+  const otherAssignmentId = '00000000-0000-4000-8000-000000000088';
+  const draft = {
+    passenger: {
+      id: passengerId,
+      studentId,
+      disposition: 'EXPECTED',
+      lateAbsenceApproved: false,
+    },
+    eventKind: 'BOARD' as const,
+    assignmentId,
+  };
+  const lateApprovedManifest = decodeDriverManifest(
+    manifestPayload({ id: successorId, lateAbsenceApproved: true }),
+  );
+  const preTripAbsentManifest = decodeDriverManifest(
+    manifestPayload({ id: successorId, lateAbsenceApproved: false }),
+  );
+  const otherExpectedManifest = decodeDriverManifest(
+    manifestPayload({
+      id: successorId,
+      disposition: 'EXPECTED',
+      lateAbsenceApproved: false,
+    }),
+  );
+
+  expect(
+    canSubmitAttendanceDraft(draft, lateApprovedManifest, otherAssignmentId),
+  ).toBe(false);
+  expect(
+    canSubmitAttendanceDraft(draft, preTripAbsentManifest, assignmentId),
+  ).toBe(false);
+  expect(
+    canSubmitAttendanceDraft(draft, otherExpectedManifest, assignmentId),
+  ).toBe(false);
+  expect(
+    canSubmitAttendanceDraft(draft, { passengers: [] }, assignmentId),
+  ).toBe(false);
 });
