@@ -88,7 +88,7 @@ function dispositions(
     passengers: Passenger[],
     current: Passenger | undefined,
     rows: Resolution[],
-    movements: Evidence["movements"],
+    eventIds: ReadonlySet<string>,
     attendanceStatus: ResultStudent["attendanceStatus"],
 ) {
     const absence = appliedAbsence(trip, current);
@@ -106,8 +106,7 @@ function dispositions(
         const scoped =
             (!row.tripPassengerId ||
                 passengers.some((p) => p.id === row.tripPassengerId)) &&
-            (!row.attendanceEventId ||
-                movements.some((m) => m.eventId === row.attendanceEventId)) &&
+            (!row.attendanceEventId || eventIds.has(row.attendanceEventId)) &&
             (!row.absenceRequestId || row.absenceRequestId === absence?.id);
         const status =
             validChain && scoped
@@ -231,7 +230,7 @@ export function studentResult(
         passengers,
         current,
         rows,
-        history.movements,
+        history.eventIds,
         attendanceStatus,
     );
     const relevant = new Set<string>();

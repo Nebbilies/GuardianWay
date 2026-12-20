@@ -351,6 +351,76 @@ it("keeps original and corrected identities scoped and preserves the decision re
     expect(
         await prisma.attendanceEvent.count({ where: { tripId: trip.id } }),
     ).toBe(2);
+    await prisma.attendanceRevision.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            attendanceEventId: board.id,
+            revisionNo: 2,
+            previousRevisionId: corrected.id,
+            action: "VOID",
+            correctedById: fx.adminA.id,
+            reason: "Void corrected boarding",
+            operationKey: randomUUID(),
+        },
+    });
+    const resolvedAt = new Date();
+    const validResolution = await prisma.studentTripResolution.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            tripId: trip.id,
+            studentId: sibling,
+            kind: "PICKUP_NO_SHOW",
+            outcome: "ABSENT_CONFIRMED",
+            attendanceEventId: board.id,
+            caseKey: randomUUID(),
+            revisionNo: 1,
+            openedAt: resolvedAt,
+            resolvedAt,
+            resolvedById: fx.adminA.id,
+        },
+    });
+    const resolvedSibling = await child(trip.id, sibling);
+    expect(resolvedSibling).toMatchObject({
+        attendanceStatus: "NOT_BOARDED",
+        disposition: "ABSENT_CONFIRMED",
+        evidence: {
+            movements: [{ eventId: null, effect: "REMOVED" }],
+            resolutions: [
+                { id: validResolution.id, status: "ABSENT_CONFIRMED" },
+            ],
+        },
+    });
+    expect(JSON.stringify(resolvedSibling)).not.toContain(board.id);
+    const foreignResolution = await prisma.studentTripResolution.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            tripId: trip.id,
+            studentId: sibling,
+            kind: "PICKUP_NO_SHOW",
+            outcome: "ABSENT_CONFIRMED",
+            attendanceEventId: alight.event.id,
+            caseKey: randomUUID(),
+            revisionNo: 1,
+            openedAt: resolvedAt,
+            resolvedAt,
+            resolvedById: fx.adminA.id,
+        },
+    });
+    expect(await child(trip.id, sibling)).toMatchObject({
+        disposition: "REVIEW_REQUIRED",
+        evidence: {
+            resolutions: expect.arrayContaining([
+                expect.objectContaining({
+                    id: validResolution.id,
+                    status: "ABSENT_CONFIRMED",
+                }),
+                expect.objectContaining({
+                    id: foreignResolution.id,
+                    status: "REVIEW_REQUIRED",
+                }),
+            ]),
+        },
+    });
 });
 
 it("distinguishes applied absences, explicit resolutions, contradictory evidence and a missing boarding", async () => {

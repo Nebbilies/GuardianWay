@@ -134,6 +134,7 @@ function studentMovement(
     };
     let previousId: string | null = null;
     let owner: string | null = event.studentId;
+    let everOwned = originalOwner;
     let changedAt = movement.recordedAt;
     let chainValid = true;
     for (const [index, revision] of revisions.entries()) {
@@ -163,6 +164,9 @@ function studentMovement(
             chainValid &&=
                 !!replacement?.recorded.kind && !!replacement.fact.vehicleId;
             owner = target;
+            if (owner === studentId) {
+                everOwned = true;
+            }
         } else if (action === "VOID") {
             chainValid &&=
                 previousOwner !== null &&
@@ -197,7 +201,13 @@ function studentMovement(
               ? "REMOVED"
               : "REPLACED";
     }
-    return { movement, changedAt, fact: owner === studentId ? fact : null };
+    return {
+        movement,
+        changedAt,
+        fact: owner === studentId ? fact : null,
+        scopedEventId:
+            originalOwner || (everOwned && chainValid) ? event.id : null,
+    };
 }
 
 export function movementHistory(
@@ -209,6 +219,7 @@ export function movementHistory(
     const movements: Movement[] = [];
     const facts: AttendanceFact[] = [];
     const updates: string[] = [];
+    const eventIds = new Set<string>();
     let review = false;
     for (const event of data.events) {
         if (
@@ -228,6 +239,9 @@ export function movementHistory(
             continue;
         }
         movements.push(result.movement);
+        if (result.scopedEventId) {
+            eventIds.add(result.scopedEventId);
+        }
         review ||= result.movement.effect === "REVIEW_REQUIRED";
         if (result.changedAt) {
             updates.push(result.changedAt);
@@ -253,5 +267,5 @@ export function movementHistory(
     const attendanceStatus = review
         ? "REVIEW_REQUIRED"
         : projectAttendance(facts).status;
-    return { movements, attendanceStatus, updates };
+    return { movements, eventIds, attendanceStatus, updates };
 }
