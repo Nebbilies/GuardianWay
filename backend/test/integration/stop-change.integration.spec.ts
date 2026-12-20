@@ -325,7 +325,7 @@ it("submits PENDING stop-change without mutating manifest, handles retries/confl
         ).stop.id,
     ).toBe(fx.stopA.id);
 
-    // Exact retry while PENDING returns 200 idempotently with same ID
+    // Exact retry while PENDING (same stop and reason) returns 200 idempotently with same ID
     const replay = await post(
         "/api/stop-change-requests",
         {
@@ -333,10 +333,25 @@ it("submits PENDING stop-change without mutating manifest, handles retries/confl
             serviceDate,
             direction: "PICKUP",
             requestedStopId: stopB.id,
+            reason: "Grandmother waiting at Stop B",
         },
         parent,
     ).expect(200);
     expect(replay.body.id).toBe(created.body.id);
+
+    // Same stop with a changed/omitted reason returns 409 STOP_CHANGE_ALREADY_PENDING
+    const reasonConflict = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+            reason: "Updated reason should not be silently dropped",
+        },
+        parent,
+    ).expect(409);
+    expect(reasonConflict.body.code).toBe("STOP_CHANGE_ALREADY_PENDING");
 
     // Conflicting stop while PENDING returns 409 STOP_CHANGE_ALREADY_PENDING
     const conflict = await post(
@@ -1540,4 +1555,337 @@ it("honors cross-trip move during explicit regeneration, accepts pre-trip absenc
         stop: { id: fx.stopA.id },
         disposition: "EXPECTED",
     });
+
+    // After restoring onto source trip1, arranging a new absence with explicit source tripId succeeds pre-trip
+    const replacementAbsence = await post(
+        "/api/absence-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            tripId: trip1.id,
+            reason: "Still sick after Route 2 cancelled",
+        },
+        parent,
+    ).expect(201);
+    expect(replacementAbsence.body).toMatchObject({
+        tripId: trip1.id,
+        status: "APPLIED",
+    });
+});
+
+it("restores a cancelled cross-trip move on driver start even when another pre-trip overlay exists, and refreshes stale same-trip overlay allocation IDs", async () => {
+    await prisma.schoolPolicyVersion.update({
+        where: { id: fx.resourcesA.policy.id },
+        data: { dropoffDepartureTime: new Date("1970-01-01T15:00Z") },
+    });
+    const stopB = await createStop("STOP_REC2", { name: "Recovery Stop B" });
+    const terminal = await createStop("TERM_REC2", { kind: "SCHOOL" });
+    const bus2 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-REC2",
+                plateNumber: "51B-44444",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const driver2 = await replacementDriver(app, fx.schoolA.id);
+
+    const draft = await post(
+        "/api/route-plans",
+        {
+            referenceDate: serviceDate,
+            direction: "PICKUP",
+            policyVersionId: fx.resourcesA.policy.id,
+            effectiveFrom: "2026-09-01",
+            effectiveTo: "2026-12-31",
+            routes: [
+                {
+                    routeCode: "RREC1",
+                    label: "Recovery Source",
+                    vehicleId: fx.busA.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: fx.stopA.id, plannedTime: "06:55" },
+                        { stopId: stopB.id, plannedTime: "07:05" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+                {
+                    routeCode: "RREC2",
+                    label: "Recovery Target",
+                    vehicleId: bus2.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: stopB.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+            ],
+        },
+        admin,
+    ).expect(201);
+    const plan = planSchema.parse(
+        (
+            await post(
+                `/api/route-plans/${draft.body.id}/approve`,
+                { approvalToken: draft.body.approvalToken },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const [route1, route2] = plan.routes;
+    const student2 = (
+        await post(
+            "/api/students",
+            {
+                studentCode: "HS-REC2",
+                fullName: "Student Rec 2",
+                status: "ACTIVE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const dayIds: Record<string, { dayId: string; assignmentId: string }> = {};
+    const plannedStopA = route1!.stops.find((s) => s.stopId === fx.stopA.id)!;
+    for (const sid of [fx.studentA.id, student2.id]) {
+        await post(
+            `/api/students/${sid}/guardians`,
+            {
+                guardianAccountId: fx.parentA.id,
+                relationshipLabel: "Parent",
+                canTrack: true,
+                canRequest: true,
+            },
+            admin,
+        ).expect(201);
+        const reg = await post(
+            "/api/service-registrations",
+            {
+                studentId: sid,
+                days: [
+                    {
+                        serviceDate,
+                        direction: "PICKUP",
+                        requestedStopId: fx.stopA.id,
+                    },
+                ],
+            },
+            parent,
+        ).expect(201);
+        const approvedReg = registrationSchema.parse(
+            (
+                await post(
+                    `/api/service-registrations/${reg.body.id}/approve`,
+                    {
+                        assignments: [
+                            {
+                                registrationDayId: reg.body.days[0].id,
+                                approvedStopId: fx.stopA.id,
+                            },
+                        ],
+                    },
+                    admin,
+                ).expect(200)
+            ).body,
+        );
+        const assigned = await request(app)
+            .put(
+                `/api/route-plans/${plan.id}/passenger-assignments/${approvedReg.days[0]!.id}`,
+            )
+            .set("Cookie", admin)
+            .send({
+                expectedAssignmentId: null,
+                target: { routeId: route1!.id, plannedStopId: plannedStopA.id },
+            })
+            .expect(200);
+        dayIds[sid] = {
+            dayId: approvedReg.days[0]!.id,
+            assignmentId: assigned.body.assignment.id,
+        };
+    }
+
+    const sched1 = scheduleSchema.parse(
+        (
+            await post(
+                "/api/recurring-schedules",
+                {
+                    routeId: route1!.id,
+                    effectiveFrom: "2026-09-01",
+                    effectiveTo: "2026-12-31",
+                    weekdays: [1, 2, 3, 4, 5, 6, 7],
+                    plannedStartTime: "06:45",
+                    defaultVehicleId: fx.busA.id,
+                    defaultDriverId: fx.resourcesA.driver.id,
+                },
+                admin,
+            ).expect(201)
+        ).body,
+    );
+    const sched2 = scheduleSchema.parse(
+        (
+            await post(
+                "/api/recurring-schedules",
+                {
+                    routeId: route2!.id,
+                    effectiveFrom: "2026-09-01",
+                    effectiveTo: "2026-12-31",
+                    weekdays: [1, 2, 3, 4, 5, 6, 7],
+                    plannedStartTime: "06:45",
+                    defaultVehicleId: bus2.id,
+                    defaultDriverId: driver2.profile.id,
+                },
+                admin,
+            ).expect(201)
+        ).body,
+    );
+    await post(
+        `/api/recurring-schedules/${sched1.id}/activate`,
+        {},
+        admin,
+    ).expect(200);
+    await post(
+        `/api/recurring-schedules/${sched2.id}/activate`,
+        {},
+        admin,
+    ).expect(200);
+    const trip1 = (
+        await post(
+            "/api/bus-trips",
+            { scheduleId: sched1.id, serviceDate },
+            admin,
+        ).expect(201)
+    ).body;
+    const trip2 = (
+        await post(
+            "/api/bus-trips",
+            { scheduleId: sched2.id, serviceDate },
+            admin,
+        ).expect(201)
+    ).body;
+
+    // Apply a same-trip stop change for student2 on trip1 (so trip1 has a pre-trip overlay)
+    const sameTripReq = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: student2.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${sameTripReq.body.id}/approve`,
+        { reviewNote: "Same-trip Stop B" },
+        admin,
+    ).expect(200);
+
+    // End and re-add student2's daily allocation while trip1 is PLANNED -> stale plannedPassengerId
+    const s2Day = dayIds[student2.id]!;
+    await request(app)
+        .put(`/api/route-plans/${plan.id}/passenger-assignments/${s2Day.dayId}`)
+        .set("Cookie", admin)
+        .send({ expectedAssignmentId: s2Day.assignmentId, target: null })
+        .expect(200);
+    const readded = await request(app)
+        .put(`/api/route-plans/${plan.id}/passenger-assignments/${s2Day.dayId}`)
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: route1!.id, plannedStopId: plannedStopA.id },
+        })
+        .expect(200);
+    const freshAssignmentId = readded.body.assignment.id;
+
+    // Driver start rejects starting with a stale allocation reference on student2's overlay
+    const staleStart = await post(
+        `/api/bus-trips/${trip1.id}/start`,
+        { expectedDataVersion: 2, sourceDeviceKey: "drv-stale-overlay" },
+        driver,
+    ).expect(409);
+    expect(staleStart.body.code).toBe("MANIFEST_HAS_OPERATIONAL_CHANGES");
+
+    // Coordinator reconciles with preserveAppliedAbsences: true -> refreshes plannedPassengerId while keeping Stop B!
+    const refreshed = await post(
+        `/api/bus-trips/${trip1.id}/passengers/regenerate`,
+        { expectedDataVersion: 2, preserveAppliedAbsences: true },
+        admin,
+    ).expect(200);
+    const refreshedS2 = refreshed.body.passengers.find(
+        (p: { student: { id: string } }) => p.student.id === student2.id,
+    );
+    expect(refreshedS2.plannedPassengerId).toBe(freshAssignmentId);
+    expect(refreshedS2.stop.id).toBe(stopB.id);
+
+    // Pre-trip absence for student2 now succeeds because plannedPassengerId points to the live allocation
+    await post(
+        "/api/absence-requests",
+        {
+            studentId: student2.id,
+            serviceDate,
+            direction: "PICKUP",
+            reason: "Sick after allocation refresh",
+        },
+        parent,
+    ).expect(201);
+
+    // Now move studentA cross-trip to trip2, then cancel trip2 while trip1 has student2's pre-trip overlays
+    const moveA = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${moveA.body.id}/approve`,
+        { reviewNote: "Move A to trip2", targetTripId: trip2.id },
+        admin,
+    ).expect(200);
+    await post(
+        `/api/bus-trips/${trip2.id}/cancel`,
+        { expectedDataVersion: 2, reason: "Trip 2 cancelled" },
+        admin,
+    ).expect(200);
+
+    // Driver starts trip1 (which still has student2's overlays) -> restores studentA automatically without 409!
+    const currentT1 = (
+        await get(`/api/bus-trips/${trip1.id}`, admin).expect(200)
+    ).body;
+    await post(
+        `/api/bus-trips/${trip1.id}/start`,
+        {
+            expectedDataVersion: currentT1.dataVersion,
+            sourceDeviceKey: "drv-recover-overlay",
+        },
+        driver,
+    ).expect(200);
+    const startedManifest = await get(
+        `/api/bus-trips/${trip1.id}/passengers`,
+        driver,
+    ).expect(200);
+    expect(startedManifest.body.passengers).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                student: expect.objectContaining({ id: fx.studentA.id }),
+                stop: expect.objectContaining({ id: fx.stopA.id }),
+                disposition: "EXPECTED",
+            }),
+            expect.objectContaining({
+                student: expect.objectContaining({ id: student2.id }),
+                stop: expect.objectContaining({ id: stopB.id }),
+                disposition: "ABSENT_APPROVED",
+            }),
+        ]),
+    );
 });
