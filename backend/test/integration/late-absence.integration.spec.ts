@@ -31,6 +31,7 @@ beforeEach(async () => {
     ]);
     process.env.NOTIFICATION_TOKEN_KEY = "12".repeat(32);
     process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
+    process.env.ABSENCE_DECISIONS_ENABLED = "true";
 });
 
 afterEach(() => {
@@ -38,6 +39,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
     delete process.env.NOTIFICATION_TOKEN_KEY;
     process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
+    process.env.ABSENCE_DECISIONS_ENABLED = "true";
 });
 
 const post = (path: string, body: unknown, cookies = admin) =>
@@ -652,4 +654,54 @@ it("serializes concurrent coordinator approval against driver boarding and compe
     ]);
     const loser = decideApprove.status === 409 ? decideApprove : decideReject;
     expect(loser.body.code).toBe("ABSENCE_ALREADY_DECIDED");
+});
+
+it("gates late decision writes behind ABSENCE_DECISIONS_ENABLED and enforces unique request identity per trip in Postgres", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, { count: 1 });
+    await startTrip(built.trip.id).expect(200);
+    const late = await submitLate(fx.studentA.id).expect(201);
+
+    delete process.env.ABSENCE_DECISIONS_ENABLED;
+    await get("/api/absence-requests/pending", admin).expect(200);
+    await get(`/api/absence-requests/${late.body.id}`, admin).expect(200);
+    await post(
+        `/api/absence-requests/${late.body.id}/approve`,
+        { resolutionNote: "Blocked while disabled" },
+        admin,
+    ).expect(503);
+    await post(
+        `/api/absence-requests/${late.body.id}/reject`,
+        { resolutionNote: "Blocked while disabled" },
+        admin,
+    ).expect(503);
+    await post(
+        `/api/absence-requests/${late.body.id}/clarify`,
+        { resolutionNote: "Blocked while disabled" },
+        admin,
+    ).expect(503);
+
+    process.env.ABSENCE_DECISIONS_ENABLED = "true";
+    await post(
+        `/api/absence-requests/${late.body.id}/reject`,
+        { resolutionNote: "Declined by coordinator" },
+        admin,
+    ).expect(200);
+
+    // Even if an older backend instance ignores REJECTED on replay, Postgres blocks inserting a duplicate row for the same trip/day.
+    const saved = await prisma.absenceRequest.findUniqueOrThrow({
+        where: { id: late.body.id },
+    });
+    await expect(
+        prisma.absenceRequest.create({
+            data: {
+                schoolId: saved.schoolId,
+                registrationDayId: saved.registrationDayId,
+                tripId: saved.tripId,
+                submittedById: saved.submittedById,
+                submittedAt: new Date(),
+                appliedAt: null,
+                status: "PENDING_COORDINATOR",
+            },
+        }),
+    ).rejects.toMatchObject({ code: "P2002" });
 });

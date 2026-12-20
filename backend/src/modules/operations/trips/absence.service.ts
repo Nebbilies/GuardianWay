@@ -267,6 +267,14 @@ function assertPendingForDecision(status: string) {
     }
 }
 
+function requireDecisionsEnabled() {
+    if (process.env.ABSENCE_DECISIONS_ENABLED !== "true") {
+        throw new ServiceUnavailableError(
+            "Late absence decisions are not enabled during this deployment",
+        );
+    }
+}
+
 export async function parentAbsences(actor: Principal, query: unknown) {
     const scoped = requireParent(actor);
     const page = absencePageQuery.parse(query);
@@ -361,6 +369,7 @@ export async function approveLateAbsence(
     metadata: RequestMetadata = {},
 ) {
     const admin = requireSchoolAdmin(actor);
+    requireDecisionsEnabled();
     const data = absenceApproveBody.parse(input);
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
@@ -528,6 +537,7 @@ export async function rejectLateAbsence(
     metadata: RequestMetadata = {},
 ) {
     const admin = requireSchoolAdmin(actor);
+    requireDecisionsEnabled();
     const data = absenceDecisionBody.parse(input);
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
@@ -629,6 +639,7 @@ export async function clarifyLateAbsence(
     metadata: RequestMetadata = {},
 ) {
     const admin = requireSchoolAdmin(actor);
+    requireDecisionsEnabled();
     const data = absenceDecisionBody.parse(input);
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
