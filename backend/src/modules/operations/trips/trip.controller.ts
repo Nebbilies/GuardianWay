@@ -8,7 +8,14 @@ import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
 import { attendanceService } from "./attendance.service";
 import { reconciliationService } from "./reconciliation.service";
-import { submitAbsence, absenceQueue, readAbsence } from "./absence.service";
+import {
+    submitAbsence,
+    absenceQueue,
+    readAbsence,
+    approveLateAbsence,
+    rejectLateAbsence,
+    clarifyLateAbsence,
+} from "./absence.service";
 
 export async function pendingAbsences(req: Request, res: Response) {
     res.set("Cache-Control", "no-store").json(
@@ -28,6 +35,39 @@ export async function absence(req: Request, res: Response) {
     res.status(201).json(
         await submitAbsence(
             authenticatedActor(req),
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function approveAbsence(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await approveLateAbsence(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function rejectAbsence(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await rejectLateAbsence(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function clarifyAbsence(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await clarifyLateAbsence(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
             req.body,
             requestMetadata(req),
         ),

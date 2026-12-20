@@ -82,7 +82,10 @@ import {
     tripBody,
     absenceBody,
     absenceResponse,
-    absenceDetailResponse,
+    absenceDetailViewResponse,
+    absenceCoordinatorDetailResponse,
+    absenceDecisionBody,
+    absenceApproveBody,
     absenceQueueQuery,
     tripPatch,
     cancelBody,
@@ -596,15 +599,54 @@ export function buildOpenApi() {
         "get",
         "/pending",
         "List late absences awaiting coordinator review",
-        pageResponseSchema(absenceDetailResponse),
-        { query: absenceQueueQuery },
+        pageResponseSchema(absenceCoordinatorDetailResponse),
+        {
+            query: absenceQueueQuery,
+            note: "Returns open PENDING_COORDINATOR and NEEDS_CLARIFICATION requests enriched with live trip, passenger, attendance and cross-trip boarding evidence. Never gated by ABSENCE_SUBMISSIONS_ENABLED.",
+        },
     );
     group("Absence requests", "/api/absence-requests", [
         "SCHOOL_ADMIN",
         "PARENT",
-    ])("get", "/{id}", "Read absence request outcome", absenceDetailResponse, {
-        note: "Parents must retain an active link to the student. Reading a request does not process it.",
-    });
+    ])(
+        "get",
+        "/{id}",
+        "Read absence request outcome",
+        absenceDetailViewResponse,
+        {
+            note: "Parents must retain an active link to the student and receive only their child's request fields. School coordinators also receive processedBy and live decision context. Reading a request never processes it.",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/approve",
+        "Approve and apply a late absence request",
+        absenceCoordinatorDetailResponse,
+        {
+            body: absenceApproveBody,
+            note: "Applies a PENDING_COORDINATOR or NEEDS_CLARIFICATION request on an OPEN trip only when the student is EXPECTED with NOT_BOARDED attendance on this trip and no same-date/direction attendance on other trips. Closes the current passenger row and creates an ABSENT_APPROVED successor version atomically, bumps trip dataVersion, notifies authorized recipients, and audits the decision.",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/reject",
+        "Decline a late absence request",
+        absenceCoordinatorDetailResponse,
+        {
+            body: absenceDecisionBody,
+            note: "Records REJECTED with coordinator identity, timestamp, and rationale without mutating TripPassenger, AttendanceEvent, or TripReconciliation. Allowed on OPEN, COMPLETED, and CANCELLED trips (including when the student already boarded).",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/clarify",
+        "Hold a late absence request for clarification",
+        absenceCoordinatorDetailResponse,
+        {
+            body: absenceDecisionBody,
+            note: "Moves an open late absence request to NEEDS_CLARIFICATION on an OPEN trip without changing manifest or attendance records, keeping it in the coordinator queue and notifying parents and school admins.",
+        },
+    );
     const notifications = group("Notifications", "/api/notifications", [
         "SCHOOL_ADMIN",
         "DRIVER",
