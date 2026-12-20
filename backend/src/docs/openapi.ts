@@ -96,6 +96,12 @@ import {
     tripCompletionBody,
     reconciliationResponse,
     tripCompletionReceipt,
+    tripResultsQuery,
+    tripResultsResponse,
+    resultStudentsQuery,
+    resultStudentsResponse,
+    tripResultExamples,
+    studentResultExamples,
     tripStartBody,
     driverTripSchema,
     driverTripDetailSchema,
@@ -125,6 +131,7 @@ type Options = {
     note?: string;
     media?: string;
     refreshCookie?: boolean;
+    examples?: Record<string, { value: unknown }>;
     fixtureExamples?: Record<string, { value: unknown }>;
 };
 function jsonSchema(schema: z.ZodType, io: "input" | "output" = "input") {
@@ -193,8 +200,9 @@ export function buildOpenApi() {
                 content: {
                     [options.media ?? "application/json"]: {
                         schema: jsonSchema(response, "output"),
-                        ...(options.fixtureExamples && {
-                            examples: options.fixtureExamples,
+                        ...((options.examples || options.fixtureExamples) && {
+                            examples:
+                                options.examples ?? options.fixtureExamples,
                         }),
                     },
                 },
@@ -490,6 +498,26 @@ export function buildOpenApi() {
         "/{id}/deactivate",
         "Deactivate schedule",
         scheduleSchema,
+    );
+    const results = group("Trips", "/api/trip-results", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ]);
+    results("get", "", "Search trip history", tripResultsResponse, {
+        examples: tripResultExamples,
+        query: tripResultsQuery,
+        note: "Supply 1 to 31 inclusive school-local service dates. A parent needs the same tracking grant at planned start and at read time. Totals count visible trips. School coordinators also receive actual assignment segments.",
+    });
+    results(
+        "get",
+        "/{tripId}/students",
+        "Compare planned and recorded student results",
+        resultStudentsResponse,
+        {
+            examples: studentResultExamples,
+            query: resultStudentsQuery,
+            note: "Filter by studentId for original movements, scoped revisions, transfers, related vehicle segments, saved closing evidence and absence decisions. A missing boarding alone cannot establish absence. An inaccessible explicit identifier returns 404.",
+        },
     );
     const trips = group("Trips", "/api/bus-trips", school);
     // Agreed BL-091 policy: saved itinerary, half-open windows, no buffer.

@@ -6,6 +6,16 @@ export {
     absenceQueueQuery,
 } from "./absence.service";
 export { tripSchema, tripDetailSchema } from "./trip.responses";
+export {
+    tripResultExamples,
+    studentResultExamples,
+} from "./trip-results.examples";
+export {
+    tripResultsQuery,
+    tripResultsResponse,
+    resultStudentsQuery,
+    resultStudentsResponse,
+} from "./trip-results.contracts";
 export { manifestSchema } from "./manifest.responses";
 export { manualAttendanceBody } from "./attendance.contracts";
 export { manualAttendanceResponse } from "./attendance.responses";
