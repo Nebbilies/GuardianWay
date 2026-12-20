@@ -292,12 +292,16 @@ export const absenceRepository = {
             appliedAt: Date | null;
             resolutionNote: string;
         },
+        expectedProcessedAt?: Date | null,
     ) {
         return db.absenceRequest.updateMany({
             where: {
                 schoolId,
                 id,
                 status: { in: openCoordinatorStatuses },
+                ...(expectedProcessedAt !== undefined
+                    ? { processedAt: expectedProcessedAt }
+                    : {}),
             },
             data,
         });

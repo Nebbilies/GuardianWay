@@ -2,9 +2,10 @@ import { beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest";
 import request from "supertest";
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
+import bcrypt from "bcrypt";
 import prisma from "../../src/config/prisma";
 import redis from "../../src/config/redis";
-import { resetAndSeed, type Fixture } from "./fixtures";
+import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
 import { buildDriverTrip, replacementDriver } from "./helpers/driver-trip";
 import { dispatchNotifications } from "../../src/modules/system/notifications/notification.worker";
@@ -143,7 +144,7 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     ).expect(403);
     await post(
         `/api/absence-requests/${late.body.id}/clarify`,
-        { resolutionNote: "Wrong school" },
+        { resolutionNote: "Wrong school", expectedProcessedAt: null },
         foreign,
     ).expect(404);
 
@@ -155,7 +156,10 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     });
     const clarified = await post(
         `/api/absence-requests/${late.body.id}/clarify`,
-        { resolutionNote: "Called parent to confirm student is still home" },
+        {
+            resolutionNote: "Called parent to confirm student is still home",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(200);
     expect(clarified.body).toMatchObject({
@@ -559,7 +563,7 @@ it("blocks approve/clarify on completed trips and resolution conflicts while all
     expect(approveClosed.body.code).toBe("ABSENCE_TRIP_NOT_OPEN");
     const clarifyClosed = await post(
         `/api/absence-requests/${lateA.body.id}/clarify`,
-        { resolutionNote: "After close" },
+        { resolutionNote: "After close", expectedProcessedAt: null },
         admin,
     ).expect(409);
     expect(clarifyClosed.body.code).toBe("ABSENCE_TRIP_NOT_OPEN");
@@ -676,7 +680,7 @@ it("gates late decision writes behind ABSENCE_DECISIONS_ENABLED and enforces uni
     ).expect(503);
     await post(
         `/api/absence-requests/${late.body.id}/clarify`,
-        { resolutionNote: "Blocked while disabled" },
+        { resolutionNote: "Blocked while disabled", expectedProcessedAt: null },
         admin,
     ).expect(503);
 
@@ -704,4 +708,121 @@ it("gates late decision writes behind ABSENCE_DECISIONS_ENABLED and enforces uni
             },
         }),
     ).rejects.toMatchObject({ code: "P2002" });
+});
+
+it("rejects stale clarification retries so a lost response cannot overwrite a newer coordinator clarification", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, { count: 1 });
+    await startTrip(built.trip.id).expect(200);
+    const late = await submitLate(fx.studentA.id).expect(201);
+
+    const secondAdminUser = await prisma.userAccount.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            email: "admin-a-2@gw.test",
+            displayName: "Second Coordinator",
+            role: "SCHOOL_ADMIN",
+            status: "ACTIVE",
+            activatedAt: new Date(),
+            passwordHash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+    });
+    const secondAdmin = await loginAs(app, secondAdminUser.email);
+
+    // Coordinator 1 records the initial clarification
+    const first = await post(
+        `/api/absence-requests/${late.body.id}/clarify`,
+        {
+            resolutionNote: "Coordinator 1: waiting for parent callback",
+            expectedProcessedAt: null,
+        },
+        admin,
+    ).expect(200);
+    const notifAfterFirst = await prisma.notification.count();
+
+    // Coordinator 1 replays the lost initial request -> rejected with ABSENCE_VERSION_CONFLICT, no duplicate notification
+    const replayFirst = await post(
+        `/api/absence-requests/${late.body.id}/clarify`,
+        {
+            resolutionNote: "Coordinator 1: waiting for parent callback",
+            expectedProcessedAt: null,
+        },
+        admin,
+    ).expect(409);
+    expect(replayFirst.body.code).toBe("ABSENCE_VERSION_CONFLICT");
+    expect(await prisma.notification.count()).toBe(notifAfterFirst);
+
+    // Coordinator 2 intentionally updates the clarification using the observed processedAt token
+    const second = await post(
+        `/api/absence-requests/${late.body.id}/clarify`,
+        {
+            resolutionNote: "Coordinator 2: driver confirmed stop not reached",
+            expectedProcessedAt: first.body.processedAt,
+        },
+        secondAdmin,
+    ).expect(200);
+    expect(second.body).toMatchObject({
+        status: "NEEDS_CLARIFICATION",
+        processedBy: { id: secondAdminUser.id },
+        resolutionNote: "Coordinator 2: driver confirmed stop not reached",
+    });
+    const notifAfterSecond = await prisma.notification.count();
+
+    // Stale replay from Coordinator 1 (against null or first.processedAt) cannot overwrite Coordinator 2's note
+    for (const staleToken of [null, first.body.processedAt]) {
+        const stale = await post(
+            `/api/absence-requests/${late.body.id}/clarify`,
+            {
+                resolutionNote: "Coordinator 1: stale retry",
+                expectedProcessedAt: staleToken,
+            },
+            admin,
+        ).expect(409);
+        expect(stale.body.code).toBe("ABSENCE_VERSION_CONFLICT");
+    }
+    expect(await prisma.notification.count()).toBe(notifAfterSecond);
+
+    const saved = await get(
+        `/api/absence-requests/${late.body.id}`,
+        admin,
+    ).expect(200);
+    expect(saved.body).toMatchObject({
+        status: "NEEDS_CLARIFICATION",
+        processedBy: { id: secondAdminUser.id },
+        processedAt: second.body.processedAt,
+        resolutionNote: "Coordinator 2: driver confirmed stop not reached",
+    });
+
+    // Stale expectedProcessedAt on approve/reject is also rejected cleanly
+    const staleApprove = await post(
+        `/api/absence-requests/${late.body.id}/approve`,
+        {
+            resolutionNote: "Approving stale state",
+            expectedProcessedAt: first.body.processedAt,
+        },
+        admin,
+    ).expect(409);
+    expect(staleApprove.body.code).toBe("ABSENCE_VERSION_CONFLICT");
+
+    // Audit trail captures the displaced processedAt and processedById
+    const audits = await prisma.auditLog.findMany({
+        where: {
+            subjectKind: "ABSENCE_REQUEST",
+            subjectReference: late.body.id,
+            action: "absence.clarification_requested",
+        },
+        orderBy: { occurredAt: "asc" },
+    });
+    expect(audits).toHaveLength(2);
+    expect(audits[1]!.changeSummary).toMatchObject({
+        before: {
+            status: "NEEDS_CLARIFICATION",
+            processedById: fx.adminA.id,
+            processedAt: first.body.processedAt,
+        },
+        after: {
+            status: "NEEDS_CLARIFICATION",
+            processedById: secondAdminUser.id,
+            processedAt: second.body.processedAt,
+        },
+    });
 });

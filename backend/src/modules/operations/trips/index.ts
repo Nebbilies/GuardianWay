@@ -6,6 +6,7 @@ export {
     absenceDetailViewResponse,
     absenceCoordinatorDetailResponse,
     absenceDecisionBody,
+    absenceClarifyBody,
     absenceApproveBody,
     absencePageQuery,
     absenceQueueQuery,

@@ -85,6 +85,7 @@ import {
     absenceDetailViewResponse,
     absenceCoordinatorDetailResponse,
     absenceDecisionBody,
+    absenceClarifyBody,
     absenceApproveBody,
     absencePageQuery,
     absenceQueueQuery,
@@ -655,8 +656,8 @@ export function buildOpenApi() {
         "Hold a late absence request for clarification",
         absenceCoordinatorDetailResponse,
         {
-            body: absenceDecisionBody,
-            note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503). Moves an open late absence request to NEEDS_CLARIFICATION on an OPEN trip without changing manifest or attendance records, keeping it in the coordinator queue and notifying parents and school admins.",
+            body: absenceClarifyBody,
+            note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for initial clarification or the current processedAt timestamp to replace an existing clarification). Stale retries return 409 ABSENCE_VERSION_CONFLICT without overwriting a newer clarification or duplicating notifications; reload GET /api/absence-requests/{id} to recover.",
         },
     );
     const notifications = group("Notifications", "/api/notifications", [

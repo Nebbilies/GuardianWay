@@ -66,6 +66,14 @@ export const absencePageQuery = z
 export const absenceDecisionBody = z
     .object({
         resolutionNote: z.string().trim().min(1).max(1000),
+        expectedProcessedAt: z.iso.datetime().nullable().optional(),
+    })
+    .strict();
+
+export const absenceClarifyBody = z
+    .object({
+        resolutionNote: z.string().trim().min(1).max(1000),
+        expectedProcessedAt: z.iso.datetime().nullable(),
     })
     .strict();
 

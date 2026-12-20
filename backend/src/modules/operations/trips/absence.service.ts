@@ -28,6 +28,7 @@ import {
 import {
     absenceApproveBody,
     absenceBody,
+    absenceClarifyBody,
     absenceDecisionBody,
     absencePageQuery,
     absenceQueueQuery,
@@ -38,6 +39,7 @@ import { requireTripReader } from "./trip-access.service";
 export {
     absenceApproveBody,
     absenceBody,
+    absenceClarifyBody,
     absenceCoordinatorDetailResponse,
     absenceDecisionBody,
     absenceDetailResponse,
@@ -275,6 +277,36 @@ function requireDecisionsEnabled() {
     }
 }
 
+function parseExpectedProcessedAt(
+    expected: string | null | undefined,
+): Date | null | undefined {
+    if (expected === undefined) {
+        return undefined;
+    }
+    return expected === null ? null : new Date(expected);
+}
+
+function assertExpectedProcessedAt(
+    actual: Date | null,
+    expected: Date | null | undefined,
+) {
+    if (expected === undefined) {
+        return;
+    }
+    const same =
+        actual === null && expected === null
+            ? true
+            : actual !== null &&
+              expected !== null &&
+              actual.getTime() === expected.getTime();
+    if (!same) {
+        throw new ConflictError(
+            "Absence request was updated by another action; reload before retrying",
+            "ABSENCE_VERSION_CONFLICT",
+        );
+    }
+}
+
 export async function parentAbsences(actor: Principal, query: unknown) {
     const scoped = requireParent(actor);
     const page = absencePageQuery.parse(query);
@@ -371,6 +403,9 @@ export async function approveLateAbsence(
     const admin = requireSchoolAdmin(actor);
     requireDecisionsEnabled();
     const data = absenceApproveBody.parse(input);
+    const expectedProcessedAt = parseExpectedProcessedAt(
+        data.expectedProcessedAt,
+    );
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
         const initial = await repository.detail(db, admin.schoolId, id);
@@ -389,6 +424,7 @@ export async function approveLateAbsence(
             throw new NotFoundError("Absence request not found");
         }
         assertPendingForDecision(row.status);
+        assertExpectedProcessedAt(row.processedAt, expectedProcessedAt);
         if (
             trip.status !== "OPEN" ||
             !trip.startedAt ||
@@ -469,11 +505,14 @@ export async function approveLateAbsence(
                 appliedAt: at,
                 resolutionNote: data.resolutionNote,
             },
+            expectedProcessedAt,
         );
         if (updated.count !== 1) {
             throw new ConflictError(
-                "Absence request has already been decided",
-                "ABSENCE_ALREADY_DECIDED",
+                "Absence request was updated by another action; reload before retrying",
+                expectedProcessedAt !== undefined
+                    ? "ABSENCE_VERSION_CONFLICT"
+                    : "ABSENCE_ALREADY_DECIDED",
             );
         }
         await repository.bump(db, trip.id);
@@ -539,6 +578,9 @@ export async function rejectLateAbsence(
     const admin = requireSchoolAdmin(actor);
     requireDecisionsEnabled();
     const data = absenceDecisionBody.parse(input);
+    const expectedProcessedAt = parseExpectedProcessedAt(
+        data.expectedProcessedAt,
+    );
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
         const initial = await repository.detail(db, admin.schoolId, id);
@@ -553,6 +595,7 @@ export async function rejectLateAbsence(
             throw new NotFoundError("Absence request not found");
         }
         assertPendingForDecision(row.status);
+        assertExpectedProcessedAt(row.processedAt, expectedProcessedAt);
         const { projected, otherTripIds } = await loadDecisionEvidence(
             db,
             admin.schoolId,
@@ -576,11 +619,14 @@ export async function rejectLateAbsence(
                 appliedAt: null,
                 resolutionNote: data.resolutionNote,
             },
+            expectedProcessedAt,
         );
         if (updated.count !== 1) {
             throw new ConflictError(
-                "Absence request has already been decided",
-                "ABSENCE_ALREADY_DECIDED",
+                "Absence request was updated by another action; reload before retrying",
+                expectedProcessedAt !== undefined
+                    ? "ABSENCE_VERSION_CONFLICT"
+                    : "ABSENCE_ALREADY_DECIDED",
             );
         }
         const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
@@ -640,7 +686,10 @@ export async function clarifyLateAbsence(
 ) {
     const admin = requireSchoolAdmin(actor);
     requireDecisionsEnabled();
-    const data = absenceDecisionBody.parse(input);
+    const data = absenceClarifyBody.parse(input);
+    const expectedProcessedAt = parseExpectedProcessedAt(
+        data.expectedProcessedAt,
+    );
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
         const initial = await repository.detail(db, admin.schoolId, id);
@@ -659,6 +708,7 @@ export async function clarifyLateAbsence(
             throw new NotFoundError("Absence request not found");
         }
         assertPendingForDecision(row.status);
+        assertExpectedProcessedAt(row.processedAt, expectedProcessedAt);
         if (
             trip.status !== "OPEN" ||
             !trip.startedAt ||
@@ -688,11 +738,12 @@ export async function clarifyLateAbsence(
                 appliedAt: null,
                 resolutionNote: data.resolutionNote,
             },
+            expectedProcessedAt,
         );
         if (updated.count !== 1) {
             throw new ConflictError(
-                "Absence request has already been decided",
-                "ABSENCE_ALREADY_DECIDED",
+                "Absence request was updated by another action; reload before retrying",
+                "ABSENCE_VERSION_CONFLICT",
             );
         }
         const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
@@ -725,10 +776,14 @@ export async function clarifyLateAbsence(
                 subjectReference: row.id,
                 before: {
                     status: row.status,
+                    processedAt: row.processedAt?.toISOString() ?? null,
+                    processedById: row.processedById,
                     tripStatus: trip.status,
                 },
                 after: {
                     status: "NEEDS_CLARIFICATION",
+                    processedAt: at.toISOString(),
+                    processedById: admin.accountId,
                     tripId: trip.id,
                     studentId,
                 },
