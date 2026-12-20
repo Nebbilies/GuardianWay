@@ -1090,7 +1090,7 @@ it("recovers identical pending retries after trip start or cutoff, gates approva
     const { trip, stopB } = await buildTwoStopTrip();
 
     // OpenAPI documents both 200 and 201 for POST /api/stop-change-requests
-    const spec = (await get("/api/docs/openapi.json", admin).expect(200)).body;
+    const spec = (await get("/api/openapi.json", admin).expect(200)).body;
     const responses = spec.paths["/api/stop-change-requests"].post.responses;
     expect(responses["200"].content["application/json"].schema).toEqual(
         responses["201"].content["application/json"].schema,
