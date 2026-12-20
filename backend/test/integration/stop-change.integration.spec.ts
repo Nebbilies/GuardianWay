@@ -1004,7 +1004,7 @@ it("approves Path C (cross-trip move via targetTripId), enforces capacity, prese
     ).toBe(true);
 });
 
-it("allows pre-trip absence after an approved stop change, blocks stop change for absent student, and handles concurrent review and post-start stale rejection", async () => {
+it("handles concurrent coordinator review and post-start stale rejection", async () => {
     const { trip, stopB, student2 } = await buildTwoStopTrip();
 
     const created = await post(
@@ -1032,34 +1032,6 @@ it("allows pre-trip absence after an approved stop change, blocks stop change fo
         ),
     ]);
     expect([r1.status, r2.status].sort()).toEqual([200, 409]);
-
-    // If approve won, pre-trip absence still succeeds on the stop-changed passenger
-    if (r1.status === 200) {
-        const absence = await post(
-            "/api/absence-requests",
-            {
-                studentId: fx.studentA.id,
-                serviceDate,
-                direction: "PICKUP",
-                reason: "Child woke up sick",
-            },
-            parent,
-        ).expect(201);
-        expect(absence.body.status).toBe("APPLIED");
-
-        // Now studentA is ABSENT_APPROVED, so another stop-change request is blocked with 409 STOP_CHANGE_STUDENT_ABSENT
-        const blocked = await post(
-            "/api/stop-change-requests",
-            {
-                studentId: fx.studentA.id,
-                serviceDate,
-                direction: "PICKUP",
-                requestedStopId: fx.stopA.id,
-            },
-            parent,
-        ).expect(409);
-        expect(blocked.body.code).toBe("STOP_CHANGE_STUDENT_ABSENT");
-    }
 
     // Submit a PENDING stop change for student2, then start the trip
     const pending2 = await post(
@@ -1099,6 +1071,52 @@ it("allows pre-trip absence after an approved stop change, blocks stop change fo
         admin,
     ).expect(200);
     expect(lateReject.body.status).toBe("REJECTED");
+});
+
+it("allows pre-trip absence after an approved stop change and blocks subsequent stop changes for absent students", async () => {
+    const { stopB } = await buildTwoStopTrip();
+
+    const created = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+
+    await post(
+        `/api/stop-change-requests/${created.body.id}/approve`,
+        { reviewNote: "Approved for Stop B" },
+        admin,
+    ).expect(200);
+
+    const absence = await post(
+        "/api/absence-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            reason: "Child woke up sick",
+        },
+        parent,
+    ).expect(201);
+    expect(absence.body.status).toBe("APPLIED");
+
+    // Now studentA is ABSENT_APPROVED, so another stop-change request is blocked with 409 STOP_CHANGE_STUDENT_ABSENT
+    const blocked = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: fx.stopA.id,
+        },
+        parent,
+    ).expect(409);
+    expect(blocked.body.code).toBe("STOP_CHANGE_STUDENT_ABSENT");
 });
 
 it("recovers identical pending retries after trip start or cutoff, gates approvals via STOP_CHANGE_APPROVALS_ENABLED, and documents 200+201 in OpenAPI", async () => {
