@@ -162,10 +162,10 @@ async function record(
         ? trip.stops.find((row) => row.id === input.tripStopId)
         : undefined;
     const { occurredAt } = input;
-    // Preserve a driver's BOARD observed before a post-start late absence approval
-    // closed the EXPECTED passenger version, so the child still enters reconciliation.
+    // Preserve driver movements (BOARD and ALIGHT) observed before a post-start late
+    // absence approval closed the EXPECTED passenger version, so the full journey can
+    // still be recorded at its true times and enter evidence-based reconciliation.
     const supersededByLateAbsence =
-        input.eventKind === "BOARD" &&
         passenger.effectiveTo !== null &&
         passenger.disposition === "EXPECTED" &&
         !passenger.absenceRequestId &&

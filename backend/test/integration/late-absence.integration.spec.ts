@@ -986,3 +986,84 @@ it("preserves a driver BOARD observed before late approval so the student enters
         driver,
     ).expect(200);
 });
+
+it("preserves both pre-approval BOARD and pre-approval ALIGHT on the superseded EXPECTED passenger version at their true times", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, { count: 1 });
+    const started = await startTrip(built.trip.id).expect(200);
+    const passengerV1 = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: built.trip.id,
+            studentId: fx.studentA.id,
+            effectiveTo: null,
+        },
+    });
+    const startedMs = new Date(started.body.trip.startedAt).getTime();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const boardAt = new Date(Math.max(startedMs + 1, Date.now() - 10));
+    const alightAt = new Date(boardAt.getTime() + 5);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    const late = await submitLate(fx.studentA.id).expect(201);
+    await post(
+        `/api/absence-requests/${late.body.id}/approve`,
+        {
+            resolutionNote: "Approved after both movements occurred unsaved",
+            expectedProcessedAt: null,
+        },
+        admin,
+    ).expect(200);
+
+    // ALIGHT without prior BOARD is still rejected
+    await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV1.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "ALIGHT",
+            occurredAt: alightAt.toISOString(),
+            reason: "Out-of-order alight",
+        },
+        driver,
+    ).expect(409);
+
+    // Original BOARD followed by original ALIGHT both commit on v1 at their true pre-approval times
+    const boarded = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV1.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "BOARD",
+            occurredAt: boardAt.toISOString(),
+            reason: "Pre-approval boarding",
+        },
+        driver,
+    ).expect(200);
+    expect(boarded.body.attendanceStatus).toBe("ON_BOARD");
+
+    const alighted = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV1.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "ALIGHT",
+            occurredAt: alightAt.toISOString(),
+            reason: "Pre-approval alighting",
+        },
+        driver,
+    ).expect(200);
+    expect(alighted.body.attendanceStatus).toBe("ALIGHTED");
+    expect(alighted.body.event.occurredAt).toBe(alightAt.toISOString());
+
+    await post(
+        `/api/bus-trips/${built.trip.id}/complete`,
+        {
+            expectedDataVersion: alighted.body.dataVersion,
+            expectedAssignmentId: started.body.assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(200);
+});
