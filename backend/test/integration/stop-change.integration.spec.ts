@@ -1907,3 +1907,902 @@ it("restores a cancelled cross-trip move on driver start even when another pre-t
         ]),
     );
 });
+
+it("preserves both ad-hoc stops and original stopChangeRequestId bindings when a second Path B stop is inserted before the first", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, { count: 2 });
+    const student2Id = built.demands[1]!.studentId;
+    const stopC = await createStop("STOP_B1", { name: "Inserted First (C)" });
+    const stopD = await createStop("STOP_B2", {
+        name: "Inserted Before C (D)",
+    });
+
+    const req1 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopC.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req1.body.id}/approve`,
+        {
+            reviewNote: "Insert C at seq 2",
+            newTripStop: {
+                sequenceNo: 2,
+                plannedAt: "2026-09-08T07:15:00+07:00",
+            },
+        },
+        admin,
+    ).expect(200);
+
+    const req2 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: student2Id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopD.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req2.body.id}/approve`,
+        {
+            reviewNote: "Insert D at seq 2 before C",
+            newTripStop: {
+                sequenceNo: 2,
+                plannedAt: "2026-09-08T07:08:00+07:00",
+            },
+        },
+        admin,
+    ).expect(200);
+
+    // Active stops preserve originating changeRequestIds (C retains req1, D has req2)
+    const activeStops = await prisma.tripStop.findMany({
+        where: { tripId: built.trip.id, effectiveTo: null },
+        orderBy: { sequenceNo: "asc" },
+    });
+    expect(activeStops.map((s) => s.stopId)).toEqual([
+        fx.stopA.id,
+        stopD.id,
+        stopC.id,
+        built.trip.stops[1].stopId,
+    ]);
+    expect(activeStops[1]!.changeRequestId).toBe(req2.body.id);
+    expect(activeStops[2]!.changeRequestId).toBe(req1.body.id);
+
+    // Regenerate (preserveAppliedAbsences) and start both succeed and preserve each passenger's original binding
+    const tripNow = (
+        await get(`/api/bus-trips/${built.trip.id}`, admin).expect(200)
+    ).body;
+    await post(
+        `/api/bus-trips/${built.trip.id}/passengers/regenerate`,
+        {
+            expectedDataVersion: tripNow.dataVersion,
+            preserveAppliedAbsences: true,
+        },
+        admin,
+    ).expect(200);
+    await post(
+        `/api/bus-trips/${built.trip.id}/start`,
+        {
+            expectedDataVersion: tripNow.dataVersion,
+            sourceDeviceKey: "drv-two-adhoc",
+        },
+        driver,
+    ).expect(200);
+
+    const activePassengers = await prisma.tripPassenger.findMany({
+        where: { tripId: built.trip.id, effectiveTo: null },
+    });
+    expect(
+        activePassengers.find((p) => p.studentId === fx.studentA.id),
+    ).toMatchObject({
+        tripStopId: activeStops[2]!.id,
+        stopChangeRequestId: req1.body.id,
+    });
+    expect(
+        activePassengers.find((p) => p.studentId === student2Id),
+    ).toMatchObject({
+        tripStopId: activeStops[1]!.id,
+        stopChangeRequestId: req2.body.id,
+    });
+});
+
+it("restores a chained cross-trip move onto the intermediate trip when the final receiving trip is cancelled after the original trip has started", async () => {
+    await prisma.schoolPolicyVersion.update({
+        where: { id: fx.resourcesA.policy.id },
+        data: { dropoffDepartureTime: new Date("1970-01-01T15:00Z") },
+    });
+    const stopB = await createStop("STOP_CH2", { name: "Chain Stop B" });
+    const stopC = await createStop("STOP_CH3", { name: "Chain Stop C" });
+    const terminal = await createStop("TERM_CH", { kind: "SCHOOL" });
+    const bus2 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-CH2",
+                plateNumber: "51B-55552",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const bus3 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-CH3",
+                plateNumber: "51B-55553",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const driver2 = await replacementDriver(app, fx.schoolA.id);
+    const driver3User = await prisma.userAccount.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            email: "driver3@gw.test",
+            displayName: "Driver 3",
+            role: "DRIVER",
+            status: "ACTIVE",
+            activatedAt: new Date(),
+            passwordHash: fx.driverA.passwordHash,
+        },
+    });
+    const driver3Profile = await prisma.driverProfile.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            accountId: driver3User.id,
+            code: "DRV-CH3",
+            fullName: "Driver 3",
+            phone: "0900000003",
+            status: "AVAILABLE",
+        },
+    });
+
+    const draft = await post(
+        "/api/route-plans",
+        {
+            referenceDate: serviceDate,
+            direction: "PICKUP",
+            policyVersionId: fx.resourcesA.policy.id,
+            effectiveFrom: "2026-09-01",
+            effectiveTo: "2026-12-31",
+            routes: [
+                {
+                    routeCode: "RCH1",
+                    label: "Chain Route 1",
+                    vehicleId: fx.busA.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: fx.stopA.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+                {
+                    routeCode: "RCH2",
+                    label: "Chain Route 2",
+                    vehicleId: bus2.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: stopB.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+                {
+                    routeCode: "RCH3",
+                    label: "Chain Route 3",
+                    vehicleId: bus3.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: stopC.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+            ],
+        },
+        admin,
+    ).expect(201);
+    const plan = planSchema.parse(
+        (
+            await post(
+                `/api/route-plans/${draft.body.id}/approve`,
+                { approvalToken: draft.body.approvalToken },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const [r1, r2, r3] = plan.routes;
+
+    await post(
+        `/api/students/${fx.studentA.id}/guardians`,
+        {
+            guardianAccountId: fx.parentA.id,
+            relationshipLabel: "Parent",
+            canTrack: true,
+            canRequest: true,
+        },
+        admin,
+    ).expect(201);
+    const reg = await post(
+        "/api/service-registrations",
+        {
+            studentId: fx.studentA.id,
+            days: [
+                {
+                    serviceDate,
+                    direction: "PICKUP",
+                    requestedStopId: fx.stopA.id,
+                },
+            ],
+        },
+        parent,
+    ).expect(201);
+    const approvedReg = registrationSchema.parse(
+        (
+            await post(
+                `/api/service-registrations/${reg.body.id}/approve`,
+                {
+                    assignments: [
+                        {
+                            registrationDayId: reg.body.days[0].id,
+                            approvedStopId: fx.stopA.id,
+                        },
+                    ],
+                },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const stopAPlanned = r1!.stops.find((s) => s.stopId === fx.stopA.id)!;
+    await request(app)
+        .put(
+            `/api/route-plans/${plan.id}/passenger-assignments/${approvedReg.days[0]!.id}`,
+        )
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: r1!.id, plannedStopId: stopAPlanned.id },
+        })
+        .expect(200);
+
+    const makeTrip = async (
+        routeId: string,
+        vehicleId: string,
+        driverId: string,
+    ) => {
+        const sched = scheduleSchema.parse(
+            (
+                await post(
+                    "/api/recurring-schedules",
+                    {
+                        routeId,
+                        effectiveFrom: "2026-09-01",
+                        effectiveTo: "2026-12-31",
+                        weekdays: [1, 2, 3, 4, 5, 6, 7],
+                        plannedStartTime: "06:45",
+                        defaultVehicleId: vehicleId,
+                        defaultDriverId: driverId,
+                    },
+                    admin,
+                ).expect(201)
+            ).body,
+        );
+        await post(
+            `/api/recurring-schedules/${sched.id}/activate`,
+            {},
+            admin,
+        ).expect(200);
+        return (
+            await post(
+                "/api/bus-trips",
+                { scheduleId: sched.id, serviceDate },
+                admin,
+            ).expect(201)
+        ).body;
+    };
+    const trip1 = await makeTrip(r1!.id, fx.busA.id, fx.resourcesA.driver.id);
+    const trip2 = await makeTrip(r2!.id, bus2.id, driver2.profile.id);
+    const trip3 = await makeTrip(r3!.id, bus3.id, driver3Profile.id);
+
+    // Chained move: T1 -> T2 (req1), then T1 starts, then T2 -> T3 (req2), then T3 cancelled
+    const req1 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req1.body.id}/approve`,
+        { reviewNote: "Move to T2", targetTripId: trip2.id },
+        admin,
+    ).expect(200);
+
+    await post(
+        `/api/bus-trips/${trip1.id}/start`,
+        { expectedDataVersion: 2, sourceDeviceKey: "drv-chain-1" },
+        driver,
+    ).expect(200);
+
+    const req2 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopC.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req2.body.id}/approve`,
+        { reviewNote: "Move to T3", targetTripId: trip3.id },
+        admin,
+    ).expect(200);
+
+    await post(
+        `/api/bus-trips/${trip3.id}/cancel`,
+        { expectedDataVersion: 2, reason: "T3 cancelled" },
+        admin,
+    ).expect(200);
+
+    // Regenerating T2 with preserveAppliedAbsences restores studentA onto T2 at Stop B with req1
+    const restoredT2 = await post(
+        `/api/bus-trips/${trip2.id}/passengers/regenerate`,
+        { expectedDataVersion: 3, preserveAppliedAbsences: true },
+        admin,
+    ).expect(200);
+    expect(restoredT2.body.passengers).toEqual([
+        expect.objectContaining({
+            student: expect.objectContaining({ id: fx.studentA.id }),
+            stop: expect.objectContaining({ id: stopB.id }),
+            plannedPassengerId: null,
+            disposition: "EXPECTED",
+        }),
+    ]);
+
+    // And T2 starts cleanly with studentA restored!
+    await post(
+        `/api/bus-trips/${trip2.id}/start`,
+        { expectedDataVersion: 4, sourceDeviceKey: "drv-chain-2" },
+        driver2.cookies,
+    ).expect(200);
+});
+
+it("restores an earlier same-trip stop change on T1 after a later cross-trip move to T2 is cancelled, and skips restoring if a non-cancelled T3 already holds the day", async () => {
+    await prisma.schoolPolicyVersion.update({
+        where: { id: fx.resourcesA.policy.id },
+        data: { dropoffDepartureTime: new Date("1970-01-01T15:00Z") },
+    });
+    const stopB = await createStop("STOP_SB1", { name: "Same-trip Stop B" });
+    const stopC = await createStop("STOP_SC2", { name: "Target Trip Stop C" });
+    const terminal = await createStop("TERM_SB", { kind: "SCHOOL" });
+    const bus2 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-SB2",
+                plateNumber: "51B-66662",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const bus3 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-SB3",
+                plateNumber: "51B-66663",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const driver2 = await replacementDriver(app, fx.schoolA.id);
+    const driver3User = await prisma.userAccount.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            email: "driver3sb@gw.test",
+            displayName: "Driver 3 SB",
+            role: "DRIVER",
+            status: "ACTIVE",
+            activatedAt: new Date(),
+            passwordHash: fx.driverA.passwordHash,
+        },
+    });
+    const driver3Profile = await prisma.driverProfile.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            accountId: driver3User.id,
+            code: "DRV-SB3",
+            fullName: "Driver 3 SB",
+            phone: "0900000013",
+            status: "AVAILABLE",
+        },
+    });
+
+    const draft = await post(
+        "/api/route-plans",
+        {
+            referenceDate: serviceDate,
+            direction: "PICKUP",
+            policyVersionId: fx.resourcesA.policy.id,
+            effectiveFrom: "2026-09-01",
+            effectiveTo: "2026-12-31",
+            routes: [
+                {
+                    routeCode: "RSB1",
+                    label: "Route 1 with A and B",
+                    vehicleId: fx.busA.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: fx.stopA.id, plannedTime: "06:55" },
+                        { stopId: stopB.id, plannedTime: "07:05" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+                {
+                    routeCode: "RSB2",
+                    label: "Route 2 with C",
+                    vehicleId: bus2.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: stopC.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+            ],
+        },
+        admin,
+    ).expect(201);
+    const plan = planSchema.parse(
+        (
+            await post(
+                `/api/route-plans/${draft.body.id}/approve`,
+                { approvalToken: draft.body.approvalToken },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const [r1, r2] = plan.routes;
+
+    await post(
+        `/api/students/${fx.studentA.id}/guardians`,
+        {
+            guardianAccountId: fx.parentA.id,
+            relationshipLabel: "Parent",
+            canTrack: true,
+            canRequest: true,
+        },
+        admin,
+    ).expect(201);
+    const reg = await post(
+        "/api/service-registrations",
+        {
+            studentId: fx.studentA.id,
+            days: [
+                {
+                    serviceDate,
+                    direction: "PICKUP",
+                    requestedStopId: fx.stopA.id,
+                },
+            ],
+        },
+        parent,
+    ).expect(201);
+    const approvedReg = registrationSchema.parse(
+        (
+            await post(
+                `/api/service-registrations/${reg.body.id}/approve`,
+                {
+                    assignments: [
+                        {
+                            registrationDayId: reg.body.days[0].id,
+                            approvedStopId: fx.stopA.id,
+                        },
+                    ],
+                },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const stopAPlanned = r1!.stops.find((s) => s.stopId === fx.stopA.id)!;
+    await request(app)
+        .put(
+            `/api/route-plans/${plan.id}/passenger-assignments/${approvedReg.days[0]!.id}`,
+        )
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: r1!.id, plannedStopId: stopAPlanned.id },
+        })
+        .expect(200);
+
+    const makeTrip = async (
+        routeId: string,
+        vehicleId: string,
+        driverId: string,
+    ) => {
+        const sched = scheduleSchema.parse(
+            (
+                await post(
+                    "/api/recurring-schedules",
+                    {
+                        routeId,
+                        effectiveFrom: "2026-09-01",
+                        effectiveTo: "2026-12-31",
+                        weekdays: [1, 2, 3, 4, 5, 6, 7],
+                        plannedStartTime: "06:45",
+                        defaultVehicleId: vehicleId,
+                        defaultDriverId: driverId,
+                    },
+                    admin,
+                ).expect(201)
+            ).body,
+        );
+        await post(
+            `/api/recurring-schedules/${sched.id}/activate`,
+            {},
+            admin,
+        ).expect(200);
+        return (
+            await post(
+                "/api/bus-trips",
+                { scheduleId: sched.id, serviceDate },
+                admin,
+            ).expect(201)
+        ).body;
+    };
+    const trip1 = await makeTrip(r1!.id, fx.busA.id, fx.resourcesA.driver.id);
+    const trip2 = await makeTrip(r2!.id, bus2.id, driver2.profile.id);
+
+    // 1) Same-trip stop change A -> B on T1 (req1)
+    const req1 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req1.body.id}/approve`,
+        { reviewNote: "Change A to B on T1" },
+        admin,
+    ).expect(200);
+
+    // 2) Cross-trip move B (T1) -> C (T2) (req2), then cancel T2
+    const req2 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopC.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req2.body.id}/approve`,
+        { reviewNote: "Move to T2 Stop C", targetTripId: trip2.id },
+        admin,
+    ).expect(200);
+    await post(
+        `/api/bus-trips/${trip2.id}/cancel`,
+        { expectedDataVersion: 2, reason: "T2 cancelled" },
+        admin,
+    ).expect(200);
+
+    // 3) If a replacement trip T3 on R1 is created first and holds the day without a stop-change binding,
+    // regenerating T1 must NOT duplicate studentA onto T1
+    const trip3 = await makeTrip(r1!.id, bus3.id, driver3Profile.id);
+    const regenWhileT3Active = await post(
+        `/api/bus-trips/${trip1.id}/passengers/regenerate`,
+        { expectedDataVersion: 3, preserveAppliedAbsences: true },
+        admin,
+    ).expect(200);
+    expect(regenWhileT3Active.body.passengers).toHaveLength(0);
+
+    // 4) Once T3 is cancelled too, T1 restores studentA at Stop B with req1's stopChangeRequestId (not Stop A with null)
+    await post(
+        `/api/bus-trips/${trip3.id}/cancel`,
+        { expectedDataVersion: 1, reason: "T3 cancelled" },
+        admin,
+    ).expect(200);
+    await post(
+        `/api/bus-trips/${trip1.id}/start`,
+        { expectedDataVersion: 3, sourceDeviceKey: "drv-sb1-restore" },
+        driver,
+    ).expect(200);
+    const activeOnT1 = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: trip1.id,
+            studentId: fx.studentA.id,
+            effectiveTo: null,
+        },
+        include: { tripStopIdRef: true },
+    });
+    expect(activeOnT1.tripStopIdRef.stopId).toBe(stopB.id);
+    expect(activeOnT1.stopChangeRequestId).toBe(req1.body.id);
+});
+
+it("restores an earlier same-trip stop change on T1 after a later cross-trip move to T2 is cancelled, and skips restoring if a non-cancelled T3 already holds the day", async () => {
+    await prisma.schoolPolicyVersion.update({
+        where: { id: fx.resourcesA.policy.id },
+        data: { dropoffDepartureTime: new Date("1970-01-01T15:00Z") },
+    });
+    const stopB = await createStop("STOP_SB1", { name: "Same-trip Stop B" });
+    const stopC = await createStop("STOP_SC2", { name: "Target Trip Stop C" });
+    const terminal = await createStop("TERM_SB", { kind: "SCHOOL" });
+    const bus2 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-SB2",
+                plateNumber: "51B-66662",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const bus3 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-SB3",
+                plateNumber: "51B-66663",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const driver2 = await replacementDriver(app, fx.schoolA.id);
+    const driver3User = await prisma.userAccount.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            email: "driver3sb@gw.test",
+            displayName: "Driver 3 SB",
+            role: "DRIVER",
+            status: "ACTIVE",
+            activatedAt: new Date(),
+            passwordHash: fx.driverA.passwordHash,
+        },
+    });
+    const driver3Profile = await prisma.driverProfile.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            accountId: driver3User.id,
+            code: "DRV-SB3",
+            fullName: "Driver 3 SB",
+            phone: "0900000013",
+            status: "AVAILABLE",
+        },
+    });
+
+    const draft = await post(
+        "/api/route-plans",
+        {
+            referenceDate: serviceDate,
+            direction: "PICKUP",
+            policyVersionId: fx.resourcesA.policy.id,
+            effectiveFrom: "2026-09-01",
+            effectiveTo: "2026-12-31",
+            routes: [
+                {
+                    routeCode: "RSB1",
+                    label: "Route 1 with A and B",
+                    vehicleId: fx.busA.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: fx.stopA.id, plannedTime: "06:55" },
+                        { stopId: stopB.id, plannedTime: "07:05" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+                {
+                    routeCode: "RSB2",
+                    label: "Route 2 with C",
+                    vehicleId: bus2.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: stopC.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+            ],
+        },
+        admin,
+    ).expect(201);
+    const plan = planSchema.parse(
+        (
+            await post(
+                `/api/route-plans/${draft.body.id}/approve`,
+                { approvalToken: draft.body.approvalToken },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const [r1, r2] = plan.routes;
+
+    await post(
+        `/api/students/${fx.studentA.id}/guardians`,
+        {
+            guardianAccountId: fx.parentA.id,
+            relationshipLabel: "Parent",
+            canTrack: true,
+            canRequest: true,
+        },
+        admin,
+    ).expect(201);
+    const reg = await post(
+        "/api/service-registrations",
+        {
+            studentId: fx.studentA.id,
+            days: [
+                {
+                    serviceDate,
+                    direction: "PICKUP",
+                    requestedStopId: fx.stopA.id,
+                },
+            ],
+        },
+        parent,
+    ).expect(201);
+    const approvedReg = registrationSchema.parse(
+        (
+            await post(
+                `/api/service-registrations/${reg.body.id}/approve`,
+                {
+                    assignments: [
+                        {
+                            registrationDayId: reg.body.days[0].id,
+                            approvedStopId: fx.stopA.id,
+                        },
+                    ],
+                },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const stopAPlanned = r1!.stops.find((s) => s.stopId === fx.stopA.id)!;
+    await request(app)
+        .put(
+            `/api/route-plans/${plan.id}/passenger-assignments/${approvedReg.days[0]!.id}`,
+        )
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: r1!.id, plannedStopId: stopAPlanned.id },
+        })
+        .expect(200);
+
+    const makeTrip = async (
+        routeId: string,
+        vehicleId: string,
+        driverId: string,
+    ) => {
+        const sched = scheduleSchema.parse(
+            (
+                await post(
+                    "/api/recurring-schedules",
+                    {
+                        routeId,
+                        effectiveFrom: "2026-09-01",
+                        effectiveTo: "2026-12-31",
+                        weekdays: [1, 2, 3, 4, 5, 6, 7],
+                        plannedStartTime: "06:45",
+                        defaultVehicleId: vehicleId,
+                        defaultDriverId: driverId,
+                    },
+                    admin,
+                ).expect(201)
+            ).body,
+        );
+        await post(
+            `/api/recurring-schedules/${sched.id}/activate`,
+            {},
+            admin,
+        ).expect(200);
+        return (
+            await post(
+                "/api/bus-trips",
+                { scheduleId: sched.id, serviceDate },
+                admin,
+            ).expect(201)
+        ).body;
+    };
+    const trip1 = await makeTrip(r1!.id, fx.busA.id, fx.resourcesA.driver.id);
+    const trip2 = await makeTrip(r2!.id, bus2.id, driver2.profile.id);
+
+    // 1) Same-trip stop change A -> B on T1 (req1)
+    const req1 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req1.body.id}/approve`,
+        { reviewNote: "Change A to B on T1" },
+        admin,
+    ).expect(200);
+
+    // 2) Cross-trip move B (T1) -> C (T2) (req2), then cancel T2
+    const req2 = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopC.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${req2.body.id}/approve`,
+        { reviewNote: "Move to T2 Stop C", targetTripId: trip2.id },
+        admin,
+    ).expect(200);
+    await post(
+        `/api/bus-trips/${trip2.id}/cancel`,
+        { expectedDataVersion: 2, reason: "T2 cancelled" },
+        admin,
+    ).expect(200);
+
+    // 3) If a replacement trip T3 on R1 is created first and holds the day without a stop-change binding,
+    // regenerating T1 must NOT duplicate studentA onto T1
+    const trip3 = await makeTrip(r1!.id, bus3.id, driver3Profile.id);
+    const regenWhileT3Active = await post(
+        `/api/bus-trips/${trip1.id}/passengers/regenerate`,
+        { expectedDataVersion: 3, preserveAppliedAbsences: true },
+        admin,
+    ).expect(200);
+    expect(regenWhileT3Active.body.passengers).toHaveLength(0);
+
+    // 4) Once T3 is cancelled too, T1 restores studentA at Stop B with req1's stopChangeRequestId (not Stop A with null)
+    await post(
+        `/api/bus-trips/${trip3.id}/cancel`,
+        { expectedDataVersion: 1, reason: "T3 cancelled" },
+        admin,
+    ).expect(200);
+    await post(
+        `/api/bus-trips/${trip1.id}/start`,
+        { expectedDataVersion: 3, sourceDeviceKey: "drv-sb1-restore" },
+        driver,
+    ).expect(200);
+    const activeOnT1 = await prisma.tripPassenger.findFirstOrThrow({
+        where: { tripId: trip1.id, studentId: fx.studentA.id, effectiveTo: null },
+        include: { tripStopIdRef: true },
+    });
+    expect(activeOnT1.tripStopIdRef.stopId).toBe(stopB.id);
+    expect(activeOnT1.stopChangeRequestId).toBe(req1.body.id);
+});
