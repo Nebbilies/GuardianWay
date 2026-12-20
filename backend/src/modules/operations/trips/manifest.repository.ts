@@ -146,14 +146,20 @@ export const manifestRepository = {
                 tripId: { not: tripId },
                 registrationDayId: { in: registrationDayIds },
                 effectiveTo: null,
-                stopChangeRequestId: { not: null },
-                stopChangeRequestIdRef: {
-                    is: {
-                        status: "APPROVED",
-                        appliedAt: { not: null },
-                    },
-                },
                 tripIdRef: { status: { not: "CANCELLED" } },
+                OR: [
+                    {
+                        stopChangeRequestId: { not: null },
+                        stopChangeRequestIdRef: {
+                            is: {
+                                status: "APPROVED",
+                                appliedAt: { not: null },
+                            },
+                        },
+                    },
+                    { tripIdRef: { status: { not: "PLANNED" } } },
+                    { plannedPassengerIdRef: { is: { endedAt: null } } },
+                ],
             },
             select: { registrationDayId: true },
         });
@@ -182,6 +188,27 @@ export const manifestRepository = {
                     },
                 },
                 tripIdRef: { status: "CANCELLED" },
+            },
+            select: { registrationDayId: true },
+        });
+        return new Set(rows.map((r) => r.registrationDayId));
+    },
+    async activeRegistrationDayIdsOnOtherTrips(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        registrationDayIds: string[],
+    ) {
+        if (!registrationDayIds.length) {
+            return new Set<string>();
+        }
+        const rows = await db.tripPassenger.findMany({
+            where: {
+                schoolId,
+                tripId: { not: tripId },
+                registrationDayId: { in: registrationDayIds },
+                effectiveTo: null,
+                tripIdRef: { status: { not: "CANCELLED" } },
             },
             select: { registrationDayId: true },
         });

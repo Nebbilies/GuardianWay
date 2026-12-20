@@ -54,7 +54,7 @@ export async function manifestTransaction<T>(
             const commitCause =
                 error instanceof Error && error.name === "DriverAdapterError"
                     ? (error as Error & { cause?: { originalCode?: string } })
-                          .cause
+                        .cause
                     : undefined;
             const retryable =
                 commitCause?.originalCode === "40001" ||
@@ -318,6 +318,20 @@ export async function prepareTripManifest(
     const activeByDay = new Map(
         current.map((row) => [row.registrationDayId, row]),
     );
+    const resolveActiveStop = (tripStopId: string) => {
+        const direct = trip.stops.find((stop) => stop.id === tripStopId);
+        if (direct) {
+            return direct;
+        }
+        const historical = trip.stopHistory.find(
+            (stop) => stop.id === tripStopId,
+        );
+        return historical
+            ? trip.stops.find(
+                (stop) => stop.logicalStopKey === historical.logicalStopKey,
+            )
+            : undefined;
+    };
     const targets: {
         studentId: string;
         registrationDayId: string;
@@ -346,6 +360,37 @@ export async function prepareTripManifest(
                         : assignment.plannedPassengerId,
                 tripStopId: existingOverlay.tripStopId,
                 stopChangeRequestId: existingOverlay.stopChangeRequestId,
+            });
+            continue;
+        }
+        // If this student had an approved same-trip stop change on this trip before
+        // moving to another trip that was later cancelled, restore that stop and
+        // its stop-change binding instead of falling back to the original stop.
+        const closedOverlay =
+            !existingOverlay && preserveOverlays
+                ? history.find(
+                    (row) =>
+                        row.effectiveTo !== null &&
+                        row.studentId === assignment.studentId &&
+                        row.registrationDayId ===
+                        assignment.registrationDayId &&
+                        row.stopChangeRequestId !== null &&
+                        row.disposition === "EXPECTED",
+                )
+                : undefined;
+        const closedOverlayStop = closedOverlay
+            ? resolveActiveStop(closedOverlay.tripStopId)
+            : undefined;
+        if (closedOverlay && closedOverlayStop) {
+            targets.push({
+                studentId: assignment.studentId,
+                registrationDayId: assignment.registrationDayId,
+                plannedPassengerId:
+                    closedOverlay.plannedPassengerId === null
+                        ? null
+                        : assignment.plannedPassengerId,
+                tripStopId: closedOverlayStop.id,
+                stopChangeRequestId: closedOverlay.stopChangeRequestId,
             });
             continue;
         }
@@ -393,6 +438,63 @@ export async function prepareTripManifest(
                 });
             }
         }
+        // Chained cross-trip move recovery (T1 -> T2 -> T3, then T3 cancelled):
+        // if T2 has a closed non-planned overlay row whose receiving trip was
+        // cancelled and no other non-cancelled trip currently holds that day,
+        // allow T2 to restore the closed overlay without duplicating across trips.
+        const latestClosedByDay = new Map<string, TripPassenger>();
+        for (const row of history) {
+            if (
+                row.effectiveTo !== null &&
+                row.plannedPassengerId === null &&
+                row.stopChangeRequestId !== null &&
+                row.disposition === "EXPECTED" &&
+                !activeByDay.has(row.registrationDayId) &&
+                !targets.some(
+                    (target) =>
+                        target.registrationDayId === row.registrationDayId,
+                ) &&
+                !latestClosedByDay.has(row.registrationDayId)
+            ) {
+                latestClosedByDay.set(row.registrationDayId, row);
+            }
+        }
+        if (latestClosedByDay.size > 0) {
+            const candidateDayIds = [...latestClosedByDay.keys()];
+            const [activeElsewhere, cancelledElsewhere] = await Promise.all([
+                repository.activeRegistrationDayIdsOnOtherTrips(
+                    db,
+                    schoolId,
+                    trip.id,
+                    candidateDayIds,
+                ),
+                repository.cancelledMoveOutRegistrationDayIds(
+                    db,
+                    schoolId,
+                    trip.id,
+                    candidateDayIds,
+                ),
+            ]);
+            for (const [dayId, closedRow] of latestClosedByDay) {
+                if (
+                    activeElsewhere.has(dayId) ||
+                    !cancelledElsewhere.has(dayId)
+                ) {
+                    continue;
+                }
+                const activeStop = resolveActiveStop(closedRow.tripStopId);
+                if (!activeStop) {
+                    continue;
+                }
+                targets.push({
+                    studentId: closedRow.studentId,
+                    registrationDayId: closedRow.registrationDayId,
+                    plannedPassengerId: null,
+                    tripStopId: activeStop.id,
+                    stopChangeRequestId: closedRow.stopChangeRequestId,
+                });
+            }
+        }
     }
     await requireManifestCapacity(db, trip, targets.length);
     const same = (row: TripPassenger, target: (typeof targets)[number]) =>
@@ -414,11 +516,11 @@ export async function prepareTripManifest(
     const cancelledMoveOuts =
         preserveOverlays && !options.preserveAppliedAbsences && added.length
             ? await repository.cancelledMoveOutRegistrationDayIds(
-                  db,
-                  schoolId,
-                  trip.id,
-                  added.map((target) => target.registrationDayId),
-              )
+                db,
+                schoolId,
+                trip.id,
+                added.map((target) => target.registrationDayId),
+            )
             : new Set<string>();
     const isCancelledMoveRestore = (target: (typeof targets)[number]) =>
         cancelledMoveOuts.has(target.registrationDayId) &&
@@ -455,12 +557,12 @@ export async function prepareTripManifest(
         );
         const absence = preserveOverlays
             ? history.find(
-                  (row) =>
-                      row.studentId === target.studentId &&
-                      row.registrationDayId === target.registrationDayId &&
-                      row.disposition === "ABSENT_APPROVED" &&
-                      row.absenceRequestId,
-              )
+                (row) =>
+                    row.studentId === target.studentId &&
+                    row.registrationDayId === target.registrationDayId &&
+                    row.disposition === "ABSENT_APPROVED" &&
+                    row.absenceRequestId,
+            )
             : undefined;
         if (
             preserveOverlays &&
@@ -491,7 +593,7 @@ export async function prepareTripManifest(
             changedById: actor.accountId,
             changeReason: isCancelledMoveRestore(target)
                 ? (options.reason ??
-                  "Restored after receiving trip cancellation")
+                    "Restored after receiving trip cancellation")
                 : options.reason,
         });
         addedIds.push(row.id);
