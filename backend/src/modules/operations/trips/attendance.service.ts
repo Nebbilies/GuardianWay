@@ -167,17 +167,24 @@ async function record(
     // operating from the superseded EXPECTED row (before or at/after cutoff) or has
     // refreshed to the post-start ABSENT_APPROVED successor (at/after cutoff).
     // Pre-trip absences (effectiveFrom <= trip.startedAt) still block manual BOARD.
-    const supersededByLateAbsence =
+    const lateSuccessor =
         passenger.effectiveTo !== null &&
+        passenger.effectiveTo > trip.startedAt &&
         passenger.disposition === "EXPECTED" &&
-        !passenger.absenceRequestId &&
-        (await repository.lateAbsenceSuccessor(
-            db,
-            schoolId,
-            trip.id,
-            passenger.id,
-            trip.startedAt,
-        )) !== null;
+        !passenger.absenceRequestId
+            ? await repository.lateAbsenceSuccessor(
+                  db,
+                  schoolId,
+                  trip.id,
+                  passenger.studentId,
+                  passenger.id,
+                  passenger.effectiveTo,
+              )
+            : null;
+    const supersededByLateAbsence =
+        lateSuccessor !== null &&
+        (lateSuccessor.effectiveTo === null ||
+            occurredAt < lateSuccessor.effectiveTo);
     const lateApprovedAbsence =
         !passenger.effectiveTo &&
         passenger.disposition === "ABSENT_APPROVED" &&

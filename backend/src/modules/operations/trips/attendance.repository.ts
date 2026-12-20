@@ -68,19 +68,21 @@ export const attendanceRepository = {
         db: Database,
         schoolId: string,
         tripId: string,
+        studentId: string,
         previousPassengerId: string,
-        startedAt: Date,
+        effectiveFrom: Date,
     ) {
         return db.tripPassenger.findFirst({
             where: {
                 schoolId,
                 tripId,
+                studentId,
                 previousPassengerId,
                 disposition: "ABSENT_APPROVED",
                 absenceRequestId: { not: null },
-                effectiveFrom: { gt: startedAt },
+                effectiveFrom,
             },
-            select: { id: true, effectiveFrom: true },
+            select: { id: true, effectiveFrom: true, effectiveTo: true },
         });
     },
     // Trip ownership already requires exactly one assignment at this instant.
@@ -139,7 +141,33 @@ export const attendanceRepository = {
                         (e.trip_passenger_id IS NOT NULL AND (
                             p.student_id IS DISTINCT FROM e.student_id
                             OR e.occurred_at < p.effective_from
-                            OR (p.effective_to IS NOT NULL AND e.occurred_at >= p.effective_to)
+                            OR (
+                                p.effective_to IS NOT NULL
+                                AND e.occurred_at >= p.effective_to
+                                AND NOT (
+                                    p.disposition = 'EXPECTED'
+                                    AND p.absence_request_id IS NULL
+                                    AND EXISTS (
+                                        SELECT 1
+                                        FROM trip_passenger succ
+                                        JOIN trip t ON t.school_id = p.school_id
+                                            AND t.id = p.trip_id
+                                        WHERE succ.school_id = p.school_id
+                                            AND succ.trip_id = p.trip_id
+                                            AND succ.student_id = p.student_id
+                                            AND succ.previous_passenger_id = p.id
+                                            AND succ.disposition = 'ABSENT_APPROVED'
+                                            AND succ.absence_request_id IS NOT NULL
+                                            AND t.started_at IS NOT NULL
+                                            AND succ.effective_from > t.started_at
+                                            AND succ.effective_from = p.effective_to
+                                            AND (
+                                                succ.effective_to IS NULL
+                                                OR e.occurred_at < succ.effective_to
+                                            )
+                                    )
+                                )
+                            )
                         ))
                         OR (e.trip_stop_id IS NOT NULL AND (
                             s.id IS NULL
