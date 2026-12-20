@@ -191,17 +191,21 @@ async function loadDecisionEvidence(
     };
 }
 
-async function buildCoordinatorDetail(
+function requiredServiceMilestone(direction: string) {
+    return direction === "PICKUP"
+        ? "BEFORE_PICKUP_STOP"
+        : "BEFORE_SCHOOL_DEPARTURE";
+}
+
+async function approvalBlockingReason(
     db: Database,
     schoolId: string,
     row: DetailRow,
+    trip: DetailRow["tripIdRef"],
+    evidence: Awaited<ReturnType<typeof loadDecisionEvidence>>,
 ) {
-    const day = row.registrationDayIdRef;
-    const student = day.registrationIdRef.studentIdRef;
-    const trip = row.tripIdRef;
-    const { passenger, projected, otherTripIds, hasResolution } =
-        await loadDecisionEvidence(db, schoolId, row);
-    const blockingReason = evaluateApprovalEligibility({
+    const { passenger, projected, otherTripIds, hasResolution } = evidence;
+    const blocker = evaluateApprovalEligibility({
         status: row.status,
         trip,
         registrationDayId: row.registrationDayId,
@@ -210,6 +214,40 @@ async function buildCoordinatorDetail(
         otherTripIds,
         hasResolution,
     });
+    if (blocker || !trip?.startedAt || !passenger) {
+        return blocker;
+    }
+
+    const pickup = trip.direction === "PICKUP";
+    const passed =
+        (!pickup && trip.schoolDepartedAt !== null) ||
+        (await attendanceRepository.hasAttendanceBeyondMilestone(
+            db,
+            schoolId,
+            trip.id,
+            trip.startedAt,
+            pickup ? passenger.tripStopIdRef.logicalStopKey : null,
+        ));
+    return passed ? "ABSENCE_SERVICE_MILESTONE_PASSED" : null;
+}
+
+async function buildCoordinatorDetail(
+    db: Database,
+    schoolId: string,
+    row: DetailRow,
+) {
+    const day = row.registrationDayIdRef;
+    const student = day.registrationIdRef.studentIdRef;
+    const trip = row.tripIdRef;
+    const evidence = await loadDecisionEvidence(db, schoolId, row);
+    const { passenger, projected, otherTripIds, hasResolution } = evidence;
+    const blockingReason = await approvalBlockingReason(
+        db,
+        schoolId,
+        row,
+        trip,
+        evidence,
+    );
     return {
         ...baseDetail(row),
         processedBy: row.processedByIdRef
@@ -255,6 +293,10 @@ async function buildCoordinatorDetail(
             },
             hasResolution,
             canApprove: blockingReason === null,
+            requiredServiceMilestone:
+                blockingReason === null && trip
+                    ? requiredServiceMilestone(trip.direction)
+                    : null,
             blockingReason,
         },
     };
@@ -425,30 +467,40 @@ export async function approveLateAbsence(
                 "ABSENCE_TRIP_NOT_OPEN",
             );
         }
-        if (
-            data.expectedTripDataVersion !== undefined &&
-            trip.dataVersion !== data.expectedTripDataVersion
-        ) {
+        if (trip.dataVersion !== data.expectedTripDataVersion) {
             throw new ConflictError(
                 "Trip changed; reload before deciding",
                 "TRIP_VERSION_CONFLICT",
             );
         }
-        const { passenger, projected, otherTripIds, hasResolution } =
-            await loadDecisionEvidence(db, admin.schoolId, row);
-        const blockingReason = evaluateApprovalEligibility({
-            status: row.status,
-            trip,
-            registrationDayId: row.registrationDayId,
-            passenger,
-            attendanceStatus: projected.status,
-            otherTripIds,
-            hasResolution,
-        });
+        if (
+            data.verification.serviceMilestone !==
+            requiredServiceMilestone(trip.direction)
+        ) {
+            throw new ConflictError(
+                "Verification does not match the trip direction",
+                "ABSENCE_VERIFICATION_MISMATCH",
+            );
+        }
+        const evidence = await loadDecisionEvidence(db, admin.schoolId, row);
+        const { passenger, projected } = evidence;
+        const blockingReason = await approvalBlockingReason(
+            db,
+            admin.schoolId,
+            row,
+            row.tripIdRef,
+            evidence,
+        );
         if (blockingReason === "ABSENCE_STUDENT_HAS_ATTENDANCE") {
             throw new ConflictError(
                 "Student already has attendance evidence and cannot be marked absent",
-                "ABSENCE_STUDENT_HAS_ATTENDANCE",
+                blockingReason,
+            );
+        }
+        if (blockingReason === "ABSENCE_SERVICE_MILESTONE_PASSED") {
+            throw new ConflictError(
+                "The vehicle has already passed the service milestone",
+                blockingReason,
             );
         }
         if (blockingReason || !passenger) {
@@ -464,6 +516,7 @@ export async function approveLateAbsence(
             Math.max(
                 base.getTime(),
                 trip.startedAt.getTime() + 1,
+                row.processedAt ? row.processedAt.getTime() + 1 : 0,
                 row.submittedAt.getTime() + 1,
             ),
         );
@@ -544,6 +597,7 @@ export async function approveLateAbsence(
                     status: "APPLIED",
                     tripId: trip.id,
                     studentId,
+                    verification: data.verification,
                     passengerId: nextPassenger.id,
                     passengerVersion: nextPassenger.versionNo,
                     tripDataVersion: trip.dataVersion + 1,

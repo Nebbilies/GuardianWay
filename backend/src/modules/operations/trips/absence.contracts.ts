@@ -65,16 +65,50 @@ export const absencePageQuery = z
 
 export const absenceDecisionBody = z
     .object({
-        resolutionNote: z.string().trim().min(1).max(1000),
+        resolutionNote: z
+            .string()
+            .trim()
+            .min(1)
+            .max(1000)
+            .refine(
+                (value) =>
+                    !value.includes("\u0000") &&
+                    !/[\uD800-\uDFFF]/u.test(value),
+                "Invalid characters in resolution note",
+            ),
         expectedProcessedAt: z.iso.datetime().nullable(),
     })
     .strict();
 
 export const absenceClarifyBody = absenceDecisionBody;
 
-export const absenceApproveBody = absenceDecisionBody.extend({
-    expectedTripDataVersion: z.number().int().positive().optional(),
-});
+const serviceMilestone = z.enum([
+    "BEFORE_PICKUP_STOP",
+    "BEFORE_SCHOOL_DEPARTURE",
+]);
+
+export const absenceApproveBody = absenceDecisionBody
+    .extend({
+        expectedTripDataVersion: z.number().int().positive(),
+        verification: z.strictObject({
+            notBoarded: z.literal(true),
+            serviceMilestone,
+        }),
+    })
+    .meta({
+        examples: [
+            {
+                resolutionNote:
+                    "Confirmed with the driver before the pickup stop",
+                expectedProcessedAt: null,
+                expectedTripDataVersion: 2,
+                verification: {
+                    notBoarded: true,
+                    serviceMilestone: "BEFORE_PICKUP_STOP",
+                },
+            },
+        ],
+    });
 
 export const absenceQueueQuery = absencePageQuery
     .extend({
@@ -130,6 +164,7 @@ export const absenceCoordinatorContext = z.object({
     }),
     hasResolution: z.boolean(),
     canApprove: z.boolean(),
+    requiredServiceMilestone: serviceMilestone.nullable(),
     blockingReason: z.string().nullable(),
 });
 

@@ -47,6 +47,28 @@ const post = (path: string, body: unknown, cookies = admin) =>
     request(app).post(path).set("Cookie", cookies).send(body);
 const get = (path: string, cookies = admin) =>
     request(app).get(path).set("Cookie", cookies);
+function approve(
+    id: string,
+    decision: {
+        resolutionNote: string;
+        expectedProcessedAt: string | null;
+        expectedTripDataVersion: number;
+    },
+    cookies = admin,
+) {
+    const path = "/api/absence-requests/" + id;
+    return post(
+        path + "/approve",
+        {
+            ...decision,
+            verification: {
+                notBoarded: true,
+                serviceMilestone: "BEFORE_PICKUP_STOP",
+            },
+        },
+        cookies,
+    );
+}
 const inbox = (cookies = parent) =>
     get("/api/notifications", cookies).expect(200);
 
@@ -132,9 +154,13 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     });
 
     // Role & school isolation on coordinator endpoints
-    await post(
-        `/api/absence-requests/${late.body.id}/approve`,
-        { resolutionNote: "Not allowed", expectedProcessedAt: null },
+    await approve(
+        late.body.id,
+        {
+            resolutionNote: "Not allowed",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion,
+        },
         parent,
     ).expect(403);
     await post(
@@ -195,8 +221,8 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     });
 
     // Stale expectedProcessedAt (pre-clarification null) is rejected even when trip dataVersion still matches
-    const staleBeforeClarify = await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    const staleBeforeClarify = await approve(
+        late.body.id,
         {
             resolutionNote: "Stale pre-clarification approve",
             expectedProcessedAt: null,
@@ -207,8 +233,8 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     expect(staleBeforeClarify.body.code).toBe("ABSENCE_VERSION_CONFLICT");
 
     // Stale expectedTripDataVersion is rejected without side effects
-    await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    await approve(
+        late.body.id,
         {
             resolutionNote: "Stale version check",
             expectedProcessedAt: clarified.body.processedAt,
@@ -218,8 +244,8 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     ).expect(409);
 
     // Step 2: Approve late absence
-    const approved = await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    const approved = await approve(
+        late.body.id,
         {
             resolutionNote: "Confirmed with parent and driver before pickup",
             expectedProcessedAt: clarified.body.processedAt,
@@ -387,9 +413,13 @@ it("blocks approving boarded students and cross-trip boardings (QD-032), allows 
         where: { tripId: built.trip.id },
         orderBy: { id: "asc" },
     });
-    const blocked = await post(
-        `/api/absence-requests/${boardedLate.body.id}/approve`,
-        { resolutionNote: "Should be blocked", expectedProcessedAt: null },
+    const blocked = await approve(
+        boardedLate.body.id,
+        {
+            resolutionNote: "Should be blocked",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion + 1,
+        },
         admin,
     ).expect(409);
     expect(blocked.body.code).toBe("ABSENCE_STUDENT_HAS_ATTENDANCE");
@@ -503,11 +533,16 @@ it("blocks approving boarded students and cross-trip boardings (QD-032), allows 
         canApprove: false,
         blockingReason: "ABSENCE_STUDENT_HAS_ATTENDANCE",
     });
-    const crossBlocked = await post(
-        `/api/absence-requests/${crossTripLate.body.id}/approve`,
+    const crossBlocked = await approve(
+        crossTripLate.body.id,
         {
             resolutionNote: "Should not approve cross-trip boarded child",
             expectedProcessedAt: null,
+            expectedTripDataVersion: (
+                await get(
+                    "/api/absence-requests/" + crossTripLate.body.id,
+                ).expect(200)
+            ).body.context.trip.dataVersion,
         },
         admin,
     ).expect(409);
@@ -546,9 +581,15 @@ it("blocks approve/clarify on completed trips and resolution conflicts while all
             resolvedById: fx.adminA.id,
         },
     });
-    const resBlocked = await post(
-        `/api/absence-requests/${lateB.body.id}/approve`,
-        { resolutionNote: "Conflicting resolution", expectedProcessedAt: null },
+    const resBlocked = await approve(
+        lateB.body.id,
+        {
+            resolutionNote: "Conflicting resolution",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: (
+                await get("/api/absence-requests/" + lateB.body.id).expect(200)
+            ).body.context.trip.dataVersion,
+        },
         admin,
     ).expect(409);
     expect(resBlocked.body.code).toBe("MANIFEST_HAS_OPERATIONAL_CHANGES");
@@ -567,9 +608,13 @@ it("blocks approve/clarify on completed trips and resolution conflicts while all
         where: { id: built.trip.id },
     });
 
-    const approveClosed = await post(
-        `/api/absence-requests/${lateA.body.id}/approve`,
-        { resolutionNote: "After close", expectedProcessedAt: null },
+    const approveClosed = await approve(
+        lateA.body.id,
+        {
+            resolutionNote: "After close",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion,
+        },
         admin,
     ).expect(409);
     expect(approveClosed.body.code).toBe("ABSENCE_TRIP_NOT_OPEN");
@@ -621,9 +666,13 @@ it("serializes concurrent coordinator approval against driver boarding and compe
         ),
     ).toISOString();
     const [approveRes, boardRes] = await Promise.all([
-        post(
-            `/api/absence-requests/${lateA.body.id}/approve`,
-            { resolutionNote: "Concurrent approve", expectedProcessedAt: null },
+        approve(
+            lateA.body.id,
+            {
+                resolutionNote: "Concurrent approve",
+                expectedProcessedAt: null,
+                expectedTripDataVersion: started.body.trip.dataVersion,
+            },
             admin,
         ),
         post(
@@ -658,19 +707,23 @@ it("serializes concurrent coordinator approval against driver boarding and compe
         expect(finalPassengerA.disposition).toBe("ABSENT_APPROVED");
     } else {
         expect(approveRes.status).toBe(409);
-        expect(approveRes.body.code).toBe("ABSENCE_STUDENT_HAS_ATTENDANCE");
+        expect(approveRes.body.code).toBe("TRIP_VERSION_CONFLICT");
         expect(finalPassengerA.disposition).toBe("EXPECTED");
     }
 
     // Race 2: Two competing coordinator decisions on student B's late request
     const studentB = built.demands[1]!.studentId;
     const lateB = await submitLate(studentB).expect(201);
+    const versionAfterBoard = (
+        await get("/api/absence-requests/" + lateB.body.id).expect(200)
+    ).body.context.trip.dataVersion;
     const [decideApprove, decideReject] = await Promise.all([
-        post(
-            `/api/absence-requests/${lateB.body.id}/approve`,
+        approve(
+            lateB.body.id,
             {
                 resolutionNote: "Coordinator 1 approves",
                 expectedProcessedAt: null,
+                expectedTripDataVersion: versionAfterBoard,
             },
             admin,
         ),
@@ -698,11 +751,12 @@ it("gates late decision writes behind ABSENCE_DECISIONS_ENABLED and enforces uni
     delete process.env.ABSENCE_DECISIONS_ENABLED;
     await get("/api/absence-requests/pending", admin).expect(200);
     await get(`/api/absence-requests/${late.body.id}`, admin).expect(200);
-    await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    await approve(
+        late.body.id,
         {
             resolutionNote: "Blocked while disabled",
             expectedProcessedAt: null,
+            expectedTripDataVersion: 2,
         },
         admin,
     ).expect(503);
@@ -832,11 +886,12 @@ it("rejects stale clarification retries so a lost response cannot overwrite a ne
     });
 
     // Stale expectedProcessedAt on approve and reject is also rejected cleanly
-    const staleApprove = await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    const staleApprove = await approve(
+        late.body.id,
         {
             resolutionNote: "Approving stale state",
             expectedProcessedAt: first.body.processedAt,
+            expectedTripDataVersion: 2,
         },
         admin,
     ).expect(409);
@@ -887,11 +942,12 @@ it("preserves a driver BOARD observed before late approval so the student enters
     });
     const observedAt = new Date().toISOString();
     const late = await submitLate(fx.studentA.id).expect(201);
-    const approved = await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    const approved = await approve(
+        late.body.id,
         {
             resolutionNote: "Approved before driver's unsaved BOARD arrived",
             expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion,
         },
         admin,
     ).expect(200);
@@ -976,11 +1032,12 @@ it("preserves both pre-approval BOARD and pre-approval ALIGHT on the superseded 
     await new Promise((resolve) => setTimeout(resolve, 15));
 
     const late = await submitLate(fx.studentA.id).expect(201);
-    await post(
-        `/api/absence-requests/${late.body.id}/approve`,
+    await approve(
+        late.body.id,
         {
             resolutionNote: "Approved after both movements occurred unsaved",
             expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion,
         },
         admin,
     ).expect(200);
@@ -1082,14 +1139,22 @@ it("allows recording a post-cutoff BOARD after late approval on v1 or v2 while s
     });
     const lateA = await submitLate(studentA!).expect(201);
     const lateB = await submitLate(studentB!).expect(201);
-    await post(
-        `/api/absence-requests/${lateA.body.id}/approve`,
-        { resolutionNote: "Late approval A", expectedProcessedAt: null },
+    await approve(
+        lateA.body.id,
+        {
+            resolutionNote: "Late approval A",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion,
+        },
         admin,
     ).expect(200);
-    const approvedB = await post(
-        `/api/absence-requests/${lateB.body.id}/approve`,
-        { resolutionNote: "Late approval B", expectedProcessedAt: null },
+    const approvedB = await approve(
+        lateB.body.id,
+        {
+            resolutionNote: "Late approval B",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion + 1,
+        },
         admin,
     ).expect(200);
     const passengerV2BId = approvedB.body.context.passenger.id;
@@ -1199,4 +1264,250 @@ it("allows recording a post-cutoff BOARD after late approval on v1 or v2 while s
         },
         driver,
     ).expect(200);
+});
+
+it("requires explicit verification and blocks a dropoff approval after school departure", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, {
+        direction: "DROPOFF",
+    });
+    const started = await startTrip(built.trip.id).expect(200);
+    const late = await submitLate(fx.studentA.id, "DROPOFF").expect(201);
+    const path = "/api/absence-requests/" + late.body.id;
+    const decision = {
+        resolutionNote: "Confirmed with the driver",
+        expectedProcessedAt: null,
+        expectedTripDataVersion: started.body.trip.dataVersion,
+    };
+    const verification = {
+        notBoarded: true,
+        serviceMilestone: "BEFORE_SCHOOL_DEPARTURE",
+    };
+    const snapshot = () =>
+        Promise.all([
+            prisma.absenceRequest.findUniqueOrThrow({
+                where: { id: late.body.id },
+            }),
+            prisma.trip.findUniqueOrThrow({ where: { id: built.trip.id } }),
+            prisma.tripPassenger.findMany({
+                where: { tripId: built.trip.id },
+                orderBy: { id: "asc" },
+            }),
+            prisma.attendanceEvent.count({ where: { tripId: built.trip.id } }),
+            prisma.auditLog.count(),
+            prisma.notification.count(),
+        ]);
+    const before = await snapshot();
+    await post(path + "/approve", decision).expect(400);
+    await post(path + "/approve", {
+        ...decision,
+        verification: {
+            ...verification,
+            serviceMilestone: "BEFORE_PICKUP_STOP",
+        },
+    })
+        .expect(409)
+        .expect(({ body }) =>
+            expect(body.code).toBe("ABSENCE_VERIFICATION_MISMATCH"),
+        );
+    expect(await snapshot()).toEqual(before);
+
+    const clarified = await post(path + "/clarify", {
+        resolutionNote: "Still waiting for confirmation",
+        expectedProcessedAt: null,
+    }).expect(200);
+    const detail = await get(path).expect(200);
+    expect(detail.body).toMatchObject({
+        status: "NEEDS_CLARIFICATION",
+        context: {
+            canApprove: true,
+            requiredServiceMilestone: "BEFORE_SCHOOL_DEPARTURE",
+        },
+    });
+    await prisma.trip.update({
+        where: { id: built.trip.id },
+        data: { schoolDepartedAt: new Date() },
+    });
+    const afterDeparture = await snapshot();
+    const blocked = await get(path).expect(200);
+    expect(blocked.body.context).toMatchObject({
+        canApprove: false,
+        blockingReason: "ABSENCE_SERVICE_MILESTONE_PASSED",
+    });
+    const queue = await get("/api/absence-requests/pending").expect(200);
+    expect(queue.body.data[0].context).toEqual(blocked.body.context);
+    const approval = await post(path + "/approve", {
+        ...decision,
+        expectedProcessedAt: clarified.body.processedAt,
+        verification,
+    }).expect(409);
+    expect(approval.body.code).toBe("ABSENCE_SERVICE_MILESTONE_PASSED");
+    expect(await snapshot()).toEqual(afterDeparture);
+});
+
+it.each(["PICKUP", "DROPOFF"] as const)(
+    "uses valid %s attendance beyond the milestone, including a late-absence predecessor",
+    async (direction) => {
+        const built = await buildDriverTrip(app, fx, admin, parent, {
+            count: 3,
+            direction,
+        });
+        const started = await startTrip(built.trip.id).expect(200);
+        const late = await submitLate(fx.studentA.id, direction).expect(201);
+        const path = "/api/absence-requests/" + late.body.id;
+        const other = await prisma.tripPassenger.findFirstOrThrow({
+            where: {
+                tripId: built.trip.id,
+                studentId: built.demands[1]!.studentId,
+                effectiveTo: null,
+            },
+        });
+        const stops = await prisma.tripStop.findMany({
+            where: { tripId: built.trip.id, effectiveTo: null },
+            orderBy: { sequenceNo: "asc" },
+        });
+        const laterStop = stops[1]!;
+        const milestone =
+            direction === "PICKUP"
+                ? "BEFORE_PICKUP_STOP"
+                : "BEFORE_SCHOOL_DEPARTURE";
+        const at = new Date(started.body.trip.startedAt);
+        const event = {
+            schoolId: fx.schoolA.id,
+            tripId: built.trip.id,
+            studentId: other.studentId,
+            assignmentId: started.body.assignment.id,
+            tripPassengerId: other.id,
+            eventKind: "BOARD",
+            occurredAt: at,
+            method: "MANUAL_ONLINE",
+            recordedById: fx.driverA.id,
+            outsideManifest: false,
+        };
+        await prisma.attendanceEvent.create({
+            data: {
+                ...event,
+                tripStopId: stops[0]!.id,
+                operationKey: randomUUID(),
+            },
+        });
+        const voided = await prisma.attendanceEvent.create({
+            data: {
+                ...event,
+                tripStopId: laterStop.id,
+                operationKey: randomUUID(),
+            },
+        });
+        await prisma.attendanceRevision.create({
+            data: {
+                schoolId: fx.schoolA.id,
+                attendanceEventId: voided.id,
+                action: "VOID",
+                revisionNo: 1,
+                correctedById: fx.adminA.id,
+                reason: "Falsely attributed to the later stop",
+                operationKey: randomUUID(),
+            },
+        });
+        await prisma.attendanceEvent.create({
+            data: {
+                ...event,
+                occurredAt: new Date(at.getTime() - 1),
+                tripStopId: laterStop.id,
+                operationKey: randomUUID(),
+            },
+        });
+        expect((await get(path).expect(200)).body.context).toMatchObject({
+            canApprove: true,
+            requiredServiceMilestone: milestone,
+        });
+        const witness = await prisma.tripPassenger.findFirstOrThrow({
+            where: {
+                tripId: built.trip.id,
+                studentId: built.demands[2]!.studentId,
+                effectiveTo: null,
+            },
+        });
+        const witnessRequest = await submitLate(
+            witness.studentId,
+            direction,
+        ).expect(201);
+        const approved = await post(
+            "/api/absence-requests/" + witnessRequest.body.id + "/approve",
+            {
+                resolutionNote: "Confirmed with the driver before departure",
+                expectedProcessedAt: null,
+                expectedTripDataVersion: started.body.trip.dataVersion,
+                verification: { notBoarded: true, serviceMilestone: milestone },
+            },
+        ).expect(200);
+        const recorded = await post(
+            "/api/bus-trips/" + built.trip.id + "/attendance/manual",
+            {
+                operationKey: randomUUID(),
+                tripPassengerId: witness.id,
+                expectedAssignmentId: started.body.assignment.id,
+                eventKind: "BOARD",
+                occurredAt: approved.body.appliedAt,
+                tripStopId: laterStop.id,
+                reason: "Observed boarding at a later service point",
+            },
+            driver,
+        ).expect(200);
+        expect((await get(path).expect(200)).body.context).toMatchObject({
+            canApprove: false,
+            blockingReason: "ABSENCE_SERVICE_MILESTONE_PASSED",
+        });
+        const response = await post(path + "/approve", {
+            resolutionNote: "Verified with the driver",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: recorded.body.dataVersion,
+            verification: {
+                notBoarded: true,
+                serviceMilestone: milestone,
+            },
+        }).expect(409);
+        expect(response.body.code).toBe("ABSENCE_SERVICE_MILESTONE_PASSED");
+        expect((await get(path).expect(200)).body.status).toBe(
+            "PENDING_COORDINATOR",
+        );
+    },
+);
+
+it("records a verified dropoff approval after the previous clarification timestamp", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, {
+        direction: "DROPOFF",
+    });
+    const started = await startTrip(built.trip.id).expect(200);
+    const late = await submitLate(fx.studentA.id, "DROPOFF").expect(201);
+    const path = "/api/absence-requests/" + late.body.id;
+    await post(path + "/clarify", {
+        resolutionNote: "Waiting for the driver",
+        expectedProcessedAt: null,
+    }).expect(200);
+    const previous = new Date(Date.now() + 60_000);
+    await prisma.absenceRequest.update({
+        where: { id: late.body.id },
+        data: { processedAt: previous },
+    });
+    const verification = {
+        notBoarded: true,
+        serviceMilestone: "BEFORE_SCHOOL_DEPARTURE",
+    };
+    const approved = await post(path + "/approve", {
+        resolutionNote: "Driver confirmed the bus is still at school",
+        expectedProcessedAt: previous.toISOString(),
+        expectedTripDataVersion: started.body.trip.dataVersion,
+        verification,
+    }).expect(200);
+    expect(approved.body.processedAt).toBe(
+        new Date(previous.getTime() + 1).toISOString(),
+    );
+    expect(approved.body.appliedAt).toBe(approved.body.processedAt);
+    const audit = await prisma.auditLog.findFirstOrThrow({
+        where: {
+            subjectReference: late.body.id,
+            action: "absence.approved_late",
+        },
+    });
+    expect(audit.changeSummary).toMatchObject({ after: { verification } });
 });

@@ -35,6 +35,7 @@ const detailInclude = {
             serviceDate: true,
             plannedStartAt: true,
             startedAt: true,
+            schoolDepartedAt: true,
             completedAt: true,
             cancelledAt: true,
             dataVersion: true,
@@ -239,7 +240,9 @@ export const absenceRepository = {
         return db.tripPassenger.findFirst({
             where: { schoolId, tripId, studentId, effectiveTo: null },
             include: {
-                tripStopIdRef: { select: { stopSnapshot: true } },
+                tripStopIdRef: {
+                    select: { stopSnapshot: true, logicalStopKey: true },
+                },
             },
         });
     },

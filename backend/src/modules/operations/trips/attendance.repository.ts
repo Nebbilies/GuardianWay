@@ -31,6 +31,39 @@ export function isAttendanceKeyCollision(error: unknown) {
     return target === "uq_attendance_event_school_id_operation_key";
 }
 
+// Use the same passenger interval checks for live history and milestone evidence.
+const invalidPassengerObservation = Prisma.sql`
+    p.student_id IS DISTINCT FROM e.student_id
+    OR e.occurred_at < p.effective_from
+    OR (
+        p.effective_to IS NOT NULL
+        AND e.occurred_at >= p.effective_to
+        AND NOT (
+            p.disposition = 'EXPECTED'
+            AND p.absence_request_id IS NULL
+            AND EXISTS (
+                SELECT 1
+                FROM trip_passenger succ
+                JOIN trip t ON t.school_id = p.school_id
+                    AND t.id = p.trip_id
+                WHERE succ.school_id = p.school_id
+                    AND succ.trip_id = p.trip_id
+                    AND succ.student_id = p.student_id
+                    AND succ.previous_passenger_id = p.id
+                    AND succ.disposition = 'ABSENT_APPROVED'
+                    AND succ.absence_request_id IS NOT NULL
+                    AND t.started_at IS NOT NULL
+                    AND succ.effective_from > t.started_at
+                    AND succ.effective_from = p.effective_to
+                    AND (
+                        succ.effective_to IS NULL
+                        OR e.occurred_at < succ.effective_to
+                    )
+            )
+        )
+    )
+`;
+
 export const attendanceRepository = {
     byKey(db: Database, schoolId: string, operationKey: string) {
         return db.attendanceEvent.findUnique({
@@ -139,35 +172,7 @@ export const attendanceRepository = {
                 WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
                     AND (
                         (e.trip_passenger_id IS NOT NULL AND (
-                            p.student_id IS DISTINCT FROM e.student_id
-                            OR e.occurred_at < p.effective_from
-                            OR (
-                                p.effective_to IS NOT NULL
-                                AND e.occurred_at >= p.effective_to
-                                AND NOT (
-                                    p.disposition = 'EXPECTED'
-                                    AND p.absence_request_id IS NULL
-                                    AND EXISTS (
-                                        SELECT 1
-                                        FROM trip_passenger succ
-                                        JOIN trip t ON t.school_id = p.school_id
-                                            AND t.id = p.trip_id
-                                        WHERE succ.school_id = p.school_id
-                                            AND succ.trip_id = p.trip_id
-                                            AND succ.student_id = p.student_id
-                                            AND succ.previous_passenger_id = p.id
-                                            AND succ.disposition = 'ABSENT_APPROVED'
-                                            AND succ.absence_request_id IS NOT NULL
-                                            AND t.started_at IS NOT NULL
-                                            AND succ.effective_from > t.started_at
-                                            AND succ.effective_from = p.effective_to
-                                            AND (
-                                                succ.effective_to IS NULL
-                                                OR e.occurred_at < succ.effective_to
-                                            )
-                                    )
-                                )
-                            )
+                            ${invalidPassengerObservation}
                         ))
                         OR (e.trip_stop_id IS NOT NULL AND (
                             s.id IS NULL
@@ -194,6 +199,47 @@ export const attendanceRepository = {
             ) facts
             ${pupil}
             ORDER BY student_id, occurred_at, id`;
+    },
+    async hasAttendanceBeyondMilestone(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        startedAt: Date,
+        pickupStopKey: string | null,
+    ) {
+        const milestone = pickupStopKey
+            ? Prisma.sql`m.logical_stop_key = ${pickupStopKey}::uuid`
+            : Prisma.sql`m.stop_snapshot->>'kind' = 'SCHOOL'`;
+        // Revisions are held for review by the operational attendance reader.
+        // An observation at the milestone itself does not prove the bus left it.
+        const [row] = await db.$queryRaw<{ passed: boolean }[]>`
+            SELECT EXISTS (
+                SELECT 1 FROM attendance_event e
+                JOIN trip_assignment a ON a.school_id = e.school_id
+                    AND a.trip_id = e.trip_id AND a.id = e.assignment_id
+                    AND e.occurred_at >= a.effective_from
+                    AND (a.effective_to IS NULL OR e.occurred_at < a.effective_to)
+                JOIN trip_stop observed ON observed.school_id = e.school_id
+                    AND observed.trip_id = e.trip_id AND observed.id = e.trip_stop_id
+                    AND e.occurred_at >= observed.effective_from
+                    AND (observed.effective_to IS NULL OR e.occurred_at < observed.effective_to)
+                JOIN trip_stop m ON m.school_id = e.school_id AND m.trip_id = e.trip_id
+                    AND ${milestone} AND observed.sequence_no > m.sequence_no
+                    AND e.occurred_at >= m.effective_from
+                    AND (m.effective_to IS NULL OR e.occurred_at < m.effective_to)
+                LEFT JOIN trip_passenger p ON p.school_id = e.school_id
+                    AND p.trip_id = e.trip_id AND p.id = e.trip_passenger_id
+                WHERE e.school_id = ${schoolId}::uuid AND e.trip_id = ${tripId}::uuid
+                    AND e.event_kind IN ('BOARD', 'ALIGHT')
+                    AND e.occurred_at BETWEEN ${startedAt} AND CURRENT_TIMESTAMP
+                    AND (e.trip_passenger_id IS NULL OR NOT (${invalidPassengerObservation}))
+                    AND NOT EXISTS (
+                        SELECT 1 FROM attendance_revision r
+                        WHERE r.school_id = e.school_id AND r.attendance_event_id = e.id
+                    )
+            ) AS passed
+        `;
+        return row?.passed ?? false;
     },
     async insert(
         db: Database,

@@ -31,3 +31,19 @@ The API process starts a worker when encryption is configured. Notification reci
 ### Validation
 
 The dedicated absence integration suites check the boarded-child handoff, dispatch recovery, queue and inbox scope, endpoint ownership, deadlines, provider failures/receipts using an injected transport, rollback and concurrent submission/start. `npm run test:smoke:bl010` and `npm run test:e2e:bl010` cover the live API handoff and recorded Swagger/browser flow. Both commands require `LOCALAPPDATA` to be set; see the [BL-091 Windows prerequisites and setup instructions](bl091-assignment-conflicts.md). The smoke command requires no Chromium or FFmpeg installation. Only the recorded browser flow needs the cached Chromium and FFmpeg installations described there. Physical device push delivery requires a provisioned Expo client and credentials; automated tests exercise the provider boundary without contacting real devices.
+
+### Coordinator verification for late absences
+
+Read the coordinator detail first. A blocked request includes its blocking reason. When approval is available, send the current trip data version and processed timestamp, and explicitly record the coordination checks:
+
+    {
+      "expectedTripDataVersion": 2,
+      "expectedProcessedAt": null,
+      "resolutionNote": "Confirmed with the driver before the pickup stop",
+      "verification": {
+        "notBoarded": true,
+        "serviceMilestone": "BEFORE_PICKUP_STOP"
+      }
+    }
+
+Use the returned processed timestamp after clarification and use BEFORE_SCHOOL_DEPARTURE for dropoff. The server checks for an existing departure timestamp or valid attendance beyond the milestone. Absence of recorded movement does not establish that the vehicle is still before the milestone. Use clarify when the coordinator is still verifying. If evidence already shows passage, approval is blocked and the coordinator can record a rejection without changing attendance or the roster.
