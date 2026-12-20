@@ -340,7 +340,10 @@ export async function prepareTripManifest(
             targets.push({
                 studentId: assignment.studentId,
                 registrationDayId: assignment.registrationDayId,
-                plannedPassengerId: existingOverlay.plannedPassengerId,
+                plannedPassengerId:
+                    existingOverlay.plannedPassengerId === null
+                        ? null
+                        : assignment.plannedPassengerId,
                 tripStopId: existingOverlay.tripStopId,
                 stopChangeRequestId: existingOverlay.stopChangeRequestId,
             });
@@ -408,10 +411,30 @@ export async function prepareTripManifest(
     const added = targets.filter(
         (target) => !current.some((row) => same(row, target)),
     );
+    const cancelledMoveOuts =
+        preserveOverlays && !options.preserveAppliedAbsences && added.length
+            ? await repository.cancelledMoveOutRegistrationDayIds(
+                  db,
+                  schoolId,
+                  trip.id,
+                  added.map((target) => target.registrationDayId),
+              )
+            : new Set<string>();
+    const isCancelledMoveRestore = (target: (typeof targets)[number]) =>
+        cancelledMoveOuts.has(target.registrationDayId) &&
+        history.some(
+            (row) =>
+                row.studentId === target.studentId &&
+                row.registrationDayId === target.registrationDayId &&
+                row.effectiveTo !== null,
+        );
+    const unexpectedAdded = added.filter(
+        (target) => !isCancelledMoveRestore(target),
+    );
     if (
         preserveOverlays &&
         !options.preserveAppliedAbsences &&
-        (removed.length || added.length)
+        (removed.length || unexpectedAdded.length)
     ) {
         throw new ConflictError(
             "Assignments changed after an operational overlay was applied",
@@ -466,7 +489,10 @@ export async function prepareTripManifest(
             stopChangeRequestId: target.stopChangeRequestId,
             effectiveFrom: at,
             changedById: actor.accountId,
-            changeReason: options.reason,
+            changeReason: isCancelledMoveRestore(target)
+                ? (options.reason ??
+                  "Restored after receiving trip cancellation")
+                : options.reason,
         });
         addedIds.push(row.id);
     }

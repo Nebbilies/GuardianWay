@@ -159,6 +159,34 @@ export const manifestRepository = {
         });
         return new Set(rows.map((r) => r.registrationDayId));
     },
+    async cancelledMoveOutRegistrationDayIds(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        registrationDayIds: string[],
+    ) {
+        if (!registrationDayIds.length) {
+            return new Set<string>();
+        }
+        const rows = await db.tripPassenger.findMany({
+            where: {
+                schoolId,
+                tripId: { not: tripId },
+                registrationDayId: { in: registrationDayIds },
+                effectiveTo: null,
+                stopChangeRequestId: { not: null },
+                stopChangeRequestIdRef: {
+                    is: {
+                        status: "APPROVED",
+                        appliedAt: { not: null },
+                    },
+                },
+                tripIdRef: { status: "CANCELLED" },
+            },
+            select: { registrationDayId: true },
+        });
+        return new Set(rows.map((r) => r.registrationDayId));
+    },
     close(
         db: Database,
         schoolId: string,
