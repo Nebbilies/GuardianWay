@@ -227,7 +227,10 @@ export async function submitStopChange(
                     data.direction,
                 );
             if (earlyPending) {
-                if (earlyPending.requestedStopId === data.requestedStopId) {
+                if (
+                    earlyPending.requestedStopId === data.requestedStopId &&
+                    (earlyPending.reason ?? null) === (data.reason ?? null)
+                ) {
                     const saved = (await repository.detail(
                         db,
                         parent.schoolId,
@@ -326,7 +329,8 @@ export async function submitStopChange(
             if (existing) {
                 if (
                     existing.requestedStopId === data.requestedStopId &&
-                    existing.tripId === trip.id
+                    existing.tripId === trip.id &&
+                    (existing.reason ?? null) === (data.reason ?? null)
                 ) {
                     const saved = (await repository.detail(
                         db,
@@ -428,7 +432,8 @@ export async function submitStopChange(
                 );
                 if (
                     existing &&
-                    existing.requestedStopId === data.requestedStopId
+                    existing.requestedStopId === data.requestedStopId &&
+                    (existing.reason ?? null) === (data.reason ?? null)
                 ) {
                     const detail = (await repository.detail(
                         db,
