@@ -51,50 +51,66 @@ function Detail({
   studentId: string;
   date: string;
 }) {
-  const [result, setResult] = useState<{
-    pupil?: Pupil;
-    trip?: Trip;
-    zone: string;
-  }>();
+  const [result, setResult] =
+    useState<Awaited<ReturnType<typeof tripResultsApi.detail>>>();
   const [error, setError] = useState<{ message: string; denied: boolean }>();
+  const [retryingSummary, setRetryingSummary] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const valid = isId(tripId) && isId(studentId);
-  const load = useCallback(() => {
+  const showError = useCallback((error: unknown) => {
+    setResult(undefined);
+    setError({
+      message: tripResultMessage(error),
+      denied: accessDenied(error),
+    });
+  }, []);
+
+  const load = useCallback(async () => {
     if (!valid) return;
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setResult(undefined);
     setError(undefined);
-    void Promise.all([
-      tripResultsApi.pupil(tripId, studentId, controller.signal),
-      date
-        ? tripResultsApi.list(
-            { tripId, studentId, dateFrom: date, dateTo: date },
-            controller.signal,
-          )
-        : undefined,
-    ])
-      .then(([page, summary]) => {
-        if (controller.signal.aborted) return;
-        const pupil = page.data.find((row) => row.student.id === studentId);
-        setResult({
-          pupil,
-          trip: summary?.data.find((row) => row.id === tripId),
-          zone: page.metadata.schoolTimezone,
-        });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted)
-          setError({
-            message: tripResultMessage(error),
-            denied: accessDenied(error),
-          });
-      });
-  }, [date, studentId, tripId, valid]);
+    setRetryingSummary(false);
+    try {
+      const detail = await tripResultsApi.detail(
+        tripId,
+        studentId,
+        date,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setResult(detail);
+    } catch (error) {
+      if (!controller.signal.aborted) showError(error);
+    }
+  }, [date, showError, studentId, tripId, valid]);
+
+  async function retrySummary() {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setRetryingSummary(true);
+    try {
+      const summary = await tripResultsApi.summary(
+        tripId,
+        studentId,
+        date,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setResult((previous) => previous && { ...previous, ...summary });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) showError(error);
+    } finally {
+      if (!controller.signal.aborted) setRetryingSummary(false);
+    }
+  }
+
   useFocusEffect(
     useCallback(() => {
-      load();
+      void load();
       return () => pending.current?.abort();
     }, [load]),
   );
@@ -155,11 +171,31 @@ function Detail({
         ) : !result.pupil ? (
           <AppText>Không có kết quả của học sinh này.</AppText>
         ) : (
-          <PupilDetail
-            pupil={result.pupil}
-            trip={result.trip}
-            zone={result.zone}
-          />
+          <Stack gap="md">
+            {result.summaryFailed && (
+              <Alert
+                severity="warning"
+                title="Chưa tải được tóm tắt chuyến"
+                action={
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    loading={retryingSummary}
+                    onPress={() => void retrySummary()}
+                  >
+                    Tải lại tóm tắt
+                  </Button>
+                }
+              >
+                {null}
+              </Alert>
+            )}
+            <PupilDetail
+              pupil={result.pupil}
+              trip={result.trip}
+              zone={result.zone}
+            />
+          </Stack>
         )}
       </Screen>
     </View>
