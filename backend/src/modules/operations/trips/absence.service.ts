@@ -1,6 +1,3 @@
-import { z } from "zod";
-import { direction } from "../../../http/normalization";
-import { localDateSchema } from "../../../utils/school-time";
 import {
     requireParent,
     requireSchoolAdmin,
@@ -12,48 +9,237 @@ import {
     NotFoundError,
     ServiceUnavailableError,
 } from "../../../errors/http-errors";
-import { transaction } from "../../../config/database";
+import { transaction, type Database } from "../../../config/database";
 import { pageResult } from "../../../http/contracts/pagination";
 import { dateText } from "../../../utils/school-time";
 import { publishAbsenceNotification } from "../../system/notifications";
 import { requireGuardianAccess } from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
+import { attendanceRepository } from "./attendance.repository";
+import { projectAttendance } from "./attendance.policy";
 import {
     manifestTransaction,
     lockManifestTrip,
     manifestChangeInstant,
 } from "./manifest.service";
+import {
+    absenceApproveBody,
+    absenceBody,
+    absenceDecisionBody,
+    absenceQueueQuery,
+} from "./absence.contracts";
 import { absenceRepository as repository } from "./absence.repository";
 import { requireTripReader } from "./trip-access.service";
 
-export const absenceBody = z
-    .object({
-        studentId: z.uuid(),
-        tripId: z.uuid().optional(),
-        serviceDate: localDateSchema,
-        direction,
-        reason: z.string().trim().max(1000).optional(),
-    })
-    .strict();
-export const absenceResponse = z.object({
-    id: z.uuid(),
-    tripId: z.uuid(),
-    studentId: z.uuid(),
-    serviceDate: localDateSchema,
-    direction,
-    status: z.enum(["APPLIED", "PENDING_COORDINATOR"]),
-    appliedAt: z.date().nullable(),
-});
-export const absenceDetailResponse = absenceResponse.extend({
-    reason: z.string().nullable(),
-    submittedAt: z.date(),
-});
-export const absenceQueueQuery = z
-    .object({
-        page: z.coerce.number().int().min(1).max(100000).default(1),
-        limit: z.coerce.number().int().min(1).max(100).default(10),
-    })
-    .strict();
+export {
+    absenceApproveBody,
+    absenceBody,
+    absenceCoordinatorDetailResponse,
+    absenceDecisionBody,
+    absenceDetailResponse,
+    absenceDetailViewResponse,
+    absenceQueueQuery,
+    absenceResponse,
+} from "./absence.contracts";
+
+type DetailRow = NonNullable<Awaited<ReturnType<typeof repository.detail>>>;
+
+function stopName(snapshot: unknown) {
+    return snapshot &&
+        typeof snapshot === "object" &&
+        !Array.isArray(snapshot) &&
+        typeof (snapshot as Record<string, unknown>).name === "string"
+        ? ((snapshot as Record<string, unknown>).name as string)
+        : null;
+}
+
+function evaluateApprovalEligibility(input: {
+    status: string;
+    trip: {
+        status: string;
+        startedAt: Date | null;
+        completedAt: Date | null;
+        cancelledAt: Date | null;
+    } | null;
+    registrationDayId: string;
+    passenger: {
+        registrationDayId: string;
+        disposition: string;
+        absenceRequestId: string | null;
+        stopChangeRequestId: string | null;
+    } | null;
+    attendanceStatus: string;
+    otherTripIds: string[];
+    hasResolution: boolean;
+}) {
+    if (
+        input.status !== "PENDING_COORDINATOR" &&
+        input.status !== "NEEDS_CLARIFICATION"
+    ) {
+        return "ABSENCE_ALREADY_DECIDED" as const;
+    }
+    if (
+        !input.trip ||
+        input.trip.status !== "OPEN" ||
+        !input.trip.startedAt ||
+        input.trip.completedAt ||
+        input.trip.cancelledAt
+    ) {
+        return "ABSENCE_TRIP_NOT_OPEN" as const;
+    }
+    if (
+        input.attendanceStatus !== "NOT_BOARDED" ||
+        input.otherTripIds.length > 0
+    ) {
+        return "ABSENCE_STUDENT_HAS_ATTENDANCE" as const;
+    }
+    if (
+        !input.passenger ||
+        input.passenger.registrationDayId !== input.registrationDayId ||
+        input.passenger.disposition !== "EXPECTED" ||
+        input.passenger.absenceRequestId !== null ||
+        input.passenger.stopChangeRequestId !== null ||
+        input.hasResolution
+    ) {
+        return "MANIFEST_HAS_OPERATIONAL_CHANGES" as const;
+    }
+    return null;
+}
+
+function baseDetail(row: DetailRow) {
+    const day = row.registrationDayIdRef;
+    const student = day.registrationIdRef.studentIdRef;
+    return {
+        id: row.id,
+        tripId: row.tripId,
+        studentId: student.id,
+        serviceDate: dateText(day.serviceDate),
+        direction: day.direction,
+        status: row.status,
+        reason: row.reason,
+        submittedAt: row.submittedAt,
+        appliedAt: row.appliedAt,
+        processedAt: row.processedAt,
+        resolutionNote: row.resolutionNote,
+    };
+}
+
+async function loadDecisionEvidence(
+    db: Database,
+    schoolId: string,
+    row: DetailRow,
+) {
+    const day = row.registrationDayIdRef;
+    const studentId = day.registrationIdRef.studentIdRef.id;
+    const tripId = row.tripId;
+    if (!tripId) {
+        return {
+            passenger: null,
+            projected: projectAttendance([]),
+            otherTripIds: [] as string[],
+            hasResolution: false,
+        };
+    }
+    const [passenger, facts, otherTripIds, resolutionCount] = await Promise.all(
+        [
+            repository.currentPassenger(db, schoolId, tripId, studentId),
+            attendanceRepository.history(db, schoolId, tripId, studentId),
+            repository.otherTripAttendanceIds(
+                db,
+                schoolId,
+                studentId,
+                day.serviceDate,
+                day.direction,
+                tripId,
+            ),
+            repository.resolutionCount(db, schoolId, tripId, studentId),
+        ],
+    );
+    return {
+        passenger,
+        projected: projectAttendance(facts),
+        otherTripIds,
+        hasResolution: resolutionCount > 0,
+    };
+}
+
+async function buildCoordinatorDetail(
+    db: Database,
+    schoolId: string,
+    row: DetailRow,
+) {
+    const day = row.registrationDayIdRef;
+    const student = day.registrationIdRef.studentIdRef;
+    const trip = row.tripIdRef;
+    const { passenger, projected, otherTripIds, hasResolution } =
+        await loadDecisionEvidence(db, schoolId, row);
+    const blockingReason = evaluateApprovalEligibility({
+        status: row.status,
+        trip,
+        registrationDayId: row.registrationDayId,
+        passenger,
+        attendanceStatus: projected.status,
+        otherTripIds,
+        hasResolution,
+    });
+    return {
+        ...baseDetail(row),
+        processedBy: row.processedByIdRef
+            ? {
+                  id: row.processedByIdRef.id,
+                  displayName: row.processedByIdRef.displayName,
+              }
+            : null,
+        context: {
+            student: {
+                id: student.id,
+                code: student.studentCode,
+                fullName: student.fullName,
+            },
+            trip: trip
+                ? {
+                      id: trip.id,
+                      status: trip.status,
+                      direction: trip.direction,
+                      serviceDate: dateText(trip.serviceDate),
+                      plannedStartAt: trip.plannedStartAt,
+                      startedAt: trip.startedAt,
+                      completedAt: trip.completedAt,
+                      cancelledAt: trip.cancelledAt,
+                      dataVersion: trip.dataVersion,
+                  }
+                : null,
+            passenger: passenger
+                ? {
+                      id: passenger.id,
+                      versionNo: passenger.versionNo,
+                      disposition: passenger.disposition,
+                      stopName: stopName(passenger.tripStopIdRef.stopSnapshot),
+                      absenceRequestId: passenger.absenceRequestId,
+                      stopChangeRequestId: passenger.stopChangeRequestId,
+                  }
+                : null,
+            attendance: {
+                status: projected.status,
+                movements: projected.attendance,
+                hasOtherTripAttendance: otherTripIds.length > 0,
+                otherTripIds,
+            },
+            hasResolution,
+            canApprove: blockingReason === null,
+            blockingReason,
+        },
+    };
+}
+
+function assertPendingForDecision(status: string) {
+    if (status !== "PENDING_COORDINATOR" && status !== "NEEDS_CLARIFICATION") {
+        throw new ConflictError(
+            "Absence request has already been decided",
+            "ABSENCE_ALREADY_DECIDED",
+        );
+    }
+}
 
 export async function absenceQueue(actor: Principal, query: unknown) {
     const scoped = requireSchoolAdmin(actor);
@@ -61,27 +247,12 @@ export async function absenceQueue(actor: Principal, query: unknown) {
     const data = absenceQueueQuery.parse(query);
     return transaction(async (db) => {
         await requireTripReader(db, scoped);
-        const { rows, total } = await repository.queue(
-            db,
-            schoolId,
-            data.page,
-            data.limit,
-        );
-        return pageResult(
-            rows.map((row) => ({
-                id: row.id,
-                tripId: row.tripId,
-                studentId: row.registrationDayIdRef.registrationIdRef.studentId,
-                serviceDate: dateText(row.registrationDayIdRef.serviceDate),
-                direction: row.registrationDayIdRef.direction,
-                status: row.status,
-                reason: row.reason,
-                submittedAt: row.submittedAt,
-                appliedAt: row.appliedAt,
-            })),
-            total,
-            data,
-        );
+        const { rows, total } = await repository.queue(db, schoolId, data);
+        const enriched = [];
+        for (const row of rows) {
+            enriched.push(await buildCoordinatorDetail(db, schoolId, row));
+        }
+        return pageResult(enriched, total, data);
     }, "RepeatableRead");
 }
 
@@ -103,19 +274,385 @@ export async function readAbsence(actor: Principal, id: string) {
                 {},
                 db,
             );
+            return baseDetail(row);
         }
-        return {
-            id: row.id,
+        return buildCoordinatorDetail(db, schoolId, row);
+    }, "RepeatableRead");
+}
+
+export async function approveLateAbsence(
+    actor: Principal,
+    id: string,
+    input: unknown,
+    metadata: RequestMetadata = {},
+) {
+    const admin = requireSchoolAdmin(actor);
+    const data = absenceApproveBody.parse(input);
+    return manifestTransaction(async (db) => {
+        await requireTripReader(db, admin);
+        const initial = await repository.detail(db, admin.schoolId, id);
+        if (!initial) {
+            throw new NotFoundError("Absence request not found");
+        }
+        if (!initial.tripId) {
+            throw new ConflictError(
+                "Late absence can only be approved while the trip is open",
+                "ABSENCE_TRIP_NOT_OPEN",
+            );
+        }
+        const trip = await lockManifestTrip(db, admin.schoolId, initial.tripId);
+        const row = await repository.detail(db, admin.schoolId, id);
+        if (!row) {
+            throw new NotFoundError("Absence request not found");
+        }
+        assertPendingForDecision(row.status);
+        if (
+            trip.status !== "OPEN" ||
+            !trip.startedAt ||
+            trip.completedAt ||
+            trip.cancelledAt
+        ) {
+            throw new ConflictError(
+                "Late absence can only be approved while the trip is open",
+                "ABSENCE_TRIP_NOT_OPEN",
+            );
+        }
+        if (
+            data.expectedTripDataVersion !== undefined &&
+            trip.dataVersion !== data.expectedTripDataVersion
+        ) {
+            throw new ConflictError(
+                "Trip changed; reload before deciding",
+                "TRIP_VERSION_CONFLICT",
+            );
+        }
+        const { passenger, projected, otherTripIds, hasResolution } =
+            await loadDecisionEvidence(db, admin.schoolId, row);
+        const blockingReason = evaluateApprovalEligibility({
+            status: row.status,
+            trip,
+            registrationDayId: row.registrationDayId,
+            passenger,
+            attendanceStatus: projected.status,
+            otherTripIds,
+            hasResolution,
+        });
+        if (blockingReason === "ABSENCE_STUDENT_HAS_ATTENDANCE") {
+            throw new ConflictError(
+                "Student already has attendance evidence and cannot be marked absent",
+                "ABSENCE_STUDENT_HAS_ATTENDANCE",
+            );
+        }
+        if (blockingReason || !passenger) {
+            throw new ConflictError(
+                "Passenger has operational changes",
+                blockingReason ?? "MANIFEST_HAS_OPERATIONAL_CHANGES",
+            );
+        }
+        const base = manifestChangeInstant(
+            await repository.history(db, admin.schoolId, trip.id),
+        );
+        const at = new Date(
+            Math.max(
+                base.getTime(),
+                trip.startedAt.getTime() + 1,
+                row.submittedAt.getTime() + 1,
+            ),
+        );
+        await repository.close(db, passenger.id, at);
+        const nextPassenger = await repository.createPassenger(db, {
+            schoolId: admin.schoolId,
+            tripId: trip.id,
+            studentId: passenger.studentId,
+            registrationDayId: passenger.registrationDayId,
+            plannedPassengerId: passenger.plannedPassengerId,
+            tripStopId: passenger.tripStopId,
+            versionNo: passenger.versionNo + 1,
+            previousPassengerId: passenger.id,
+            disposition: "ABSENT_APPROVED",
+            absenceRequestId: row.id,
+            effectiveFrom: at,
+            changedById: admin.accountId,
+            changeReason: data.resolutionNote,
+        });
+        const updated = await repository.updateDecision(
+            db,
+            admin.schoolId,
+            row.id,
+            {
+                status: "APPLIED",
+                processedById: admin.accountId,
+                processedAt: at,
+                appliedAt: at,
+                resolutionNote: data.resolutionNote,
+            },
+        );
+        if (updated.count !== 1) {
+            throw new ConflictError(
+                "Absence request has already been decided",
+                "ABSENCE_ALREADY_DECIDED",
+            );
+        }
+        await repository.bump(db, trip.id);
+        const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
+        const recipients = await repository.notificationRecipients(
+            db,
+            admin.schoolId,
+            trip.id,
+            studentId,
+            trip.initialDriverId,
+            true,
+            at,
+            true,
+        );
+        await publishAbsenceNotification(db, {
+            schoolId: admin.schoolId,
+            requestId: row.id,
+            tripId: trip.id,
+            studentId,
+            actorId: admin.accountId,
+            at,
+            status: "APPLIED",
+            lateDecision: true,
+            accountIds: recipients.map((r) => r.id),
+        });
+        await recordAudit(
+            db,
+            actor,
+            {
+                action: "absence.approved_late",
+                subjectKind: "ABSENCE_REQUEST",
+                subjectReference: row.id,
+                before: {
+                    status: row.status,
+                    tripStatus: trip.status,
+                    attendanceStatus: projected.status,
+                    passengerId: passenger.id,
+                    passengerVersion: passenger.versionNo,
+                    tripDataVersion: trip.dataVersion,
+                },
+                after: {
+                    status: "APPLIED",
+                    tripId: trip.id,
+                    studentId,
+                    passengerId: nextPassenger.id,
+                    passengerVersion: nextPassenger.versionNo,
+                    tripDataVersion: trip.dataVersion + 1,
+                },
+            },
+            metadata,
+        );
+        const saved = (await repository.detail(db, admin.schoolId, row.id))!;
+        return buildCoordinatorDetail(db, admin.schoolId, saved);
+    });
+}
+
+export async function rejectLateAbsence(
+    actor: Principal,
+    id: string,
+    input: unknown,
+    metadata: RequestMetadata = {},
+) {
+    const admin = requireSchoolAdmin(actor);
+    const data = absenceDecisionBody.parse(input);
+    return manifestTransaction(async (db) => {
+        await requireTripReader(db, admin);
+        const initial = await repository.detail(db, admin.schoolId, id);
+        if (!initial) {
+            throw new NotFoundError("Absence request not found");
+        }
+        const trip = initial.tripId
+            ? await lockManifestTrip(db, admin.schoolId, initial.tripId)
+            : null;
+        const row = await repository.detail(db, admin.schoolId, id);
+        if (!row) {
+            throw new NotFoundError("Absence request not found");
+        }
+        assertPendingForDecision(row.status);
+        const { projected, otherTripIds } = await loadDecisionEvidence(
+            db,
+            admin.schoolId,
+            row,
+        );
+        const at = new Date(
+            Math.max(
+                Date.now(),
+                row.submittedAt.getTime() + 1,
+                row.processedAt ? row.processedAt.getTime() + 1 : 0,
+            ),
+        );
+        const updated = await repository.updateDecision(
+            db,
+            admin.schoolId,
+            row.id,
+            {
+                status: "REJECTED",
+                processedById: admin.accountId,
+                processedAt: at,
+                appliedAt: null,
+                resolutionNote: data.resolutionNote,
+            },
+        );
+        if (updated.count !== 1) {
+            throw new ConflictError(
+                "Absence request has already been decided",
+                "ABSENCE_ALREADY_DECIDED",
+            );
+        }
+        const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
+        const openTrip =
+            trip !== null && trip.status === "OPEN" && trip.startedAt !== null;
+        const recipients = await repository.notificationRecipients(
+            db,
+            admin.schoolId,
+            row.tripId,
+            studentId,
+            trip?.initialDriverId ?? null,
+            true,
+            at,
+            openTrip,
+        );
+        await publishAbsenceNotification(db, {
+            schoolId: admin.schoolId,
+            requestId: row.id,
             tripId: row.tripId,
             studentId,
-            serviceDate: dateText(row.registrationDayIdRef.serviceDate),
-            direction: row.registrationDayIdRef.direction,
-            status: row.status,
-            reason: row.reason,
-            submittedAt: row.submittedAt,
-            appliedAt: row.appliedAt,
-        };
-    }, "RepeatableRead");
+            actorId: admin.accountId,
+            at,
+            status: "REJECTED",
+            accountIds: recipients.map((r) => r.id),
+        });
+        await recordAudit(
+            db,
+            actor,
+            {
+                action: "absence.rejected_late",
+                subjectKind: "ABSENCE_REQUEST",
+                subjectReference: row.id,
+                before: {
+                    status: row.status,
+                    tripStatus: trip?.status ?? null,
+                    attendanceStatus: projected.status,
+                    hasOtherTripAttendance: otherTripIds.length > 0,
+                },
+                after: {
+                    status: "REJECTED",
+                    tripId: row.tripId,
+                    studentId,
+                },
+            },
+            metadata,
+        );
+        const saved = (await repository.detail(db, admin.schoolId, row.id))!;
+        return buildCoordinatorDetail(db, admin.schoolId, saved);
+    });
+}
+
+export async function clarifyLateAbsence(
+    actor: Principal,
+    id: string,
+    input: unknown,
+    metadata: RequestMetadata = {},
+) {
+    const admin = requireSchoolAdmin(actor);
+    const data = absenceDecisionBody.parse(input);
+    return manifestTransaction(async (db) => {
+        await requireTripReader(db, admin);
+        const initial = await repository.detail(db, admin.schoolId, id);
+        if (!initial) {
+            throw new NotFoundError("Absence request not found");
+        }
+        if (!initial.tripId) {
+            throw new ConflictError(
+                "Clarification is only allowed while the trip is open",
+                "ABSENCE_TRIP_NOT_OPEN",
+            );
+        }
+        const trip = await lockManifestTrip(db, admin.schoolId, initial.tripId);
+        const row = await repository.detail(db, admin.schoolId, id);
+        if (!row) {
+            throw new NotFoundError("Absence request not found");
+        }
+        assertPendingForDecision(row.status);
+        if (
+            trip.status !== "OPEN" ||
+            !trip.startedAt ||
+            trip.completedAt ||
+            trip.cancelledAt
+        ) {
+            throw new ConflictError(
+                "Clarification is only allowed while the trip is open",
+                "ABSENCE_TRIP_NOT_OPEN",
+            );
+        }
+        const at = new Date(
+            Math.max(
+                Date.now(),
+                row.submittedAt.getTime() + 1,
+                row.processedAt ? row.processedAt.getTime() + 1 : 0,
+            ),
+        );
+        const updated = await repository.updateDecision(
+            db,
+            admin.schoolId,
+            row.id,
+            {
+                status: "NEEDS_CLARIFICATION",
+                processedById: admin.accountId,
+                processedAt: at,
+                appliedAt: null,
+                resolutionNote: data.resolutionNote,
+            },
+        );
+        if (updated.count !== 1) {
+            throw new ConflictError(
+                "Absence request has already been decided",
+                "ABSENCE_ALREADY_DECIDED",
+            );
+        }
+        const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
+        const recipients = await repository.notificationRecipients(
+            db,
+            admin.schoolId,
+            trip.id,
+            studentId,
+            trip.initialDriverId,
+            true,
+            at,
+            false,
+        );
+        await publishAbsenceNotification(db, {
+            schoolId: admin.schoolId,
+            requestId: row.id,
+            tripId: trip.id,
+            studentId,
+            actorId: admin.accountId,
+            at,
+            status: "NEEDS_CLARIFICATION",
+            accountIds: recipients.map((r) => r.id),
+        });
+        await recordAudit(
+            db,
+            actor,
+            {
+                action: "absence.clarification_requested",
+                subjectKind: "ABSENCE_REQUEST",
+                subjectReference: row.id,
+                before: {
+                    status: row.status,
+                    tripStatus: trip.status,
+                },
+                after: {
+                    status: "NEEDS_CLARIFICATION",
+                    tripId: trip.id,
+                    studentId,
+                },
+            },
+            metadata,
+        );
+        const saved = (await repository.detail(db, admin.schoolId, row.id))!;
+        return buildCoordinatorDetail(db, admin.schoolId, saved);
+    });
 }
 
 export async function submitAbsence(
