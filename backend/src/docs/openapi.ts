@@ -139,6 +139,7 @@ type Options = {
     body?: z.ZodType;
     query?: z.ZodType;
     status?: number;
+    extraStatuses?: number[];
     optionalBody?: boolean;
     note?: string;
     media?: string;
@@ -242,6 +243,12 @@ export function buildOpenApi() {
                 }),
                 responses: {
                     [options.status ?? 200]: success,
+                    ...Object.fromEntries(
+                        (options.extraStatuses ?? []).map((code) => [
+                            code,
+                            success,
+                        ]),
+                    ),
                     ...(path === "/readyz" && {
                         "503": {
                             ...success,
@@ -702,7 +709,8 @@ export function buildOpenApi() {
         {
             body: stopChangeBody,
             status: 201,
-            note: "Requires an active guardian link with request permission and an active direction-compatible SERVICE_POINT stop on a prepared PLANNED trip (not yet started and not absent). Stores PENDING without mutating TripPassenger or TripStop until coordinator approval. Exact retries while PENDING return 200 idempotently; conflicting pending requests return 409 STOP_CHANGE_ALREADY_PENDING. Active service points can be listed via GET /api/service-registrations/service-points.",
+            extraStatuses: [200],
+            note: "Requires an active guardian link with request permission and an active direction-compatible SERVICE_POINT stop on a prepared PLANNED trip (not yet started and not absent). Stores PENDING without mutating TripPassenger or TripStop until coordinator approval. Exact retries while PENDING return 200 idempotently even if the trip later starts or passes cutoff; conflicting pending requests return 409 STOP_CHANGE_ALREADY_PENDING. Active service points can be listed via GET /api/service-registrations/service-points.",
         },
     );
     group("Stop-change requests", "/api/stop-change-requests", [
@@ -739,7 +747,7 @@ export function buildOpenApi() {
         stopChangeDetailResponse,
         {
             body: stopChangeApproveBody,
-            note: "Atomically applies a PENDING stop-change request on a prepared PLANNED trip (never mutating other dates, directions, students, or PlannedPassenger rows). Rebinds TripPassenger directly when the requested stop is already an active TripStop on the trip; otherwise requires either targetTripId (moving the student to another PLANNED same-date/direction trip with capacity validation) or newTripStop (inserting an ad-hoc TripStop subject to school operating policy and chronological ordering). Rejects already-reviewed requests with 409 STOP_CHANGE_ALREADY_REVIEWED.",
+            note: "Requires STOP_CHANGE_APPROVALS_ENABLED=true after every backend instance serving trip start, manifest regeneration, cancellation, and absence traffic is running BL-012 or later (disabled approvals return 503). Atomically applies a PENDING stop-change request on a prepared PLANNED trip (never mutating other dates, directions, students, or PlannedPassenger rows). Rebinds TripPassenger directly when the requested stop is already an active TripStop on the trip; otherwise requires either targetTripId (moving the student to another PLANNED same-date/direction trip with capacity validation) or newTripStop (inserting an ad-hoc TripStop subject to school endpoint ordering, operating policy, and vehicle/driver availability). Cancelling a receiving trip releases its takeover so the source trip can recover the student via regeneration or start. Do not route either source or receiving trips to pre-BL-012 handlers after an approval has committed. Rejects already-reviewed requests with 409 STOP_CHANGE_ALREADY_REVIEWED.",
         },
     );
     group("Stop-change requests", "/api/stop-change-requests", [
