@@ -279,6 +279,7 @@ export function studentResult(
     const updates = [
         ...history.updates,
         current?.updatedAt.toISOString(),
+        ...passengers.map((p) => p.effectiveTo?.toISOString()),
         absence?.appliedAt,
         closing?.evaluatedAt,
         ...ownTransfers.map((t) => t.createdAt.toISOString()),

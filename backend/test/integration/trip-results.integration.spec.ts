@@ -540,7 +540,7 @@ it("reads retired passenger and stop versions, outside-manifest movements and a 
         where: { id: old.id },
         data: { effectiveTo: boundary },
     });
-    await prisma.tripPassenger.create({
+    const latestPassenger = await prisma.tripPassenger.create({
         data: {
             schoolId,
             tripId,
@@ -631,4 +631,13 @@ it("reads retired passenger and stop versions, outside-manifest movements and a 
     expect((await child(tripId, other.id)).attendanceStatus).toBe(
         "REVIEW_REQUIRED",
     );
+    const retiredAt = new Date(Date.now() + 60_000);
+    await prisma.tripPassenger.update({
+        where: { id: latestPassenger.id },
+        data: { effectiveTo: retiredAt },
+    });
+    expect(await child(tripId, studentId)).toMatchObject({
+        plan: null,
+        updatedAt: retiredAt.toISOString(),
+    });
 });
