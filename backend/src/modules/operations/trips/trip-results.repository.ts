@@ -174,11 +174,12 @@ const stopSelect = {
 } as const;
 export async function studentEvidence(
     db: Database,
-    schoolId: string,
+    actor: SchoolPrincipal,
     tripId: string,
     ids: string[],
     closeId?: string,
 ) {
+    const { schoolId } = actor;
     const studentId = { in: ids };
     const scope = { schoolId, tripId, studentId };
     const [
@@ -305,12 +306,54 @@ export async function studentEvidence(
               })
             : [],
     ]);
+    const known = new Set(assignments.map((a) => a.id));
+    const externalIds = Array.from(
+        new Set(
+            transfers.flatMap((t) =>
+                [t.fromAssignmentId, t.toAssignmentId].filter(
+                    (id) => !known.has(id),
+                ),
+            ),
+        ),
+    );
+    const transferAssignments = externalIds.length
+        ? await db.tripAssignment.findMany({
+              where: { schoolId, id: { in: externalIds } },
+              select: { ...assignmentSelect, tripId: true },
+              orderBy: [{ effectiveFrom: "asc" }, { id: "asc" }],
+          })
+        : [];
+    let allowedTransferTrips: Set<string> | null = null;
+    if (transferAssignments.length && actor.role === "PARENT") {
+        const otherTripIds = Array.from(
+            new Set(transferAssignments.map((a) => a.tripId)),
+        );
+        const transferStudentIds = Array.from(
+            new Set(transfers.map((t) => t.studentId)),
+        );
+        const rows = await db.$queryRaw<
+            { studentId: string; tripId: string }[]
+        >`SELECT s.id AS "studentId", t.id AS "tripId"
+            FROM student s
+            JOIN trip t ON t.school_id = s.school_id
+            WHERE s.school_id = ${schoolId}::uuid
+              AND s.id = ANY(${transferStudentIds}::uuid[])
+              AND t.id = ANY(${otherTripIds}::uuid[])
+              ${studentScope(actor, Prisma.sql`t.planned_start_at`)}`;
+        allowedTransferTrips = new Set(
+            rows.map((row) => `${row.studentId}:${row.tripId}`),
+        );
+    }
     return {
         students,
         passengers,
         events,
         transfers,
         assignments,
+        transferAssignments,
+        canReadTransferTrip: (student: string, otherTripId: string) =>
+            allowedTransferTrips === null ||
+            allowedTransferTrips.has(`${student}:${otherTripId}`),
         resolutions,
         items,
     };

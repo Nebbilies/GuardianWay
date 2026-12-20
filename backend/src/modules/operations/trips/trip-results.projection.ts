@@ -5,7 +5,7 @@ import type {
 } from "./trip-results.repository";
 import {
     movementHistory,
-    assignmentSegment,
+    evidenceAssignmentSegment,
     passengerPlan,
 } from "./trip-results.movements";
 import { vehicleCheckScope } from "./reconciliation.contracts";
@@ -246,12 +246,15 @@ export function studentResult(
     }
     const transferSide = (id: string, at: Date) => {
         // Handovers may occur at the closing boundary of the outgoing segment.
+        const active = (a: StudentEvidence["assignments"][number]) =>
+            a.id === id &&
+            a.effectiveFrom <= at &&
+            (!a.effectiveTo || a.effectiveTo >= at);
         if (
-            data.assignments.some(
+            data.assignments.some(active) ||
+            data.transferAssignments.some(
                 (a) =>
-                    a.id === id &&
-                    a.effectiveFrom <= at &&
-                    (!a.effectiveTo || a.effectiveTo >= at),
+                    active(a) && data.canReadTransferTrip(studentId, a.tripId),
             )
         ) {
             relevant.add(id);
@@ -265,8 +268,17 @@ export function studentResult(
         fromAssignmentId: transferSide(t.fromAssignmentId, t.occurredAt),
         toAssignmentId: transferSide(t.toAssignmentId, t.occurredAt),
     }));
-    const segments = data.assignments.filter(
-        (a) => coordinator || relevant.has(a.id),
+    const segments = [
+        ...data.assignments.filter((a) => coordinator || relevant.has(a.id)),
+        ...data.transferAssignments.filter(
+            (a) =>
+                relevant.has(a.id) &&
+                data.canReadTransferTrip(studentId, a.tripId),
+        ),
+    ].sort(
+        (a, b) =>
+            a.effectiveFrom.getTime() - b.effectiveFrom.getTime() ||
+            a.id.localeCompare(b.id),
     );
     const closing = closeItem(
         data.items.find((i) => i.studentId === studentId),
@@ -308,7 +320,7 @@ export function studentResult(
         evidence: details
             ? {
                   movements: history.movements,
-                  assignments: segments.map(assignmentSegment),
+                  assignments: segments.map(evidenceAssignmentSegment),
                   transfers,
                   absence,
                   resolutions,

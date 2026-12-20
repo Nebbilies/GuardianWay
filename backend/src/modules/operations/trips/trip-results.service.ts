@@ -95,7 +95,7 @@ export function readResultStudents(
         }
         const evidence = await repository.studentEvidence(
             db,
-            actor.schoolId,
+            actor,
             tripId,
             ids,
             trip.closedReconciliationIdRef?.id,

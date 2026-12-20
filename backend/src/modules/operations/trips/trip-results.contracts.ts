@@ -35,6 +35,7 @@ const segment = z.strictObject({
     effectiveFrom: instant,
     effectiveTo: instant.nullable(),
 });
+const evidenceSegment = segment.extend({ tripId: id }).strict();
 export const resultTrip = z.strictObject({
     id,
     serviceDate: localDate,
@@ -106,7 +107,7 @@ export const resultStudent = z.strictObject({
                     toAssignmentId: id.nullable(),
                 }),
             ),
-            assignments: z.array(segment),
+            assignments: z.array(evidenceSegment),
             absence: z.strictObject({ id, appliedAt: instant }).nullable(),
             resolutions: z.array(
                 z.strictObject({

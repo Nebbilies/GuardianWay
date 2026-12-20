@@ -44,6 +44,13 @@ export function assignmentSegment(assignment: Assignment) {
     };
 }
 
+export function evidenceAssignmentSegment(assignment: Assignment) {
+    return {
+        ...assignmentSegment(assignment),
+        tripId: assignment.tripId,
+    };
+}
+
 function contains(
     interval: { effectiveFrom: Date; effectiveTo: Date | null },
     at: Date,

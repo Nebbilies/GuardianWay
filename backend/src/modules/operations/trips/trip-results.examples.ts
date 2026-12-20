@@ -112,7 +112,7 @@ export const studentResultExamples = {
                                     revisions: [],
                                 },
                             ],
-                            assignments: [segment],
+                            assignments: [{ ...segment, tripId: trip.id }],
                             transfers: [],
                             absence: null,
                             resolutions: [],

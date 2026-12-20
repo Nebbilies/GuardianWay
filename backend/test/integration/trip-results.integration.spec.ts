@@ -711,3 +711,160 @@ it("reads retired passenger and stop versions, outside-manifest movements and a 
         updatedAt: retiredAt.toISOString(),
     });
 });
+
+it("resolves cross-trip transfer segments only when the caller is authorized on both trips", async () => {
+    const { trip, schedule } = await build(1);
+    const start = await request(app)
+        .post("/api/bus-trips/" + trip.id + "/start")
+        .set("Cookie", driver)
+        .send({
+            expectedDataVersion: trip.dataVersion,
+            sourceDeviceKey: "cross-trip-phone",
+        })
+        .expect(200);
+    const schoolId = fx.schoolA.id;
+    const studentId = fx.studentA.id;
+    const fromAssignmentId: string = start.body.assignment.id;
+    const otherVehicle = await prisma.vehicle.create({
+        data: {
+            schoolId,
+            code: "CROSS-BUS",
+            plateNumber: "CROSS-01",
+            studentCapacity: 20,
+            status: "AVAILABLE",
+        },
+    });
+    const trip1 = await prisma.trip.findUniqueOrThrow({
+        where: { id: trip.id },
+    });
+    const earlierStart = new Date(trip1.plannedStartAt.getTime() - 86_400_000);
+    const otherTrip = await prisma.trip.create({
+        data: {
+            schoolId,
+            scheduleId: schedule.id,
+            scheduleKey: schedule.scheduleKey,
+            serviceDate: new Date("2026-09-07Z"),
+            direction: "PICKUP",
+            plannedStartAt: earlierStart,
+            initialVehicleId: otherVehicle.id,
+            initialDriverId: fx.resourcesA.driver.id,
+            operatingPolicyId: trip1.operatingPolicyId,
+            status: "OPEN",
+            startedAt: earlierStart,
+            startedById: fx.driverA.id,
+            dataVersion: 1,
+        },
+    });
+    const handoverAt = new Date();
+    const otherAssignment = await prisma.tripAssignment.create({
+        data: {
+            schoolId,
+            tripId: otherTrip.id,
+            vehicleId: otherVehicle.id,
+            driverId: fx.resourcesA.driver.id,
+            assignedById: fx.adminA.id,
+            effectiveFrom: earlierStart,
+        },
+    });
+    const transfer = await prisma.studentTransfer.create({
+        data: {
+            schoolId,
+            studentId,
+            fromAssignmentId,
+            toAssignmentId: otherAssignment.id,
+            occurredAt: handoverAt,
+            confirmedById: fx.driverA.id,
+            reason: "Cross-trip vehicle handoff",
+            operationKey: randomUUID(),
+        },
+    });
+
+    // 1. Coordinator is authorized on both trips: sees full handoff and both segments with tripId
+    expect(await child(trip.id, studentId, admin)).toMatchObject({
+        attendanceStatus: "REVIEW_REQUIRED",
+        evidence: {
+            transfers: [
+                {
+                    id: transfer.id,
+                    fromAssignmentId,
+                    toAssignmentId: otherAssignment.id,
+                },
+            ],
+            assignments: expect.arrayContaining([
+                expect.objectContaining({
+                    id: fromAssignmentId,
+                    tripId: trip.id,
+                    vehicleId: fx.busA.id,
+                }),
+                expect.objectContaining({
+                    id: otherAssignment.id,
+                    tripId: otherTrip.id,
+                    vehicleId: otherVehicle.id,
+                }),
+            ]),
+        },
+    });
+
+    // 2. Parent whose tracking grant covers both planned start times sees both sides
+    await prisma.guardianLink.updateMany({
+        where: { schoolId, studentId, guardianAccountId: fx.parentA.id },
+        data: { effectiveFrom: new Date("2000-01-01Z") },
+    });
+    expect(await child(trip.id, studentId, parent)).toMatchObject({
+        evidence: {
+            transfers: [
+                {
+                    id: transfer.id,
+                    fromAssignmentId,
+                    toAssignmentId: otherAssignment.id,
+                },
+            ],
+            assignments: expect.arrayContaining([
+                expect.objectContaining({
+                    id: fromAssignmentId,
+                    tripId: trip.id,
+                    vehicleId: fx.busA.id,
+                }),
+                expect.objectContaining({
+                    id: otherAssignment.id,
+                    tripId: otherTrip.id,
+                    vehicleId: otherVehicle.id,
+                }),
+            ]),
+        },
+    });
+
+    // 3. Parent whose tracking grant starts after otherTrip.plannedStartAt must not see otherTrip evidence
+    await prisma.guardianLink.updateMany({
+        where: { schoolId, studentId, guardianAccountId: fx.parentA.id },
+        data: {
+            effectiveFrom: new Date(earlierStart.getTime() + 60_000),
+        },
+    });
+    const scopedParent = await child(trip.id, studentId, parent);
+    expect(scopedParent).toMatchObject({
+        evidence: {
+            transfers: [
+                {
+                    id: transfer.id,
+                    fromAssignmentId,
+                    toAssignmentId: null,
+                },
+            ],
+            assignments: [
+                expect.objectContaining({
+                    id: fromAssignmentId,
+                    tripId: trip.id,
+                    vehicleId: fx.busA.id,
+                }),
+            ],
+        },
+    });
+    for (const restricted of [
+        otherTrip.id,
+        otherAssignment.id,
+        otherVehicle.id,
+    ]) {
+        expect(JSON.stringify(scopedParent)).not.toContain(restricted);
+    }
+});
