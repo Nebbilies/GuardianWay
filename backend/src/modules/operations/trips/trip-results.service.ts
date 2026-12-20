@@ -64,7 +64,7 @@ export function listTripResults(principal: Principal, filters: unknown) {
                 assignments:
                     assignments
                         ?.filter((a) => a.tripId === t.id)
-                        .map(assignmentSegment) ?? null,
+                        .map((a) => assignmentSegment(a, true)) ?? null,
             }),
         );
         return pageResult(data, total, query);

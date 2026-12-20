@@ -8,7 +8,7 @@ School coordinators and parents use the same two authenticated GET endpoints. Th
 
 Use 1–31 inclusive school-local service dates. Optional filters are `direction`, `tripId`, `studentId`, `page` and `limit`. The default page size is 10 and the maximum is 100. Trips are ordered by service date, planned start and trip ID. All timestamps other than the service date are instants.
 
-Each trip includes its planned vehicle and start, saved milestones and the manifest preparation timestamp. A null preparation time indicates that the roster has yet to be prepared. A prepared roster may contain zero students. Coordinators receive actual vehicle assignment intervals. Parents receive their child's related intervals on drill-down.
+Each trip includes its planned vehicle and start, saved milestones and the manifest preparation timestamp. A null preparation time indicates that the roster has yet to be prepared. A prepared roster may contain zero students. Coordinators receive actual vehicle and driver IDs for each assignment interval. Parents receive their child's related intervals on drill-down with `driverId: null`.
 
 ## Compare the roster with attendance
 
@@ -17,13 +17,14 @@ Each trip includes its planned vehicle and start, saved milestones and the manif
 | Result field | How to display it |
 | --- | --- |
 | `plan` | The current saved passenger and planned stop/time. Null indicates no current roster entry. An observation can still refer to an earlier passenger or stop version. |
+| `hasOutsideManifestObservation` | True when an original observation for the student was recorded outside the roster. The flag records history even after a revision or void. |
 | `attendanceStatus` | `NOT_BOARDED` means no effective boarding is recorded. `ON_BOARD` and `ALIGHTED` reflect the ordered movements. Show `REVIEW_REQUIRED` for conflicting evidence. |
 | `disposition` | Show a matched applied absence, confirmed absence, pending verification, conflicting disposition or no disposition separately from attendance. A completed trip can still have a student with no recorded boarding. |
 | `movements` | Show occurrence and entry times separately. A replacement or void retains the visible original. `effect` says whether the movement remains recorded, was replaced or removed for this student, or needs review. A correction into the child's history may have a null original and event ID. |
-| `transfers` and `assignments` | Identify the actual vehicle and trip on each referenced segment. When a transfer spans two trips, the counterpart assignment segment is included only if the caller is authorized to read that trip for the student; otherwise that transfer side remains null. A transfer remains reviewable. A vehicle change alone cannot establish boarding or alighting. |
+| `transfers` and `assignments` | Identify the actual vehicle and trip on each referenced segment. Coordinators also receive the driver ID. A transfer across trips includes the counterpart segment only when the caller may read that trip for the student. An unavailable side is null. The outgoing assignment may end at the handover instant. The receiving assignment must still be active at that instant. A transfer remains reviewable. A vehicle change alone cannot establish boarding or alighting. |
 | `closeItem` | The student's saved closing decision and its scoped evidence links. The trip summary carries the closing milestone. Later attendance revisions can change the current status independently. |
 
-The read model recognizes a linked `APPLIED` absence on an `ABSENT_APPROVED` passenger. For resolution fixtures, `PICKUP_NO_SHOW` or `DROPOFF_VERIFICATION` with outcome `ABSENT_CONFIRMED` requires a resolver, a resolution time and a consistent revision chain. An unresolved `DROPOFF_VERIFICATION` with outcome `PENDING` stays visible as pending. Unknown or inconsistent records require review. The correction and resolution writers should confirm these stored values when their contracts are finalized.
+The read model recognizes a linked `APPLIED` absence on an `ABSENT_APPROVED` passenger. When the passenger entry is retired, the absence stays in history and can appear with `plan: null`. A current `EXPECTED` entry keeps its own disposition while drill-down preserves the previous absence. For resolution fixtures, `PICKUP_NO_SHOW` or `DROPOFF_VERIFICATION` with outcome `ABSENT_CONFIRMED` requires a resolver, a resolution time and a consistent revision chain. An unresolved `DROPOFF_VERIFICATION` with outcome `PENDING` stays visible as pending. Unknown or inconsistent records require review. The correction and resolution writers should confirm these stored values when their contracts are finalized.
 
 ## Access and empty states
 

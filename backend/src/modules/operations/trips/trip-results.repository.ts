@@ -29,7 +29,17 @@ export async function visibleStudent(
 // same population, including students known only through operational evidence.
 function participants(actor: SchoolPrincipal, studentId?: string) {
     return Prisma.sql`SELECT s.id, s.student_code FROM (
-        SELECT p.student_id FROM trip_passenger p WHERE p.school_id=t.school_id AND p.trip_id=t.id AND p.effective_to IS NULL
+        SELECT p.student_id FROM trip_passenger p
+          WHERE p.school_id=t.school_id AND p.trip_id=t.id AND p.effective_to IS NULL
+        UNION SELECT p.student_id FROM trip_passenger p
+          JOIN absence_request a ON a.school_id=p.school_id AND a.id=p.absence_request_id
+            AND a.trip_id=p.trip_id AND a.registration_day_id=p.registration_day_id
+          JOIN registration_day d ON d.school_id=p.school_id AND d.id=p.registration_day_id
+          JOIN service_registration r ON r.school_id=d.school_id AND r.id=d.registration_id
+            AND r.student_id=p.student_id
+          WHERE p.school_id=t.school_id AND p.trip_id=t.id AND p.effective_to IS NOT NULL
+            AND p.disposition='ABSENT_APPROVED' AND a.status='APPLIED' AND a.applied_at IS NOT NULL
+            AND d.service_date=t.service_date AND d.direction=t.direction
         UNION SELECT e.student_id FROM attendance_event e WHERE e.school_id=t.school_id AND e.trip_id=t.id
         UNION SELECT p.student_id FROM attendance_event e JOIN trip_passenger p
           ON p.school_id=e.school_id AND p.trip_id=e.trip_id AND p.id=e.trip_passenger_id
@@ -47,6 +57,7 @@ function participants(actor: SchoolPrincipal, studentId?: string) {
 const assignmentSelect = {
     id: true,
     vehicleId: true,
+    driverId: true,
     effectiveFrom: true,
     effectiveTo: true,
     updatedAt: true,

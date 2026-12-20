@@ -9,7 +9,7 @@ import {
     tripResultsResponse,
 } from "../../src/modules/operations/trips";
 import { resetAndSeed, type Fixture } from "./fixtures";
-import { buildDriverTrip } from "./helpers/driver-trip";
+import { buildDriverTrip, replacementDriver } from "./helpers/driver-trip";
 import { loadApp, loginAs } from "./helpers/login";
 
 let app: Express,
@@ -668,6 +668,7 @@ it("reads retired passenger and stop versions, outside-manifest movements and a 
     ).toBe(1);
     expect(await child(tripId, other.id)).toMatchObject({
         plan: null,
+        hasOutsideManifestObservation: true,
         attendanceStatus: "ON_BOARD",
         evidence: {
             movements: [
@@ -684,19 +685,68 @@ it("reads retired passenger and stop versions, outside-manifest movements and a 
     const revision = {
         schoolId,
         attendanceEventId: outsider.id,
-        action: "VOID",
         correctedById: fx.adminA.id,
         reason: "Duplicate",
     };
-    await prisma.attendanceRevision.create({
-        data: { ...revision, revisionNo: 1, operationKey: randomUUID() },
+    const corrected = await prisma.attendanceRevision.create({
+        data: {
+            ...revision,
+            action: "REPLACE",
+            revisionNo: 1,
+            effectiveStudentId: studentId,
+            effectiveEventKind: "BOARD",
+            effectiveOccurredAt: observedAt,
+            effectiveAssignmentId: assignmentId,
+            operationKey: randomUUID(),
+        },
     });
+    expect(await child(tripId, studentId)).toMatchObject({
+        hasOutsideManifestObservation: false,
+        evidence: {
+            movements: expect.arrayContaining([
+                expect.objectContaining({
+                    eventId: null,
+                    outsideManifest: null,
+                    revisions: [expect.objectContaining({ id: corrected.id })],
+                }),
+            ]),
+        },
+    });
+    await prisma.attendanceRevision.create({
+        data: {
+            ...revision,
+            action: "VOID",
+            revisionNo: 2,
+            previousRevisionId: corrected.id,
+            operationKey: randomUUID(),
+        },
+    });
+    expect((await roster(admin, tripId).expect(200)).body.data).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                student: expect.objectContaining({ id: other.id }),
+                hasOutsideManifestObservation: true,
+                evidence: null,
+            }),
+            expect.objectContaining({
+                student: expect.objectContaining({ id: studentId }),
+                hasOutsideManifestObservation: false,
+                evidence: null,
+            }),
+        ]),
+    );
     expect(await child(tripId, other.id)).toMatchObject({
         attendanceStatus: "NOT_BOARDED",
+        hasOutsideManifestObservation: true,
         evidence: { movements: [{ effect: "REMOVED" }] },
     });
     await prisma.attendanceRevision.create({
-        data: { ...revision, revisionNo: 3, operationKey: randomUUID() },
+        data: {
+            ...revision,
+            action: "VOID",
+            revisionNo: 4,
+            operationKey: randomUUID(),
+        },
     });
     expect((await child(tripId, other.id)).attendanceStatus).toBe(
         "REVIEW_REQUIRED",
@@ -708,6 +758,7 @@ it("reads retired passenger and stop versions, outside-manifest movements and a 
     });
     expect(await child(tripId, studentId)).toMatchObject({
         plan: null,
+        hasOutsideManifestObservation: false,
         updatedAt: retiredAt.toISOString(),
     });
 });
@@ -867,4 +918,253 @@ it("resolves cross-trip transfer segments only when the caller is authorized on 
     ]) {
         expect(JSON.stringify(scopedParent)).not.toContain(restricted);
     }
+});
+
+it("QD-036 exposes the actual drivers before and after a same-vehicle handover", async () => {
+    const { trip } = await build(1);
+    const start = await request(app)
+        .post("/api/bus-trips/" + trip.id + "/start")
+        .set("Cookie", driver)
+        .send({
+            expectedDataVersion: trip.dataVersion,
+            sourceDeviceKey: "review-phone",
+        })
+        .expect(200);
+    const old = await prisma.tripAssignment.findUniqueOrThrow({
+        where: { id: start.body.assignment.id },
+    });
+    const { profile } = await replacementDriver(app, fx.schoolA.id);
+    const passenger = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: trip.id,
+            studentId: fx.studentA.id,
+            effectiveTo: null,
+        },
+    });
+    const boarded = await request(app)
+        .post("/api/bus-trips/" + trip.id + "/attendance/manual")
+        .set("Cookie", driver)
+        .send({
+            eventKind: "BOARD",
+            occurredAt: new Date().toISOString(),
+            expectedAssignmentId: old.id,
+            tripPassengerId: passenger.id,
+            tripStopId: passenger.tripStopId,
+            operationKey: randomUUID(),
+            reason: "Observed boarding before driver handover",
+        })
+        .expect(200);
+    const boundary = new Date(Date.parse(boarded.body.event.occurredAt) + 1);
+    await prisma.tripAssignment.update({
+        where: { id: old.id },
+        data: { effectiveTo: boundary },
+    });
+    await prisma.tripAssignment.create({
+        data: {
+            schoolId: old.schoolId,
+            tripId: old.tripId,
+            previousAssignmentId: old.id,
+            vehicleId: old.vehicleId,
+            driverId: profile.id,
+            assignedById: fx.adminA.id,
+            effectiveFrom: boundary,
+        },
+    });
+    const response = await search(admin, { ...date, tripId: trip.id }).expect(
+        200,
+    );
+    const segments = tripResultsResponse.parse(response.body).data[0]!
+        .assignments;
+    expect(segments?.map((a) => a.vehicleId)).toEqual([
+        old.vehicleId,
+        old.vehicleId,
+    ]);
+    expect(segments?.map((a) => a.driverId)).toEqual([
+        old.driverId,
+        profile.id,
+    ]);
+    expect(
+        (await child(trip.id, fx.studentA.id, admin)).evidence?.assignments.map(
+            (segment) => segment.driverId,
+        ),
+    ).toEqual([old.driverId, profile.id]);
+    expect(
+        (await child(trip.id, fx.studentA.id)).evidence?.assignments,
+    ).toEqual([expect.objectContaining({ id: old.id, driverId: null })]);
+});
+
+it("UC-GST-005 preserves a saved absence after dispatch retires the roster entry", async () => {
+    const { trip, demands, assignmentPath, route, point } = await build(1);
+    const demand = demands[0]!;
+    const applied = await request(app)
+        .post("/api/absence-requests")
+        .set("Cookie", parent)
+        .send({
+            studentId: demand.studentId,
+            serviceDate: date.dateFrom,
+            direction: "PICKUP",
+        })
+        .expect(201);
+    expect(await child(trip.id, demand.studentId)).toMatchObject({
+        disposition: "ABSENT_APPROVED",
+        evidence: { absence: { id: applied.body.id } },
+    });
+    await request(app)
+        .put(assignmentPath + "/" + demand.dayId)
+        .set("Cookie", admin)
+        .send({ expectedAssignmentId: demand.assignmentId, target: null })
+        .expect(200);
+    const regenerated = await request(app)
+        .post("/api/bus-trips/" + trip.id + "/passengers/regenerate")
+        .set("Cookie", admin)
+        .send({ expectedDataVersion: 2, preserveAppliedAbsences: true })
+        .expect(200);
+    expect(regenerated.body.passengers).toEqual([]);
+    const saved = await prisma.absenceRequest.findUniqueOrThrow({
+        where: { id: applied.body.id },
+    });
+    expect(saved).toMatchObject({ status: "APPLIED", tripId: trip.id });
+    const response = await roster(admin, trip.id).expect(200);
+    const page = resultStudentsResponse.parse(response.body);
+    const parentPage = tripResultsResponse.parse(
+        (await search(parent).expect(200)).body,
+    );
+    expect({
+        coordinatorStudents: page.data.map((row) => row.student.id),
+        parentTrips: parentPage.data.map((row) => row.id),
+    }).toEqual({
+        coordinatorStudents: [demand.studentId],
+        parentTrips: [trip.id],
+    });
+    expect(await child(trip.id, demand.studentId)).toMatchObject({
+        plan: null,
+        disposition: "ABSENT_APPROVED",
+        attendanceStatus: "NOT_BOARDED",
+        evidence: {
+            absence: {
+                id: applied.body.id,
+                appliedAt: saved.appliedAt?.toISOString(),
+            },
+        },
+    });
+    const grant = {
+        studentId: demand.studentId,
+        guardianAccountId: fx.parentA.id,
+    };
+    await prisma.guardianLink.updateMany({
+        where: grant,
+        data: { canTrack: false },
+    });
+    expect((await search(parent).expect(200)).body.metadata.totalCount).toBe(0);
+    await roster(parent, trip.id, { studentId: demand.studentId }).expect(404);
+    await prisma.guardianLink.updateMany({
+        where: grant,
+        data: { canTrack: true },
+    });
+
+    await request(app)
+        .put(assignmentPath + "/" + demand.dayId)
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: route.id, plannedStopId: point.id },
+        })
+        .expect(200);
+    await request(app)
+        .post("/api/bus-trips/" + trip.id + "/passengers/regenerate")
+        .set("Cookie", admin)
+        .send({ expectedDataVersion: 3, preserveAppliedAbsences: true })
+        .expect(200);
+    expect(await child(trip.id, demand.studentId)).toMatchObject({
+        plan: { version: 3 },
+        disposition: "ABSENT_APPROVED",
+        evidence: { absence: { id: applied.body.id } },
+    });
+    const current = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: trip.id,
+            studentId: demand.studentId,
+            effectiveTo: null,
+        },
+    });
+    await prisma.tripPassenger.update({
+        where: { id: current.id },
+        data: { disposition: "EXPECTED", absenceRequestId: null },
+    });
+    expect(await child(trip.id, demand.studentId)).toMatchObject({
+        plan: { passengerId: current.id },
+        disposition: "NONE",
+        evidence: { absence: { id: applied.body.id } },
+    });
+});
+
+it("rejects the already-ended receiving assignment at the handover boundary", async () => {
+    const { trip } = await build(1);
+    const start = await request(app)
+        .post("/api/bus-trips/" + trip.id + "/start")
+        .set("Cookie", driver)
+        .send({
+            expectedDataVersion: trip.dataVersion,
+            sourceDeviceKey: "review-phone",
+        })
+        .expect(200);
+    const old = await prisma.tripAssignment.findUniqueOrThrow({
+        where: { id: start.body.assignment.id },
+    });
+    const vehicle = await prisma.vehicle.create({
+        data: {
+            schoolId: old.schoolId,
+            code: "REVIEW-OTHER",
+            plateNumber: "REVIEW-OTHER",
+            studentCapacity: 10,
+            status: "AVAILABLE",
+        },
+    });
+    const from = new Date(old.effectiveFrom.getTime() + 1000);
+    const to = new Date(from.getTime() + 1000);
+    await prisma.tripAssignment.update({
+        where: { id: old.id },
+        data: { effectiveTo: from },
+    });
+    const next = await prisma.tripAssignment.create({
+        data: {
+            schoolId: old.schoolId,
+            tripId: old.tripId,
+            previousAssignmentId: old.id,
+            vehicleId: vehicle.id,
+            driverId: old.driverId,
+            assignedById: fx.adminA.id,
+            effectiveFrom: from,
+            effectiveTo: to,
+        },
+    });
+    const moved = await prisma.tripAssignment.create({
+        data: {
+            schoolId: old.schoolId,
+            tripId: old.tripId,
+            previousAssignmentId: next.id,
+            vehicleId: old.vehicleId,
+            driverId: old.driverId,
+            assignedById: fx.adminA.id,
+            effectiveFrom: to,
+        },
+    });
+    await prisma.studentTransfer.create({
+        data: {
+            schoolId: old.schoolId,
+            studentId: fx.studentA.id,
+            fromAssignmentId: moved.id,
+            toAssignmentId: next.id,
+            occurredAt: to,
+            confirmedById: fx.driverA.id,
+            reason: "Review cutover fixture",
+            operationKey: randomUUID(),
+        },
+    });
+    const detail = await child(trip.id, fx.studentA.id, admin);
+    expect(detail.attendanceStatus).toBe("REVIEW_REQUIRED");
+    expect(detail.evidence?.transfers[0]).toMatchObject({
+        fromAssignmentId: moved.id,
+        toAssignmentId: null,
+    });
 });

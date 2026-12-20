@@ -32,6 +32,9 @@ const closeCheck = z.strictObject({
 const segment = z.strictObject({
     id,
     vehicleId: id,
+    driverId: id
+        .nullable()
+        .describe("Actual driver ID for coordinators. Null for parents."),
     effectiveFrom: instant,
     effectiveTo: instant.nullable(),
 });
@@ -93,6 +96,11 @@ export const disposition = z.enum([
 export const resultStudent = z.strictObject({
     student: z.strictObject({ id, name: z.string(), code: z.string() }),
     plan: plan.nullable(),
+    hasOutsideManifestObservation: z
+        .boolean()
+        .describe(
+            "Whether an original observation for this student was outside the roster, including observations later revised or voided.",
+        ),
     attendanceStatus,
     disposition,
     updatedAt: instant.nullable(),

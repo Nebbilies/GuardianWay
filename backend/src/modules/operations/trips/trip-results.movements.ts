@@ -35,18 +35,25 @@ export function passengerPlan(passenger: Passenger) {
     };
 }
 
-export function assignmentSegment(assignment: Assignment) {
+export function assignmentSegment(
+    assignment: Assignment,
+    includeDriver: boolean,
+) {
     return {
         id: assignment.id,
         vehicleId: assignment.vehicleId,
+        driverId: includeDriver ? assignment.driverId : null,
         effectiveFrom: assignment.effectiveFrom.toISOString(),
         effectiveTo: assignment.effectiveTo?.toISOString() ?? null,
     };
 }
 
-export function evidenceAssignmentSegment(assignment: Assignment) {
+export function evidenceAssignmentSegment(
+    assignment: Assignment,
+    includeDriver: boolean,
+) {
     return {
-        ...assignmentSegment(assignment),
+        ...assignmentSegment(assignment, includeDriver),
         tripId: assignment.tripId,
     };
 }

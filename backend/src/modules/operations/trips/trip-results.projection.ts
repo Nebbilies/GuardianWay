@@ -91,7 +91,19 @@ function dispositions(
     eventIds: ReadonlySet<string>,
     attendanceStatus: ResultStudent["attendanceStatus"],
 ) {
-    const absence = appliedAbsence(trip, current);
+    const currentAbsence = appliedAbsence(trip, current);
+    const absenceIds = new Set<string>();
+    let latestAbsence: ReturnType<typeof appliedAbsence> = null;
+    // Passengers are ordered by version, so a later snapshot replaces an older
+    // reference without reviving its roster entry.
+    for (const passenger of passengers) {
+        const saved = appliedAbsence(trip, passenger);
+        if (saved) {
+            absenceIds.add(saved.id);
+            latestAbsence = saved;
+        }
+    }
+    const absence = currentAbsence ?? latestAbsence;
     const resolutions: Evidence["resolutions"] = [];
     const cases = new Map<
         string,
@@ -107,7 +119,7 @@ function dispositions(
             (!row.tripPassengerId ||
                 passengers.some((p) => p.id === row.tripPassengerId)) &&
             (!row.attendanceEventId || eventIds.has(row.attendanceEventId)) &&
-            (!row.absenceRequestId || row.absenceRequestId === absence?.id);
+            (!row.absenceRequestId || absenceIds.has(row.absenceRequestId));
         const status =
             validChain && scoped
                 ? resolutionStatus(row, trip.direction)
@@ -123,7 +135,7 @@ function dispositions(
     const outcomes = new Set<Disposition>(
         Array.from(cases.values(), (c) => c.status),
     );
-    if (absence) {
+    if (currentAbsence || (!current && absence)) {
         outcomes.add("ABSENT_APPROVED");
     } else if (
         current &&
@@ -244,12 +256,14 @@ export function studentResult(
             }
         }
     }
-    const transferSide = (id: string, at: Date) => {
+    const transferSide = (id: string, at: Date, outgoing: boolean) => {
         // Handovers may occur at the closing boundary of the outgoing segment.
         const active = (a: StudentEvidence["assignments"][number]) =>
             a.id === id &&
             a.effectiveFrom <= at &&
-            (!a.effectiveTo || a.effectiveTo >= at);
+            (!a.effectiveTo ||
+                a.effectiveTo > at ||
+                (outgoing && a.effectiveTo.getTime() === at.getTime()));
         if (
             data.assignments.some(active) ||
             data.transferAssignments.some(
@@ -265,8 +279,8 @@ export function studentResult(
     const transfers = ownTransfers.map((t) => ({
         id: t.id,
         occurredAt: t.occurredAt.toISOString(),
-        fromAssignmentId: transferSide(t.fromAssignmentId, t.occurredAt),
-        toAssignmentId: transferSide(t.toAssignmentId, t.occurredAt),
+        fromAssignmentId: transferSide(t.fromAssignmentId, t.occurredAt, true),
+        toAssignmentId: transferSide(t.toAssignmentId, t.occurredAt, false),
     }));
     const segments = [
         ...data.assignments.filter((a) => coordinator || relevant.has(a.id)),
@@ -314,13 +328,18 @@ export function studentResult(
             code: student.studentCode,
         },
         plan: current ? passengerPlan(current) : null,
+        hasOutsideManifestObservation: history.movements.some(
+            (movement) => movement.outsideManifest === true,
+        ),
         attendanceStatus,
         disposition,
         updatedAt,
         evidence: details
             ? {
                   movements: history.movements,
-                  assignments: segments.map(evidenceAssignmentSegment),
+                  assignments: segments.map((a) =>
+                      evidenceAssignmentSegment(a, coordinator),
+                  ),
                   transfers,
                   absence,
                   resolutions,

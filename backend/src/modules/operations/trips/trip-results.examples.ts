@@ -11,6 +11,7 @@ const vehicleId = "137a3a84-217a-4190-952f-b4c142d92f2b";
 const segment = {
     id: "97263667-afcc-4608-ba61-c44b94113184",
     vehicleId,
+    driverId: "668a34a0-4348-4ef4-9cc2-4b6a2370ccb8",
     effectiveFrom: start,
     effectiveTo: null,
 };
@@ -44,6 +45,7 @@ const pupil = {
         name: "Alex",
     },
     plan,
+    hasOutsideManifestObservation: false,
     attendanceStatus: "ON_BOARD",
     disposition: "NONE",
     updatedAt: "2026-09-08T00:07:00.000Z",
@@ -112,7 +114,9 @@ export const studentResultExamples = {
                                     revisions: [],
                                 },
                             ],
-                            assignments: [{ ...segment, tripId: trip.id }],
+                            assignments: [
+                                { ...segment, driverId: null, tripId: trip.id },
+                            ],
                             transfers: [],
                             absence: null,
                             resolutions: [],
