@@ -1,4 +1,53 @@
+import type { Prisma } from "@prisma/client";
 import type { Database } from "../../../config/database";
+import type { AbsenceQueueQuery } from "./absence.contracts";
+
+const detailInclude = {
+    registrationDayIdRef: {
+        include: {
+            registrationIdRef: {
+                include: {
+                    studentIdRef: {
+                        select: {
+                            id: true,
+                            studentCode: true,
+                            fullName: true,
+                        },
+                    },
+                },
+            },
+        },
+    },
+    tripIdRef: {
+        select: {
+            id: true,
+            status: true,
+            direction: true,
+            serviceDate: true,
+            plannedStartAt: true,
+            startedAt: true,
+            completedAt: true,
+            cancelledAt: true,
+            dataVersion: true,
+            initialDriverId: true,
+        },
+    },
+    processedByIdRef: {
+        select: {
+            id: true,
+            displayName: true,
+        },
+    },
+} satisfies Prisma.AbsenceRequestInclude;
+
+const trackedStatuses = [
+    "APPLIED",
+    "PENDING_COORDINATOR",
+    "NEEDS_CLARIFICATION",
+    "REJECTED",
+];
+
+const openCoordinatorStatuses = ["PENDING_COORDINATOR", "NEEDS_CLARIFICATION"];
 
 export const absenceRepository = {
     candidates(
@@ -46,7 +95,7 @@ export const absenceRepository = {
             where: {
                 schoolId,
                 tripId,
-                status: { in: ["APPLIED", "PENDING_COORDINATOR"] },
+                status: { in: trackedStatuses },
                 registrationDayIdRef: {
                     serviceDate: date,
                     direction,
@@ -82,7 +131,7 @@ export const absenceRepository = {
                 schoolId,
                 tripId,
                 registrationDayId,
-                status: { in: ["APPLIED", "PENDING_COORDINATOR"] },
+                status: { in: trackedStatuses },
             },
             orderBy: { submittedAt: "asc" },
         });
@@ -90,53 +139,146 @@ export const absenceRepository = {
     detail(db: Database, schoolId: string, id: string) {
         return db.absenceRequest.findFirst({
             where: { schoolId, id },
-            include: {
-                registrationDayIdRef: { include: { registrationIdRef: true } },
-            },
+            include: detailInclude,
         });
     },
-    async queue(db: Database, schoolId: string, page: number, limit: number) {
-        const where = { schoolId, status: "PENDING_COORDINATOR" };
+    async queue(db: Database, schoolId: string, query: AbsenceQueueQuery) {
+        const where: Prisma.AbsenceRequestWhereInput = {
+            schoolId,
+            status: query.status ?? { in: openCoordinatorStatuses },
+            ...(query.tripId ? { tripId: query.tripId } : {}),
+            ...(query.serviceDate || query.direction
+                ? {
+                      registrationDayIdRef: {
+                          ...(query.serviceDate
+                              ? {
+                                    serviceDate: new Date(
+                                        query.serviceDate + "T00:00:00Z",
+                                    ),
+                                }
+                              : {}),
+                          ...(query.direction
+                              ? { direction: query.direction }
+                              : {}),
+                      },
+                  }
+                : {}),
+        };
         const [rows, total] = await Promise.all([
             db.absenceRequest.findMany({
                 where,
-                include: {
-                    registrationDayIdRef: {
-                        include: { registrationIdRef: true },
-                    },
-                },
+                include: detailInclude,
                 orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
-                skip: (page - 1) * limit,
-                take: limit,
+                skip: (query.page - 1) * query.limit,
+                take: query.limit,
             }),
             db.absenceRequest.count({ where }),
         ]);
         return { rows, total };
     },
-    async notificationRecipients(
+    currentPassenger(
         db: Database,
         schoolId: string,
         tripId: string,
         studentId: string,
+    ) {
+        return db.tripPassenger.findFirst({
+            where: { schoolId, tripId, studentId, effectiveTo: null },
+            include: {
+                tripStopIdRef: { select: { stopSnapshot: true } },
+            },
+        });
+    },
+    async otherTripAttendanceIds(
+        db: Database,
+        schoolId: string,
+        studentId: string,
+        serviceDate: Date,
+        direction: string,
+        excludeTripId: string,
+    ) {
+        const rows = await db.attendanceEvent.findMany({
+            where: {
+                schoolId,
+                tripId: { not: excludeTripId },
+                tripIdRef: { serviceDate, direction },
+                OR: [
+                    { studentId },
+                    {
+                        AttendanceRevisionByAttendanceEventId: {
+                            some: { schoolId, effectiveStudentId: studentId },
+                        },
+                    },
+                ],
+            },
+            select: { tripId: true },
+            distinct: ["tripId"],
+            orderBy: { tripId: "asc" },
+        });
+        return rows.map((row) => row.tripId);
+    },
+    resolutionCount(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        studentId: string,
+    ) {
+        return db.studentTripResolution.count({
+            where: { schoolId, tripId, studentId },
+        });
+    },
+    updateDecision(
+        db: Database,
+        schoolId: string,
+        id: string,
+        data: {
+            status: "APPLIED" | "NEEDS_CLARIFICATION" | "REJECTED";
+            processedById: string;
+            processedAt: Date;
+            appliedAt: Date | null;
+            resolutionNote: string;
+        },
+    ) {
+        return db.absenceRequest.updateMany({
+            where: {
+                schoolId,
+                id,
+                status: { in: openCoordinatorStatuses },
+            },
+            data,
+        });
+    },
+    async notificationRecipients(
+        db: Database,
+        schoolId: string,
+        tripId: string | null,
+        studentId: string,
         initialDriverId: string | null,
         started: boolean,
         at: Date,
+        includeDriver = true,
     ) {
-        const assignments = started
-            ? await db.tripAssignment.findMany({
-                  where: {
-                      schoolId,
-                      tripId,
-                      effectiveFrom: { lte: at },
-                      OR: [{ effectiveTo: null }, { effectiveTo: { gt: at } }],
-                  },
-              })
-            : [];
-        const driverIds = started
-            ? assignments.map((a) => a.driverId)
-            : initialDriverId
-              ? [initialDriverId]
-              : [];
+        const assignments =
+            includeDriver && started && tripId
+                ? await db.tripAssignment.findMany({
+                      where: {
+                          schoolId,
+                          tripId,
+                          effectiveFrom: { lte: at },
+                          OR: [
+                              { effectiveTo: null },
+                              { effectiveTo: { gt: at } },
+                          ],
+                      },
+                  })
+                : [];
+        const driverIds = !includeDriver
+            ? []
+            : started
+              ? assignments.map((a) => a.driverId)
+              : initialDriverId
+                ? [initialDriverId]
+                : [];
         const drivers = await db.driverProfile.findMany({
             where: { schoolId, id: { in: driverIds }, deletedAt: null },
         });

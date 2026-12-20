@@ -3,8 +3,12 @@ export {
     absenceBody,
     absenceResponse,
     absenceDetailResponse,
+    absenceDetailViewResponse,
+    absenceCoordinatorDetailResponse,
+    absenceDecisionBody,
+    absenceApproveBody,
     absenceQueueQuery,
-} from "./absence.service";
+} from "./absence.contracts";
 export { tripSchema, tripDetailSchema } from "./trip.responses";
 export { manifestSchema } from "./manifest.responses";
 export { manualAttendanceBody } from "./attendance.contracts";
