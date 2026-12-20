@@ -878,7 +878,7 @@ export async function approveStopChange(
                         plannedAt: stop.plannedAt,
                         stopSnapshot: stop.stopSnapshot!,
                         effectiveFrom: at,
-                        changeRequestId: reqRow.id,
+                        changeRequestId: stop.changeRequestId ?? reqRow.id,
                         changedById: admin.accountId,
                         changeReason: data.reviewNote,
                     });
