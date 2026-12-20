@@ -36,6 +36,7 @@ beforeEach(async () => {
     ]);
     process.env.NOTIFICATION_TOKEN_KEY = "12".repeat(32);
     process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
+    process.env.STOP_CHANGE_APPROVALS_ENABLED = "true";
 });
 
 afterEach(() => {
@@ -43,6 +44,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
     delete process.env.NOTIFICATION_TOKEN_KEY;
     delete process.env.ABSENCE_SUBMISSIONS_ENABLED;
+    delete process.env.STOP_CHANGE_APPROVALS_ENABLED;
     delete process.env.STOP_CHANGE_CUTOFF_MINUTES;
 });
 
@@ -1082,4 +1084,460 @@ it("allows pre-trip absence after an approved stop change, blocks stop change fo
         admin,
     ).expect(200);
     expect(lateReject.body.status).toBe("REJECTED");
+});
+
+it("recovers identical pending retries after trip start or cutoff, gates approvals via STOP_CHANGE_APPROVALS_ENABLED, and documents 200+201 in OpenAPI", async () => {
+    const { trip, stopB } = await buildTwoStopTrip();
+
+    // OpenAPI documents both 200 and 201 for POST /api/stop-change-requests
+    const spec = (await get("/api/docs/openapi.json", admin).expect(200)).body;
+    const responses = spec.paths["/api/stop-change-requests"].post.responses;
+    expect(responses["200"].content["application/json"].schema).toEqual(
+        responses["201"].content["application/json"].schema,
+    );
+
+    const created = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+
+    // Disabled rollout flag returns 503 on approve while reads and reject remain available
+    process.env.STOP_CHANGE_APPROVALS_ENABLED = "false";
+    await post(
+        `/api/stop-change-requests/${created.body.id}/approve`,
+        { reviewNote: "Should be gated" },
+        admin,
+    ).expect(503);
+    process.env.STOP_CHANGE_APPROVALS_ENABLED = "true";
+
+    // Identical retry still recovers 200 even after cutoff passes AND after trip starts
+    process.env.STOP_CHANGE_CUTOFF_MINUTES = "999999";
+    const cutoffRetry = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(200);
+    expect(cutoffRetry.body.id).toBe(created.body.id);
+    delete process.env.STOP_CHANGE_CUTOFF_MINUTES;
+
+    await post(
+        `/api/bus-trips/${trip.id}/start`,
+        { expectedDataVersion: 1, sourceDeviceKey: "driver-retry-test" },
+        driver,
+    ).expect(200);
+    const postStartRetry = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(200);
+    expect(postStartRetry.body.id).toBe(created.body.id);
+});
+
+it("enforces school endpoint position and vehicle/driver availability on Path B insertions", async () => {
+    // PICKUP: reject insertion after SCHOOL stop
+    await buildDriverTrip(app, fx, admin, parent, {
+        direction: "PICKUP",
+    });
+    const extraPickupStop = await createStop("PICK_AFTER_SCHOOL");
+    const pickupReq = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: extraPickupStop.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${pickupReq.body.id}/approve`,
+        {
+            reviewNote: "Try after school",
+            newTripStop: {
+                sequenceNo: 3,
+                plannedAt: "2026-09-08T07:40:00+07:00",
+            },
+        },
+        admin,
+    ).expect(400);
+
+    // DROPOFF: reject insertion before SCHOOL stop AND reject append overlapping another trip
+    fx = await resetAndSeed();
+    [admin, parent, driver] = await Promise.all([
+        loginAs(app, fx.adminA.email),
+        loginAs(app, fx.parentA.email),
+        loginAs(app, fx.driverA.email),
+    ]);
+    const dropBuilt = await buildDriverTrip(app, fx, admin, parent, {
+        direction: "DROPOFF",
+    });
+    const extraDropStop = await createStop("DROP_EXTRA");
+    const dropReq = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "DROPOFF",
+            requestedStopId: extraDropStop.id,
+        },
+        parent,
+    ).expect(201);
+
+    // Inserting at sequenceNo=1 (before SCHOOL stop on DROPOFF) -> 400
+    await post(
+        `/api/stop-change-requests/${dropReq.body.id}/approve`,
+        {
+            reviewNote: "Before school invalid",
+            newTripStop: {
+                sequenceNo: 1,
+                plannedAt: "2026-09-08T15:00:00+07:00",
+            },
+        },
+        admin,
+    ).expect(400);
+
+    // Create a second non-overlapping trip for the same vehicle/driver at 16:00-16:30
+    const terminal2 = await createStop("SCHOOL_D2", { kind: "SCHOOL" });
+    const draft2 = await post(
+        "/api/route-plans",
+        {
+            referenceDate: serviceDate,
+            direction: "DROPOFF",
+            policyVersionId: fx.resourcesA.policy.id,
+            effectiveFrom: "2026-09-01",
+            effectiveTo: "2026-12-31",
+            routes: [
+                {
+                    routeCode: "R-LATE",
+                    label: "Late dropoff route",
+                    vehicleId: fx.busA.id,
+                    distanceMetres: 8000,
+                    durationSeconds: 1800,
+                    stops: [
+                        { stopId: terminal2.id, plannedTime: "16:00" },
+                        { stopId: fx.stopA.id, plannedTime: "16:30" },
+                    ],
+                },
+            ],
+        },
+        admin,
+    ).expect(201);
+    const plan2 = planSchema.parse(
+        (
+            await post(
+                `/api/route-plans/${draft2.body.id}/approve`,
+                { approvalToken: draft2.body.approvalToken },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const sched2 = scheduleSchema.parse(
+        (
+            await post(
+                "/api/recurring-schedules",
+                {
+                    routeId: plan2.routes[0]!.id,
+                    effectiveFrom: "2026-09-01",
+                    effectiveTo: "2026-12-31",
+                    weekdays: [1, 2, 3, 4, 5, 6, 7],
+                    plannedStartTime: "16:00",
+                    defaultVehicleId: fx.busA.id,
+                    defaultDriverId: fx.resourcesA.driver.id,
+                },
+                admin,
+            ).expect(201)
+        ).body,
+    );
+    await post(
+        `/api/recurring-schedules/${sched2.id}/activate`,
+        {},
+        admin,
+    ).expect(200);
+    await post(
+        "/api/bus-trips",
+        { scheduleId: sched2.id, serviceDate },
+        admin,
+    ).expect(201);
+
+    // Appending a stop at 16:10 overlaps the 16:00 trip -> 409 availability conflict
+    await post(
+        `/api/stop-change-requests/${dropReq.body.id}/approve`,
+        {
+            reviewNote: "Overlaps next trip",
+            newTripStop: {
+                sequenceNo: 3,
+                plannedAt: "2026-09-08T16:10:00+07:00",
+            },
+        },
+        admin,
+    ).expect(409);
+
+    // Appending at 15:45 (no overlap) succeeds
+    await post(
+        `/api/stop-change-requests/${dropReq.body.id}/approve`,
+        {
+            reviewNote: "Valid dropoff append",
+            newTripStop: {
+                sequenceNo: 3,
+                plannedAt: "2026-09-08T15:45:00+07:00",
+            },
+        },
+        admin,
+    ).expect(200);
+    expect(dropBuilt.trip.id).toBeTruthy();
+});
+
+it("honors cross-trip move during explicit regeneration, accepts pre-trip absence on receiving trip, and releases takeover when receiving trip is cancelled", async () => {
+    await prisma.schoolPolicyVersion.update({
+        where: { id: fx.resourcesA.policy.id },
+        data: { dropoffDepartureTime: new Date("1970-01-01T15:00Z") },
+    });
+    const stopB = await createStop("STOP_X2", { name: "Cross Route Stop" });
+    const terminal = await createStop("TERM_X2", { kind: "SCHOOL" });
+    const bus2 = (
+        await post(
+            "/api/buses",
+            {
+                code: "BUS-X2",
+                plateNumber: "51B-33333",
+                studentCapacity: 10,
+                status: "AVAILABLE",
+            },
+            admin,
+        ).expect(201)
+    ).body;
+    const driver2 = await replacementDriver(app, fx.schoolA.id);
+
+    const draft = await post(
+        "/api/route-plans",
+        {
+            referenceDate: serviceDate,
+            direction: "PICKUP",
+            policyVersionId: fx.resourcesA.policy.id,
+            effectiveFrom: "2026-09-01",
+            effectiveTo: "2026-12-31",
+            routes: [
+                {
+                    routeCode: "RX1",
+                    label: "Cross Source",
+                    vehicleId: fx.busA.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: fx.stopA.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+                {
+                    routeCode: "RX2",
+                    label: "Cross Target",
+                    vehicleId: bus2.id,
+                    distanceMetres: 10000,
+                    durationSeconds: 3600,
+                    stops: [
+                        { stopId: stopB.id, plannedTime: "07:00" },
+                        { stopId: terminal.id, plannedTime: "07:30" },
+                    ],
+                },
+            ],
+        },
+        admin,
+    ).expect(201);
+    const plan = planSchema.parse(
+        (
+            await post(
+                `/api/route-plans/${draft.body.id}/approve`,
+                { approvalToken: draft.body.approvalToken },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const [route1, route2] = plan.routes;
+
+    await post(
+        `/api/students/${fx.studentA.id}/guardians`,
+        {
+            guardianAccountId: fx.parentA.id,
+            relationshipLabel: "Parent",
+            canTrack: true,
+            canRequest: true,
+        },
+        admin,
+    ).expect(201);
+    const reg = await post(
+        "/api/service-registrations",
+        {
+            studentId: fx.studentA.id,
+            days: [
+                {
+                    serviceDate,
+                    direction: "PICKUP",
+                    requestedStopId: fx.stopA.id,
+                },
+            ],
+        },
+        parent,
+    ).expect(201);
+    const approvedReg = registrationSchema.parse(
+        (
+            await post(
+                `/api/service-registrations/${reg.body.id}/approve`,
+                {
+                    assignments: [
+                        {
+                            registrationDayId: reg.body.days[0].id,
+                            approvedStopId: fx.stopA.id,
+                        },
+                    ],
+                },
+                admin,
+            ).expect(200)
+        ).body,
+    );
+    const plannedStop1 = route1!.stops.find((s) => s.stopId === fx.stopA.id)!;
+    await request(app)
+        .put(
+            `/api/route-plans/${plan.id}/passenger-assignments/${approvedReg.days[0]!.id}`,
+        )
+        .set("Cookie", admin)
+        .send({
+            expectedAssignmentId: null,
+            target: { routeId: route1!.id, plannedStopId: plannedStop1.id },
+        })
+        .expect(200);
+
+    const sched1 = scheduleSchema.parse(
+        (
+            await post(
+                "/api/recurring-schedules",
+                {
+                    routeId: route1!.id,
+                    effectiveFrom: "2026-09-01",
+                    effectiveTo: "2026-12-31",
+                    weekdays: [1, 2, 3, 4, 5, 6, 7],
+                    plannedStartTime: "06:45",
+                    defaultVehicleId: fx.busA.id,
+                    defaultDriverId: fx.resourcesA.driver.id,
+                },
+                admin,
+            ).expect(201)
+        ).body,
+    );
+    const sched2 = scheduleSchema.parse(
+        (
+            await post(
+                "/api/recurring-schedules",
+                {
+                    routeId: route2!.id,
+                    effectiveFrom: "2026-09-01",
+                    effectiveTo: "2026-12-31",
+                    weekdays: [1, 2, 3, 4, 5, 6, 7],
+                    plannedStartTime: "06:45",
+                    defaultVehicleId: bus2.id,
+                    defaultDriverId: driver2.profile.id,
+                },
+                admin,
+            ).expect(201)
+        ).body,
+    );
+    await post(
+        `/api/recurring-schedules/${sched1.id}/activate`,
+        {},
+        admin,
+    ).expect(200);
+    await post(
+        `/api/recurring-schedules/${sched2.id}/activate`,
+        {},
+        admin,
+    ).expect(200);
+    const trip1 = (
+        await post(
+            "/api/bus-trips",
+            { scheduleId: sched1.id, serviceDate },
+            admin,
+        ).expect(201)
+    ).body;
+    const trip2 = (
+        await post(
+            "/api/bus-trips",
+            { scheduleId: sched2.id, serviceDate },
+            admin,
+        ).expect(201)
+    ).body;
+
+    // Move studentA from trip1 to trip2
+    const moveReq = await post(
+        "/api/stop-change-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            requestedStopId: stopB.id,
+        },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${moveReq.body.id}/approve`,
+        { reviewNote: "Move to RX2", targetTripId: trip2.id },
+        admin,
+    ).expect(200);
+
+    // Explicit regeneration on source trip1 must NOT restore studentA while trip2 is active
+    const regenWhileActive = await post(
+        `/api/bus-trips/${trip1.id}/passengers/regenerate`,
+        { expectedDataVersion: 2 },
+        admin,
+    ).expect(200);
+    expect(regenWhileActive.body.passengers).toHaveLength(0);
+
+    // Pre-trip absence on receiving trip2 succeeds even though plannedPassengerId is null
+    const absenceOnTarget = await post(
+        "/api/absence-requests",
+        {
+            studentId: fx.studentA.id,
+            serviceDate,
+            direction: "PICKUP",
+            tripId: trip2.id,
+            reason: "Sick after cross-trip move",
+        },
+        parent,
+    ).expect(201);
+    expect(absenceOnTarget.body).toMatchObject({
+        tripId: trip2.id,
+        status: "APPLIED",
+    });
+
+    // Cancel receiving trip2 -> releases takeover so source trip1 recovers studentA via regenerate
+    await post(
+        `/api/bus-trips/${trip2.id}/cancel`,
+        { expectedDataVersion: 3, reason: "Bus 2 mechanical issue" },
+        admin,
+    ).expect(200);
+    const recovered = await post(
+        `/api/bus-trips/${trip1.id}/passengers/regenerate`,
+        { expectedDataVersion: 2 },
+        admin,
+    ).expect(200);
+    expect(recovered.body.passengers).toHaveLength(1);
+    expect(recovered.body.passengers[0]).toMatchObject({
+        student: { id: fx.studentA.id },
+        stop: { id: fx.stopA.id },
+        disposition: "EXPECTED",
+    });
 });
