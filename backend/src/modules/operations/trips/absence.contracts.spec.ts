@@ -6,40 +6,43 @@ import {
 } from "./absence.contracts";
 
 describe("absence decision contracts", () => {
-    it("requires expectedProcessedAt on clarify while allowing null or an ISO timestamp", () => {
-        expect(() =>
-            absenceClarifyBody.parse({ resolutionNote: "Missing token" }),
-        ).toThrow();
-        expect(
-            absenceClarifyBody.parse({
-                resolutionNote: "Initial clarification",
+    it("requires expectedProcessedAt on clarify, approve, and reject", () => {
+        for (const schema of [
+            absenceClarifyBody,
+            absenceDecisionBody,
+            absenceApproveBody,
+        ]) {
+            expect(() =>
+                schema.parse({ resolutionNote: "Missing token" }),
+            ).toThrow();
+            expect(
+                schema.parse({
+                    resolutionNote: "Initial decision",
+                    expectedProcessedAt: null,
+                }),
+            ).toEqual({
+                resolutionNote: "Initial decision",
                 expectedProcessedAt: null,
-            }),
-        ).toEqual({
-            resolutionNote: "Initial clarification",
-            expectedProcessedAt: null,
-        });
-        expect(
-            absenceClarifyBody.parse({
-                resolutionNote: "Follow-up clarification",
+            });
+            expect(
+                schema.parse({
+                    resolutionNote: "Follow-up decision",
+                    expectedProcessedAt: "2026-09-08T07:05:00.000Z",
+                }),
+            ).toEqual({
+                resolutionNote: "Follow-up decision",
                 expectedProcessedAt: "2026-09-08T07:05:00.000Z",
-            }),
-        ).toEqual({
-            resolutionNote: "Follow-up clarification",
-            expectedProcessedAt: "2026-09-08T07:05:00.000Z",
-        });
-        expect(() =>
-            absenceClarifyBody.parse({
-                resolutionNote: "Bad timestamp",
-                expectedProcessedAt: "not-a-timestamp",
-            }),
-        ).toThrow();
+            });
+            expect(() =>
+                schema.parse({
+                    resolutionNote: "Bad timestamp",
+                    expectedProcessedAt: "not-a-timestamp",
+                }),
+            ).toThrow();
+        }
     });
 
-    it("supports optional expectedProcessedAt on approve and reject", () => {
-        expect(
-            absenceDecisionBody.parse({ resolutionNote: "Declined" }),
-        ).toEqual({ resolutionNote: "Declined" });
+    it("accepts optional expectedTripDataVersion alongside expectedProcessedAt on approve", () => {
         expect(
             absenceApproveBody.parse({
                 resolutionNote: "Approved",

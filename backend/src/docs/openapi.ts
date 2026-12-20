@@ -637,7 +637,7 @@ export function buildOpenApi() {
         absenceCoordinatorDetailResponse,
         {
             body: absenceApproveBody,
-            note: "Requires ABSENCE_DECISIONS_ENABLED=true after all backend instances and mobile clients support NEEDS_CLARIFICATION and REJECTED (disabled decisions return 503). Applies a PENDING_COORDINATOR or NEEDS_CLARIFICATION request on an OPEN trip only when the student is EXPECTED with NOT_BOARDED attendance on this trip and no same-date/direction attendance on other trips. Closes the current passenger row and creates an ABSENT_APPROVED successor version atomically, bumps trip dataVersion, notifies authorized recipients, and audits the decision.",
+            note: "Requires ABSENCE_DECISIONS_ENABLED=true after all backend instances and mobile clients support NEEDS_CLARIFICATION and REJECTED (disabled decisions return 503), and expectedProcessedAt (null for PENDING_COORDINATOR or the current processedAt timestamp when deciding a NEEDS_CLARIFICATION request). Returns 409 ABSENCE_VERSION_CONFLICT while open if another coordinator updated the request, or 409 ABSENCE_ALREADY_DECIDED once finalized. Applies on an OPEN trip only when the student is EXPECTED with NOT_BOARDED attendance on this trip and no same-date/direction attendance on other trips. Closes the current passenger row and creates an ABSENT_APPROVED successor version atomically, bumps trip dataVersion, notifies authorized recipients, and audits the decision.",
         },
     );
     group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
@@ -647,7 +647,7 @@ export function buildOpenApi() {
         absenceCoordinatorDetailResponse,
         {
             body: absenceDecisionBody,
-            note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503). Records REJECTED with coordinator identity, timestamp, and rationale without mutating TripPassenger, AttendanceEvent, or TripReconciliation. Allowed on OPEN, COMPLETED, and CANCELLED trips (including when the student already boarded).",
+            note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for PENDING_COORDINATOR or the current processedAt timestamp for NEEDS_CLARIFICATION). Returns 409 ABSENCE_VERSION_CONFLICT while open if another coordinator updated the request, or 409 ABSENCE_ALREADY_DECIDED once finalized. Records REJECTED with coordinator identity, timestamp, and rationale without mutating TripPassenger, AttendanceEvent, or TripReconciliation. Allowed on OPEN, COMPLETED, and CANCELLED trips (including when the student already boarded).",
         },
     );
     group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(

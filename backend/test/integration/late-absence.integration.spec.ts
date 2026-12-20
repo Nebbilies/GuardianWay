@@ -134,12 +134,12 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     // Role & school isolation on coordinator endpoints
     await post(
         `/api/absence-requests/${late.body.id}/approve`,
-        { resolutionNote: "Not allowed" },
+        { resolutionNote: "Not allowed", expectedProcessedAt: null },
         parent,
     ).expect(403);
     await post(
         `/api/absence-requests/${late.body.id}/reject`,
-        { resolutionNote: "Not allowed" },
+        { resolutionNote: "Not allowed", expectedProcessedAt: null },
         driver,
     ).expect(403);
     await post(
@@ -194,11 +194,24 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
         requestId: late.body.id,
     });
 
+    // Stale expectedProcessedAt (pre-clarification null) is rejected even when trip dataVersion still matches
+    const staleBeforeClarify = await post(
+        `/api/absence-requests/${late.body.id}/approve`,
+        {
+            resolutionNote: "Stale pre-clarification approve",
+            expectedProcessedAt: null,
+            expectedTripDataVersion: started.body.trip.dataVersion,
+        },
+        admin,
+    ).expect(409);
+    expect(staleBeforeClarify.body.code).toBe("ABSENCE_VERSION_CONFLICT");
+
     // Stale expectedTripDataVersion is rejected without side effects
     await post(
         `/api/absence-requests/${late.body.id}/approve`,
         {
             resolutionNote: "Stale version check",
+            expectedProcessedAt: clarified.body.processedAt,
             expectedTripDataVersion: started.body.trip.dataVersion + 99,
         },
         admin,
@@ -209,6 +222,7 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
         `/api/absence-requests/${late.body.id}/approve`,
         {
             resolutionNote: "Confirmed with parent and driver before pickup",
+            expectedProcessedAt: clarified.body.processedAt,
             expectedTripDataVersion: started.body.trip.dataVersion,
         },
         admin,
@@ -239,7 +253,10 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     ).toEqual([]);
     const repeat = await post(
         `/api/absence-requests/${late.body.id}/reject`,
-        { resolutionNote: "Too late" },
+        {
+            resolutionNote: "Too late",
+            expectedProcessedAt: approved.body.processedAt,
+        },
         admin,
     ).expect(409);
     expect(repeat.body.code).toBe("ABSENCE_ALREADY_DECIDED");
@@ -386,14 +403,17 @@ it("blocks approving boarded students and cross-trip boardings (QD-032), allows 
     });
     const blocked = await post(
         `/api/absence-requests/${boardedLate.body.id}/approve`,
-        { resolutionNote: "Should be blocked" },
+        { resolutionNote: "Should be blocked", expectedProcessedAt: null },
         admin,
     ).expect(409);
     expect(blocked.body.code).toBe("ABSENCE_STUDENT_HAS_ATTENDANCE");
 
     const rejected = await post(
         `/api/absence-requests/${boardedLate.body.id}/reject`,
-        { resolutionNote: "Driver confirmed student already boarded" },
+        {
+            resolutionNote: "Driver confirmed student already boarded",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(200);
     expect(rejected.body).toMatchObject({
@@ -499,14 +519,20 @@ it("blocks approving boarded students and cross-trip boardings (QD-032), allows 
     });
     const crossBlocked = await post(
         `/api/absence-requests/${crossTripLate.body.id}/approve`,
-        { resolutionNote: "Should not approve cross-trip boarded child" },
+        {
+            resolutionNote: "Should not approve cross-trip boarded child",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(409);
     expect(crossBlocked.body.code).toBe("ABSENCE_STUDENT_HAS_ATTENDANCE");
 
     await post(
         `/api/absence-requests/${crossTripLate.body.id}/reject`,
-        { resolutionNote: "Student boarded sibling bus outside manifest" },
+        {
+            resolutionNote: "Student boarded sibling bus outside manifest",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(200);
 });
@@ -536,7 +562,7 @@ it("blocks approve/clarify on completed trips and resolution conflicts while all
     });
     const resBlocked = await post(
         `/api/absence-requests/${lateB.body.id}/approve`,
-        { resolutionNote: "Conflicting resolution" },
+        { resolutionNote: "Conflicting resolution", expectedProcessedAt: null },
         admin,
     ).expect(409);
     expect(resBlocked.body.code).toBe("MANIFEST_HAS_OPERATIONAL_CHANGES");
@@ -557,7 +583,7 @@ it("blocks approve/clarify on completed trips and resolution conflicts while all
 
     const approveClosed = await post(
         `/api/absence-requests/${lateA.body.id}/approve`,
-        { resolutionNote: "After close" },
+        { resolutionNote: "After close", expectedProcessedAt: null },
         admin,
     ).expect(409);
     expect(approveClosed.body.code).toBe("ABSENCE_TRIP_NOT_OPEN");
@@ -571,7 +597,10 @@ it("blocks approve/clarify on completed trips and resolution conflicts while all
     const driverInboxBefore = (await inbox(driver)).body.data.length;
     const rejectedClosed = await post(
         `/api/absence-requests/${lateA.body.id}/reject`,
-        { resolutionNote: "Trip already completed before review" },
+        {
+            resolutionNote: "Trip already completed before review",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(200);
     expect(rejectedClosed.body.status).toBe("REJECTED");
@@ -602,7 +631,7 @@ it("serializes concurrent coordinator approval against driver boarding and compe
     const [approveRes, boardRes] = await Promise.all([
         post(
             `/api/absence-requests/${lateA.body.id}/approve`,
-            { resolutionNote: "Concurrent approve" },
+            { resolutionNote: "Concurrent approve", expectedProcessedAt: null },
             admin,
         ),
         post(
@@ -644,12 +673,18 @@ it("serializes concurrent coordinator approval against driver boarding and compe
     const [decideApprove, decideReject] = await Promise.all([
         post(
             `/api/absence-requests/${lateB.body.id}/approve`,
-            { resolutionNote: "Coordinator 1 approves" },
+            {
+                resolutionNote: "Coordinator 1 approves",
+                expectedProcessedAt: null,
+            },
             admin,
         ),
         post(
             `/api/absence-requests/${lateB.body.id}/reject`,
-            { resolutionNote: "Coordinator 2 rejects" },
+            {
+                resolutionNote: "Coordinator 2 rejects",
+                expectedProcessedAt: null,
+            },
             admin,
         ),
     ]);
@@ -670,12 +705,18 @@ it("gates late decision writes behind ABSENCE_DECISIONS_ENABLED and enforces uni
     await get(`/api/absence-requests/${late.body.id}`, admin).expect(200);
     await post(
         `/api/absence-requests/${late.body.id}/approve`,
-        { resolutionNote: "Blocked while disabled" },
+        {
+            resolutionNote: "Blocked while disabled",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(503);
     await post(
         `/api/absence-requests/${late.body.id}/reject`,
-        { resolutionNote: "Blocked while disabled" },
+        {
+            resolutionNote: "Blocked while disabled",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(503);
     await post(
@@ -687,7 +728,10 @@ it("gates late decision writes behind ABSENCE_DECISIONS_ENABLED and enforces uni
     process.env.ABSENCE_DECISIONS_ENABLED = "true";
     await post(
         `/api/absence-requests/${late.body.id}/reject`,
-        { resolutionNote: "Declined by coordinator" },
+        {
+            resolutionNote: "Declined by coordinator",
+            expectedProcessedAt: null,
+        },
         admin,
     ).expect(200);
 
@@ -792,7 +836,7 @@ it("rejects stale clarification retries so a lost response cannot overwrite a ne
         resolutionNote: "Coordinator 2: driver confirmed stop not reached",
     });
 
-    // Stale expectedProcessedAt on approve/reject is also rejected cleanly
+    // Stale expectedProcessedAt on approve and reject is also rejected cleanly
     const staleApprove = await post(
         `/api/absence-requests/${late.body.id}/approve`,
         {
@@ -802,6 +846,15 @@ it("rejects stale clarification retries so a lost response cannot overwrite a ne
         admin,
     ).expect(409);
     expect(staleApprove.body.code).toBe("ABSENCE_VERSION_CONFLICT");
+    const staleReject = await post(
+        `/api/absence-requests/${late.body.id}/reject`,
+        {
+            resolutionNote: "Rejecting stale state",
+            expectedProcessedAt: null,
+        },
+        admin,
+    ).expect(409);
+    expect(staleReject.body.code).toBe("ABSENCE_VERSION_CONFLICT");
 
     // Audit trail captures the displaced processedAt and processedById
     const audits = await prisma.auditLog.findMany({

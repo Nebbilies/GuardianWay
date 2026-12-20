@@ -277,22 +277,11 @@ function requireDecisionsEnabled() {
     }
 }
 
-function parseExpectedProcessedAt(
-    expected: string | null | undefined,
-): Date | null | undefined {
-    if (expected === undefined) {
-        return undefined;
-    }
+function parseExpectedProcessedAt(expected: string | null): Date | null {
     return expected === null ? null : new Date(expected);
 }
 
-function assertExpectedProcessedAt(
-    actual: Date | null,
-    expected: Date | null | undefined,
-) {
-    if (expected === undefined) {
-        return;
-    }
+function assertExpectedProcessedAt(actual: Date | null, expected: Date | null) {
     const same =
         actual === null && expected === null
             ? true
@@ -510,9 +499,7 @@ export async function approveLateAbsence(
         if (updated.count !== 1) {
             throw new ConflictError(
                 "Absence request was updated by another action; reload before retrying",
-                expectedProcessedAt !== undefined
-                    ? "ABSENCE_VERSION_CONFLICT"
-                    : "ABSENCE_ALREADY_DECIDED",
+                "ABSENCE_VERSION_CONFLICT",
             );
         }
         await repository.bump(db, trip.id);
@@ -624,9 +611,7 @@ export async function rejectLateAbsence(
         if (updated.count !== 1) {
             throw new ConflictError(
                 "Absence request was updated by another action; reload before retrying",
-                expectedProcessedAt !== undefined
-                    ? "ABSENCE_VERSION_CONFLICT"
-                    : "ABSENCE_ALREADY_DECIDED",
+                "ABSENCE_VERSION_CONFLICT",
             );
         }
         const studentId = row.registrationDayIdRef.registrationIdRef.studentId;
