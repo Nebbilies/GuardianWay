@@ -1,0 +1,117 @@
+import { transaction, type Database } from "../../../config/database";
+import { NotFoundError } from "../../../errors/http-errors";
+import { pageResult } from "../../../http/contracts/pagination";
+import {
+    requireSchoolRoles,
+    type Principal,
+    type SchoolPrincipal,
+} from "../../../http/principal";
+import { dateText } from "../../../utils/school-time";
+import { requireTripReader } from "./trip-access.service";
+import {
+    resultStudentsQuery,
+    tripResultsQuery,
+    resultTrip,
+} from "./trip-results.contracts";
+import { assignmentSegment } from "./trip-results.movements";
+import { savedClose, studentResult } from "./trip-results.projection";
+import * as repository from "./trip-results.repository";
+
+async function authorizeFilters(
+    db: Database,
+    actor: SchoolPrincipal,
+    tripId?: string,
+    studentId?: string,
+) {
+    await requireTripReader(db, actor);
+    if (tripId) {
+        if (!(await repository.visibleTrip(db, actor, tripId, studentId))) {
+            throw new NotFoundError();
+        }
+    } else if (
+        studentId &&
+        !(await repository.visibleStudent(db, actor, studentId))
+    ) {
+        throw new NotFoundError();
+    }
+}
+
+export function listTripResults(principal: Principal, filters: unknown) {
+    const actor = requireSchoolRoles(principal, ["PARENT", "SCHOOL_ADMIN"]);
+    const query = tripResultsQuery.parse(filters);
+    return transaction(async (db) => {
+        await authorizeFilters(db, actor, query.tripId, query.studentId);
+        const { ids, total } = await repository.tripKeys(db, actor, query);
+        const trips = await repository.tripsById(db, actor.schoolId, ids);
+        const assignments =
+            actor.role === "SCHOOL_ADMIN"
+                ? await repository.tripAssignments(db, actor.schoolId, ids)
+                : null;
+        const data = trips.map((t) =>
+            resultTrip.parse({
+                id: t.id,
+                serviceDate: dateText(t.serviceDate),
+                direction: t.direction,
+                status: t.status,
+                plannedStartAt: t.plannedStartAt.toISOString(),
+                plannedVehicleId: t.initialVehicleId,
+                startedAt: t.startedAt?.toISOString() ?? null,
+                completedAt: t.completedAt?.toISOString() ?? null,
+                cancelledAt: t.cancelledAt?.toISOString() ?? null,
+                manifestPreparedAt:
+                    t.passengerManifestPreparedAt?.toISOString() ?? null,
+                closeCheck: savedClose(t),
+                assignments:
+                    assignments
+                        ?.filter((a) => a.tripId === t.id)
+                        .map(assignmentSegment) ?? null,
+            }),
+        );
+        return pageResult(data, total, query);
+    }, "RepeatableRead");
+}
+
+export function readResultStudents(
+    principal: Principal,
+    tripId: string,
+    filters: unknown,
+) {
+    const actor = requireSchoolRoles(principal, ["PARENT", "SCHOOL_ADMIN"]);
+    const query = resultStudentsQuery.parse(filters);
+    return transaction(async (db) => {
+        await authorizeFilters(db, actor, tripId, query.studentId);
+        const { ids, total } = await repository.studentKeys(
+            db,
+            actor,
+            tripId,
+            query,
+        );
+        if (!ids.length) {
+            return pageResult([], total, query);
+        }
+        const [trip] = await repository.tripsById(db, actor.schoolId, [tripId]);
+        if (!trip) {
+            throw new NotFoundError();
+        }
+        const evidence = await repository.studentEvidence(
+            db,
+            actor.schoolId,
+            tripId,
+            ids,
+            trip.closedReconciliationIdRef?.id,
+        );
+        return pageResult(
+            evidence.students.map((s) =>
+                studentResult(
+                    trip,
+                    s,
+                    evidence,
+                    !!query.studentId,
+                    actor.role === "SCHOOL_ADMIN",
+                ),
+            ),
+            total,
+            query,
+        );
+    }, "RepeatableRead");
+}
