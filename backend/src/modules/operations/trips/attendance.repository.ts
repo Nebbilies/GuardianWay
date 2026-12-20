@@ -64,6 +64,25 @@ export const attendanceRepository = {
             },
         });
     },
+    lateAbsenceSuccessor(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        previousPassengerId: string,
+        startedAt: Date,
+    ) {
+        return db.tripPassenger.findFirst({
+            where: {
+                schoolId,
+                tripId,
+                previousPassengerId,
+                disposition: "ABSENT_APPROVED",
+                absenceRequestId: { not: null },
+                effectiveFrom: { gt: startedAt },
+            },
+            select: { id: true, effectiveFrom: true },
+        });
+    },
     // Trip ownership already requires exactly one assignment at this instant.
     assignment(db: Database, schoolId: string, tripId: string, at: Date) {
         return db.tripAssignment.findFirst({

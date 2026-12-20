@@ -627,7 +627,13 @@ it("serializes concurrent coordinator approval against driver boarding and compe
     });
     const lateA = await submitLate(fx.studentA.id).expect(201);
 
-    // Race 1: Coordinator APPROVE vs Driver BOARD
+    // Race 1: Coordinator APPROVE vs Driver BOARD observed before the race
+    const observedBeforeRace = new Date(
+        Math.max(
+            new Date(started.body.trip.startedAt).getTime(),
+            Date.now() - 50,
+        ),
+    ).toISOString();
     const [approveRes, boardRes] = await Promise.all([
         post(
             `/api/absence-requests/${lateA.body.id}/approve`,
@@ -641,13 +647,16 @@ it("serializes concurrent coordinator approval against driver boarding and compe
                 tripPassengerId: passengerA.id,
                 expectedAssignmentId: started.body.assignment.id,
                 eventKind: "BOARD",
-                occurredAt: new Date().toISOString(),
+                occurredAt: observedBeforeRace,
                 reason: "Concurrent board",
             },
             driver,
         ),
     ]);
-    expect([approveRes.status, boardRes.status].sort()).toEqual([200, 409]);
+    // Whether BOARD commits first (blocking APPROVE) or APPROVE commits first (closing v1 at a later instant),
+    // the driver's already-observed BOARD is preserved so the student enters reconciliation.
+    expect(boardRes.status).toBe(200);
+    expect(boardRes.body.attendanceStatus).toBe("ON_BOARD");
     const finalPassengerA = await prisma.tripPassenger.findFirstOrThrow({
         where: {
             tripId: built.trip.id,
@@ -658,13 +667,13 @@ it("serializes concurrent coordinator approval against driver boarding and compe
     const finalEventsA = await prisma.attendanceEvent.count({
         where: { tripId: built.trip.id, studentId: fx.studentA.id },
     });
+    expect(finalEventsA).toBe(1);
     if (approveRes.status === 200) {
         expect(finalPassengerA.disposition).toBe("ABSENT_APPROVED");
-        expect(finalEventsA).toBe(0);
     } else {
+        expect(approveRes.status).toBe(409);
         expect(approveRes.body.code).toBe("ABSENCE_STUDENT_HAS_ATTENDANCE");
         expect(finalPassengerA.disposition).toBe("EXPECTED");
-        expect(finalEventsA).toBe(1);
     }
 
     // Race 2: Two competing coordinator decisions on student B's late request
@@ -878,4 +887,102 @@ it("rejects stale clarification retries so a lost response cannot overwrite a ne
             processedAt: second.body.processedAt,
         },
     });
+});
+
+it("preserves a driver BOARD observed before late approval so the student enters reconciliation and can alight", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, { count: 1 });
+    const started = await startTrip(built.trip.id).expect(200);
+    const passengerV1 = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: built.trip.id,
+            studentId: fx.studentA.id,
+            effectiveTo: null,
+        },
+    });
+    const observedAt = new Date().toISOString();
+    const late = await submitLate(fx.studentA.id).expect(201);
+    const approved = await post(
+        `/api/absence-requests/${late.body.id}/approve`,
+        {
+            resolutionNote: "Approved before driver's unsaved BOARD arrived",
+            expectedProcessedAt: null,
+        },
+        admin,
+    ).expect(200);
+    const passengerV2Id = approved.body.context.passenger.id;
+
+    // A brand-new BOARD after approval (against v2 ABSENT_APPROVED or occurring after v1 closed) is still rejected
+    await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV2Id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "BOARD",
+            occurredAt: new Date(Date.now() + 1).toISOString(),
+            reason: "Post-approval board on v2",
+        },
+        driver,
+    ).expect(409);
+
+    // An unsaved BOARD observed BEFORE late approval (against v1, occurredAt < v1.effectiveTo) commits cleanly
+    const boardKey = randomUUID();
+    const boarded = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: boardKey,
+            tripPassengerId: passengerV1.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "BOARD",
+            occurredAt: observedAt,
+            reason: "Observed boarding prior to late approval",
+        },
+        driver,
+    ).expect(200);
+    expect(boarded.body.attendanceStatus).toBe("ON_BOARD");
+
+    // Student is now ON_BOARD in manifest and blocks trip completion until ALIGHT is recorded
+    const manifest = await get(
+        `/api/bus-trips/${built.trip.id}/passengers`,
+        driver,
+    ).expect(200);
+    expect(manifest.body.passengers[0]).toMatchObject({
+        id: passengerV2Id,
+        disposition: "ABSENT_APPROVED",
+        attendanceStatus: "ON_BOARD",
+    });
+    const blockedClose = await post(
+        `/api/bus-trips/${built.trip.id}/complete`,
+        {
+            expectedDataVersion: boarded.body.dataVersion,
+            expectedAssignmentId: started.body.assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(409);
+    expect(blockedClose.body.code).toBe("TRIP_STUDENTS_ON_BOARD");
+
+    // After refresh, driver records ALIGHT against v2 and completes the trip cleanly
+    const alighted = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV2Id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "ALIGHT",
+            occurredAt: new Date().toISOString(),
+            reason: "Alighted at school",
+        },
+        driver,
+    ).expect(200);
+    expect(alighted.body.attendanceStatus).toBe("ALIGHTED");
+    await post(
+        `/api/bus-trips/${built.trip.id}/complete`,
+        {
+            expectedDataVersion: alighted.body.dataVersion,
+            expectedAssignmentId: started.body.assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(200);
 });

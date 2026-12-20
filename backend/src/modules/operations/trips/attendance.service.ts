@@ -161,8 +161,24 @@ async function record(
     const stop = input.tripStopId
         ? trip.stops.find((row) => row.id === input.tripStopId)
         : undefined;
+    const { occurredAt } = input;
+    // Preserve a driver's BOARD observed before a post-start late absence approval
+    // closed the EXPECTED passenger version, so the child still enters reconciliation.
+    const supersededByLateAbsence =
+        input.eventKind === "BOARD" &&
+        passenger.effectiveTo !== null &&
+        passenger.disposition === "EXPECTED" &&
+        !passenger.absenceRequestId &&
+        occurredAt < passenger.effectiveTo &&
+        (await repository.lateAbsenceSuccessor(
+            db,
+            schoolId,
+            trip.id,
+            passenger.id,
+            trip.startedAt,
+        )) !== null;
     if (
-        passenger.effectiveTo ||
+        (!supersededByLateAbsence && passenger.effectiveTo) ||
         passenger.effectiveFrom > at ||
         !trip.stops.some(
             (row) => row.id === passenger.tripStopId && row.effectiveFrom <= at,
@@ -175,7 +191,6 @@ async function record(
         invalidContext();
     }
 
-    const { occurredAt } = input;
     if (
         occurredAt > at ||
         occurredAt < trip.startedAt ||
