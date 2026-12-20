@@ -90,6 +90,12 @@ import {
     absencePageQuery,
     absenceQueueQuery,
     parentAbsenceRowResponse,
+    stopChangeBody,
+    stopChangeListQuery,
+    stopChangeApproveBody,
+    stopChangeRejectBody,
+    stopChangeBaseResponse,
+    stopChangeDetailResponse,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -686,6 +692,66 @@ export function buildOpenApi() {
         {
             body: absenceClarifyBody,
             note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for initial clarification or the current processedAt timestamp to replace an existing clarification). While the request remains open for coordinator processing, a stale expectedProcessedAt returns 409 ABSENCE_VERSION_CONFLICT without overwriting a newer clarification or duplicating notifications. Once a coordinator has approved or rejected the request, clarify returns 409 ABSENCE_ALREADY_DECIDED without overwriting the terminal decision. In either 409 case, reload GET /api/absence-requests/{id} to inspect the saved outcome.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", ["PARENT"])(
+        "post",
+        "",
+        "Submit a stop-change request",
+        stopChangeBaseResponse,
+        {
+            body: stopChangeBody,
+            status: 201,
+            note: "Requires an active guardian link with request permission and an active direction-compatible SERVICE_POINT stop on a prepared PLANNED trip (not yet started and not absent). Stores PENDING without mutating TripPassenger or TripStop until coordinator approval. Exact retries while PENDING return 200 idempotently; conflicting pending requests return 409 STOP_CHANGE_ALREADY_PENDING. Active service points can be listed via GET /api/service-registrations/service-points.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ])(
+        "get",
+        "",
+        "List stop-change requests",
+        pageResponseSchema(stopChangeDetailResponse),
+        {
+            query: stopChangeListQuery,
+            note: "Parents see requests only for students they remain actively linked to (without coordinator internals). School coordinators see the school-wide queue with live serviceability hints and candidate planned trips serving the requested stop.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ])(
+        "get",
+        "/{id}",
+        "Read stop-change request detail",
+        stopChangeDetailResponse,
+        {
+            note: "Cache-Control: no-store. Parents must retain an active guardian link and do not receive internal coordinator serviceability fields. Coordinators receive live trip context, current stop, stopAlreadyOnTrip, canApprove, blockingReason, and candidateTrips.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+    ])(
+        "post",
+        "/{id}/approve",
+        "Approve and apply a stop-change request",
+        stopChangeDetailResponse,
+        {
+            body: stopChangeApproveBody,
+            note: "Atomically applies a PENDING stop-change request on a prepared PLANNED trip (never mutating other dates, directions, students, or PlannedPassenger rows). Rebinds TripPassenger directly when the requested stop is already an active TripStop on the trip; otherwise requires either targetTripId (moving the student to another PLANNED same-date/direction trip with capacity validation) or newTripStop (inserting an ad-hoc TripStop subject to school operating policy and chronological ordering). Rejects already-reviewed requests with 409 STOP_CHANGE_ALREADY_REVIEWED.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+    ])(
+        "post",
+        "/{id}/reject",
+        "Reject a stop-change request",
+        stopChangeDetailResponse,
+        {
+            body: stopChangeRejectBody,
+            note: "Declines a PENDING stop-change request with a required reviewNote while preserving the student's existing stop, trip stops, and trip dataVersion unchanged. Allowed even if the trip has since started, completed, or been cancelled so coordinators can clear stale pending items.",
         },
     );
     const notifications = group("Notifications", "/api/notifications", [
