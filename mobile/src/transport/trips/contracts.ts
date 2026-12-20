@@ -50,6 +50,122 @@ function enumeration<T extends string>(
     ? (value as T)
     : invalid();
 }
+
+function nonempty<T>(value: unknown, decode: (input: unknown) => T): T[] {
+  const result = array(value, decode);
+  return result.length ? result : invalid();
+}
+
+function reconciliationTrip(value: unknown) {
+  const row = object(value);
+  return {
+    id: id(row.id),
+    direction: enumeration(row.direction, ['PICKUP', 'DROPOFF'] as const),
+    dataVersion: number(row.dataVersion),
+  };
+}
+
+function decodeReconciliationPreview(row: Record<string, unknown>) {
+  const trip = object(row.trip);
+  const current = object(row.assignment);
+  const summary = object(row.summary);
+  if (summary.vehicleCheckConfirmed !== false) invalid();
+  return {
+    trip: {
+      ...reconciliationTrip(trip),
+      status: 'OPEN' as const,
+      serviceDate: serviceDate(trip.serviceDate),
+      startedAt: instant(trip.startedAt),
+    },
+    assignment: {
+      id: id(current.id),
+      driverId: id(current.driverId),
+      vehicleId: id(current.vehicleId),
+    },
+    vehiclesToCheck: nonempty(row.vehiclesToCheck, (value) => {
+      const vehicle = object(value);
+      return {
+        id: id(vehicle.id),
+        code: text(vehicle.code),
+        plateNumber: text(vehicle.plateNumber),
+      };
+    }),
+    students: array(row.students, (value) => {
+      const pupil = object(value);
+      const student = object(pupil.student);
+      return {
+        student: {
+          id: id(student.id),
+          code: text(student.code),
+          name: text(student.name),
+        },
+        tripPassengerId: nullable(pupil.tripPassengerId, id),
+        attendanceStatus: enumeration(pupil.attendanceStatus, [
+          'ON_BOARD',
+          'ALIGHTED',
+          'REVIEW_REQUIRED',
+        ] as const),
+        movements: array(pupil.movements, (value) => {
+          const move = object(value);
+          return {
+            kind: enumeration(move.kind, ['BOARD', 'ALIGHT'] as const),
+            occurredAt: instant(move.occurredAt),
+          };
+        }),
+        blockingCode: nullable(pupil.blockingCode, (code) =>
+          enumeration(code, [
+            'TRIP_STUDENTS_ON_BOARD',
+            'TRIP_RECONCILIATION_REQUIRED',
+          ] as const),
+        ),
+      };
+    }),
+    summary: {
+      reconciledCount: number(summary.reconciledCount, 0),
+      onBoardCount: number(summary.onBoardCount, 0),
+      reviewRequiredCount: number(summary.reviewRequiredCount, 0),
+      readyForVehicleCheck: bool(summary.readyForVehicleCheck),
+      vehicleCheckConfirmed: false as const,
+    },
+  };
+}
+
+export function decodeTripCompletionReceipt(value: unknown) {
+  const row = object(value);
+  const trip = object(row.trip);
+  const saved = object(row.reconciliation);
+  if (trip.status !== 'COMPLETED' || saved.result !== 'ELIGIBLE') invalid();
+  return {
+    trip: {
+      ...reconciliationTrip(trip),
+      status: 'COMPLETED' as const,
+      completedAt: instant(trip.completedAt),
+    },
+    reconciliation: {
+      id: id(saved.id),
+      evaluatedDataVersion: number(saved.evaluatedDataVersion, 0),
+      reconciledCount: number(saved.reconciledCount, 0),
+      vehicleCheckConfirmedAt: instant(saved.vehicleCheckConfirmedAt),
+      vehicleIds: nonempty(saved.vehicleIds, id),
+      result: 'ELIGIBLE' as const,
+    },
+  };
+}
+
+export function decodeTripReconciliation(value: unknown) {
+  const row = object(value);
+  return object(row.trip).status === 'OPEN'
+    ? decodeReconciliationPreview(row)
+    : decodeTripCompletionReceipt(row);
+}
+
+export type ReconciliationPreview = ReturnType<
+  typeof decodeReconciliationPreview
+>;
+export type TripCompletionReceipt = ReturnType<
+  typeof decodeTripCompletionReceipt
+>;
+export type TripReconciliation = ReturnType<typeof decodeTripReconciliation>;
 function assignment(value: unknown) {
   const row = object(value);
   return {
@@ -74,15 +190,19 @@ function session(value: unknown) {
     endedAt: nullable(row.endedAt, instant),
   };
 }
-export function decodeDriverTrip(value: unknown) {
-  const row = object(value);
-  const date = text(row.serviceDate);
+function serviceDate(value: unknown) {
+  const date = text(value);
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
     !Number.isFinite(Date.parse(date)) ||
     new Date(date).toISOString().slice(0, 10) !== date
   )
     invalid();
+  return date;
+}
+
+export function decodeDriverTrip(value: unknown) {
+  const row = object(value);
   const vehicle = nullable(row.vehicle, (input) => {
     const ref = object(input);
     return {
@@ -99,7 +219,7 @@ export function decodeDriverTrip(value: unknown) {
     id: id(row.id),
     scheduleId: id(row.scheduleId),
     scheduleKey: id(row.scheduleKey),
-    serviceDate: date,
+    serviceDate: serviceDate(row.serviceDate),
     direction: enumeration(row.direction, ['PICKUP', 'DROPOFF'] as const),
     status: enumeration(row.status, [
       'PLANNED',

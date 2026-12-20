@@ -1,5 +1,5 @@
 import { randomUUID } from 'expo-crypto';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 
@@ -191,16 +191,18 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
     [load],
   );
 
-  useEffect(() => {
-    let active = true;
-    void Promise.resolve().then(() => {
-      if (active) return load();
-    });
-    return () => {
-      active = false;
-      invalidate();
-    };
-  }, [invalidate, load]);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void Promise.resolve().then(() => {
+        if (active) return load();
+      });
+      return () => {
+        active = false;
+        invalidate();
+      };
+    }, [invalidate, load]),
+  );
 
   useEffect(() => {
     let active = true;
@@ -559,6 +561,20 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                   Kiểm tra phân công, xe và danh sách học sinh hoặc liên hệ điều
                   phối.
                 </Alert>
+              )}
+              {(trip.status === 'OPEN' || trip.status === 'COMPLETED') && (
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onPress={() =>
+                    router.push({
+                      pathname: '/driver-trips/reconciliation/[id]',
+                      params: { id },
+                    })
+                  }
+                >
+                  {trip.status === 'OPEN' ? 'Đối soát chuyến' : 'Xem biên nhận'}
+                </Button>
               )}
               <Stack gap="sm">
                 <AppText variant="sectionTitle" accessibilityRole="header">
