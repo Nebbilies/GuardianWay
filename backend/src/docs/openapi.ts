@@ -83,7 +83,9 @@ import {
     absenceBody,
     absenceResponse,
     absenceDetailResponse,
-    absenceQueueQuery,
+    absencePageQuery,
+    absenceQueueRowResponse,
+    parentAbsenceRowResponse,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -592,12 +594,22 @@ export function buildOpenApi() {
             note: "Requires an active guardian link with request permission and ABSENCE_SUBMISSIONS_ENABLED=true after compatible trip-start handling is deployed; disabled submissions return 503. Before start applies immediately; an open trip creates PENDING_COORDINATOR without changing passengers or attendance. Retries recover the saved request even after cancellation, without notifying twice. Without tripId, an existing request for this student/date/direction is returned before resolving service. To deliberately report against a replacement, supply its tripId and retain it on retries. Cancelled trips reject new requests.",
         },
     );
+    group("Absence requests", "/api/absence-requests", ["PARENT"])(
+        "get",
+        "",
+        "List your absence requests",
+        pageResponseSchema(parentAbsenceRowResponse),
+        {
+            query: absencePageQuery,
+            note: "Returns requests submitted by the caller for students they are still linked to, newest first.",
+        },
+    );
     group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
         "get",
         "/pending",
         "List late absences awaiting coordinator review",
-        pageResponseSchema(absenceDetailResponse),
-        { query: absenceQueueQuery },
+        pageResponseSchema(absenceQueueRowResponse),
+        { query: absencePageQuery },
     );
     group("Absence requests", "/api/absence-requests", [
         "SCHOOL_ADMIN",

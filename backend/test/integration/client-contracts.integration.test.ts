@@ -13,9 +13,13 @@ import {
     driverTripDetailSchema,
     manualAttendanceResponse,
     tripStartResponseSchema,
+    absenceResponse,
+    absenceDetailResponse,
+    parentAbsenceRowResponse,
 } from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
+import { buildDriverTrip } from "./helpers/driver-trip";
 import { pageResponseSchema } from "../../src/http/contracts/pagination";
 import { problemSchema } from "../../src/http/contracts/problem";
 import {
@@ -898,6 +902,89 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         200,
         null,
     );
+    // A fresh manifest isolates both absence outcomes from the mutation cases above.
+    const absenceFixture = await resetAndSeed();
+    await redisClient.flushDb();
+    const absenceAdmin = await loginAs(app, absenceFixture.adminA.email);
+    const absenceParent = await loginAs(app, absenceFixture.parentA.email);
+    const absenceDriver = await loginAs(app, absenceFixture.driverA.email);
+    const absenceTrip = await buildDriverTrip(
+        app,
+        absenceFixture,
+        absenceAdmin,
+        absenceParent,
+        { count: 2 },
+    );
+    const absencePath = "/api/absence-requests";
+    const absenceInput = { serviceDate: "2026-09-08", direction: "PICKUP" };
+    const receiptWire = absenceResponse.extend({
+        appliedAt: z.iso.datetime().nullable(),
+    });
+    const tripWire = absenceDetailResponse.shape.relatedTrip
+        .unwrap()
+        .extend({ plannedStartAt: z.iso.datetime() })
+        .nullable();
+    const detailWire = absenceDetailResponse.extend({
+        appliedAt: receiptWire.shape.appliedAt,
+        submittedAt: z.iso.datetime(),
+        relatedTrip: tripWire,
+    });
+    const historyWire = parentAbsenceRowResponse.extend({
+        appliedAt: receiptWire.shape.appliedAt,
+        submittedAt: z.iso.datetime(),
+        relatedTrip: tripWire,
+    });
+    const applied = await capture(
+        "absences.applied",
+        "post",
+        absencePath,
+        { ...absenceInput, studentId: absenceTrip.demands[0]!.studentId },
+        receiptWire,
+        201,
+        absenceParent,
+    );
+    expect(applied.body.status).toBe("APPLIED");
+    await request(app)
+        .post(`/api/bus-trips/${absenceTrip.trip.id}/start`)
+        .set("Cookie", absenceDriver)
+        .send({
+            expectedDataVersion: 2,
+            sourceDeviceKey: "contract-absence-phone",
+        })
+        .expect(200);
+    const pending = await capture(
+        "absences.pending",
+        "post",
+        absencePath,
+        { ...absenceInput, studentId: absenceTrip.demands[1]!.studentId },
+        receiptWire,
+        201,
+        absenceParent,
+    );
+    expect(pending.body.status).toBe("PENDING_COORDINATOR");
+    await capture(
+        "absences.detail",
+        "get",
+        `${absencePath}/${pending.body.id}`,
+        undefined,
+        detailWire,
+        200,
+        absenceParent,
+    );
+    const history = await capture(
+        "absences.history",
+        "get",
+        `${absencePath}?page=1&limit=10`,
+        undefined,
+        pageResponseSchema(historyWire),
+        200,
+        absenceParent,
+    );
+    expect(history.body.data.map(({ id }) => id)).toEqual([
+        pending.body.id,
+        applied.body.id,
+    ]);
+
     expect(new Set(cases.map((item) => item.id))).toEqual(
         new Set(requiredCases),
     );

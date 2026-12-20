@@ -3,7 +3,9 @@ export {
     absenceBody,
     absenceResponse,
     absenceDetailResponse,
-    absenceQueueQuery,
+    absencePageQuery,
+    absenceQueueRowResponse,
+    parentAbsenceRowResponse,
 } from "./absence.service";
 export { tripSchema, tripDetailSchema } from "./trip.responses";
 export { manifestSchema } from "./manifest.responses";

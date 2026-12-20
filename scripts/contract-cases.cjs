@@ -8,9 +8,11 @@ requiredCases.push(...["registrations.parent.students","registrations.parent.poi
 requiredCases.push("assignments.list", "assignments.save");
 requiredCases.push("manifests.populated", "manifests.empty", "manifests.noop", "manifests.changed", "problem.manifests.version", "problem.manifests.started", "problem.manifests.forbidden");
 requiredCases.push("driver-trips.attendance.record", "driver-trips.attendance.replay", "driver-trips.attendance.manifest");
+requiredCases.push("absences.applied", "absences.pending", "absences.detail", "absences.history");
 requiredCases.push("driver-trips.school", "driver-trips.open", "driver-trips.passengers", "driver-trips.list", "driver-trips.detail", "driver-trips.start", "driver-trips.recovery", "problem.driver-trips.forbidden", "problem.driver-trips.version", "problem.driver-trips.state");
 function clientCases(application) {
     return requiredCases.filter(id => {
+        if (id.startsWith("absences.")) return application === "mobile";
         if (id.startsWith("driver-trips.") || id.startsWith("problem.driver-trips.")) return application === "mobile";
         return application === "frontend" ? !id.startsWith("auth.mobile.") && !id.startsWith("registrations.parent.") : id.startsWith("auth.mobile.") || ["auth.me", "problem.credentials", "registrations.list", "registrations.detail"].includes(id) || id.startsWith("registrations.parent.");
     });

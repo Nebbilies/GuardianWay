@@ -1,4 +1,14 @@
 import type { Database } from "../../../config/database";
+import type { Prisma } from "@prisma/client";
+
+const relatedTrip = {
+    select: {
+        id: true,
+        status: true,
+        plannedStartAt: true,
+        schoolIdRef: { select: { timezone: true } },
+    },
+} as const;
 
 export const absenceRepository = {
     candidates(
@@ -92,8 +102,49 @@ export const absenceRepository = {
             where: { schoolId, id },
             include: {
                 registrationDayIdRef: { include: { registrationIdRef: true } },
+                tripIdRef: relatedTrip,
             },
         });
+    },
+    async forParent(
+        db: Database,
+        schoolId: string,
+        accountId: string,
+        studentIds: string[],
+        page: number,
+        limit: number,
+    ) {
+        const where: Prisma.AbsenceRequestWhereInput = {
+            schoolId,
+            submittedById: accountId,
+            status: { in: ["APPLIED", "PENDING_COORDINATOR"] },
+            registrationDayIdRef: {
+                registrationIdRef: { studentId: { in: studentIds } },
+            },
+        };
+        const rows = await db.absenceRequest.findMany({
+            where,
+            select: {
+                id: true,
+                tripId: true,
+                status: true,
+                submittedAt: true,
+                appliedAt: true,
+                tripIdRef: relatedTrip,
+                registrationDayIdRef: {
+                    select: {
+                        serviceDate: true,
+                        direction: true,
+                        registrationIdRef: { select: { studentId: true } },
+                    },
+                },
+            },
+            orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+            skip: (page - 1) * limit,
+            take: limit,
+        });
+        const total = await db.absenceRequest.count({ where });
+        return { rows, total };
     },
     async queue(db: Database, schoolId: string, page: number, limit: number) {
         const where = { schoolId, status: "PENDING_COORDINATOR" };
