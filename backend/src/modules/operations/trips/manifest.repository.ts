@@ -147,6 +147,13 @@ export const manifestRepository = {
                 registrationDayId: { in: registrationDayIds },
                 effectiveTo: null,
                 stopChangeRequestId: { not: null },
+                stopChangeRequestIdRef: {
+                    is: {
+                        status: "APPROVED",
+                        appliedAt: { not: null },
+                    },
+                },
+                tripIdRef: { status: { not: "CANCELLED" } },
             },
             select: { registrationDayId: true },
         });
