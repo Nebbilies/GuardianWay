@@ -132,6 +132,26 @@ export const stopChangeRepository = {
             where: { schoolId, registrationDayId, status: "PENDING" },
         });
     },
+    pendingForStudentDateDirection(
+        db: Database,
+        schoolId: string,
+        studentId: string,
+        serviceDate: Date,
+        direction: string,
+    ) {
+        return db.stopChangeRequest.findFirst({
+            where: {
+                schoolId,
+                status: "PENDING",
+                registrationDayIdRef: {
+                    serviceDate,
+                    direction,
+                    registrationIdRef: { studentId },
+                },
+            },
+            orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+        });
+    },
     async create(
         db: Database,
         data: Prisma.StopChangeRequestUncheckedCreateInput,

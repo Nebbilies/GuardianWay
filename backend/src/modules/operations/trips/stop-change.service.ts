@@ -3,6 +3,7 @@ import { transaction, type Database } from "../../../config/database";
 import {
     ConflictError,
     NotFoundError,
+    ServiceUnavailableError,
     ValidationError,
 } from "../../../errors/http-errors";
 import { pageResult } from "../../../http/contracts/pagination";
@@ -16,6 +17,7 @@ import { requireActiveStops } from "../../planning/stops";
 import { lockStudent, requireGuardianAccess } from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { publishStopChangeNotification } from "../../system/notifications";
+import { requireTripAssignmentAvailability } from "./assignment-availability.service";
 import {
     lockManifestTrip,
     manifestChangeInstant,
@@ -214,6 +216,30 @@ export async function submitStopChange(
                 { requireRequestPermission: true },
                 db,
             );
+            // Resolve an identical pending request before new-request eligibility checks so
+            // retries still recover even if the trip later starts or passes cutoff.
+            const earlyPending =
+                await repository.pendingForStudentDateDirection(
+                    db,
+                    parent.schoolId,
+                    data.studentId,
+                    date,
+                    data.direction,
+                );
+            if (earlyPending) {
+                if (earlyPending.requestedStopId === data.requestedStopId) {
+                    const saved = (await repository.detail(
+                        db,
+                        parent.schoolId,
+                        earlyPending.id,
+                    ))!;
+                    return { created: false, data: presentBase(saved) };
+                }
+                throw new ConflictError(
+                    "A pending stop-change request already exists for this date and direction",
+                    "STOP_CHANGE_ALREADY_PENDING",
+                );
+            }
             const stopMap = await requireActiveStops(
                 db,
                 parent.schoolId,
@@ -487,6 +513,11 @@ export async function approveStopChange(
     metadata: RequestMetadata = {},
 ) {
     const admin = requireSchoolAdmin(actor);
+    if (process.env.STOP_CHANGE_APPROVALS_ENABLED !== "true") {
+        throw new ServiceUnavailableError(
+            "Stop-change approvals are not enabled during this deployment",
+        );
+    }
     const data = stopChangeApproveBody.parse(input);
     return manifestTransaction(async (db) => {
         await requireTripReader(db, admin);
@@ -749,6 +780,29 @@ export async function approveStopChange(
                     `sequenceNo must be between 1 and ${activeStops.length + 1}`,
                 );
             }
+            const schoolStop = activeStops.find(
+                (stop) =>
+                    (stop.stopSnapshot as { kind?: string } | null)?.kind ===
+                    "SCHOOL",
+            );
+            if (schoolStop) {
+                if (
+                    sourceTrip.direction === "PICKUP" &&
+                    sequenceNo > schoolStop.sequenceNo
+                ) {
+                    throw new ValidationError(
+                        "Pickup stop cannot be inserted after the school stop",
+                    );
+                }
+                if (
+                    sourceTrip.direction === "DROPOFF" &&
+                    sequenceNo <= schoolStop.sequenceNo
+                ) {
+                    throw new ValidationError(
+                        "Dropoff stop cannot be inserted before the school stop",
+                    );
+                }
+            }
             const orderedTimes = [
                 ...activeStops.slice(0, sequenceNo - 1).map((s) => s.plannedAt),
                 newPlannedAt,
@@ -774,6 +828,16 @@ export async function approveStopChange(
                 sourceTrip.plannedStartAt,
                 orderedTimes,
             );
+            await requireTripAssignmentAvailability(db, admin.schoolId, {
+                vehicleId: sourceTrip.initialVehicleId,
+                driverId: sourceTrip.initialDriverId,
+                plannedStartAt: sourceTrip.plannedStartAt,
+                stops: orderedTimes.map((plannedAt, index) => ({
+                    sequenceNo: index + 1,
+                    plannedAt,
+                })),
+                excludeTripId: sourceTrip.id,
+            });
 
             const at = new Date(
                 Math.max(
