@@ -16,7 +16,10 @@ import { transaction } from "../../../config/database";
 import { pageResult } from "../../../http/contracts/pagination";
 import { dateText } from "../../../utils/school-time";
 import { publishAbsenceNotification } from "../../system/notifications";
-import { requireGuardianAccess } from "../../records/students";
+import {
+    listLinkedStudentsForParent,
+    requireGuardianAccess,
+} from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import {
     manifestTransaction,
@@ -44,21 +47,101 @@ export const absenceResponse = z.object({
     status: z.enum(["APPLIED", "PENDING_COORDINATOR"]),
     appliedAt: z.date().nullable(),
 });
-export const absenceDetailResponse = absenceResponse.extend({
+const relatedTripResponse = z.object({
+    id: z.uuid(),
+    status: z.enum(["PLANNED", "OPEN", "COMPLETED", "CANCELLED"]),
+    plannedStartAt: z.date(),
+    timezone: z.string(),
+});
+export const absenceQueueRowResponse = absenceResponse.extend({
     reason: z.string().nullable(),
     submittedAt: z.date(),
 });
-export const absenceQueueQuery = z
+export const absenceDetailResponse = absenceQueueRowResponse.extend({
+    relatedTrip: relatedTripResponse.nullable(),
+});
+export const parentAbsenceRowResponse = absenceResponse.extend({
+    tripId: z.uuid().nullable(),
+    studentName: z.string(),
+    submittedAt: z.date(),
+    relatedTrip: relatedTripResponse.nullable(),
+});
+export const absencePageQuery = z
     .object({
         page: z.coerce.number().int().min(1).max(100000).default(1),
         limit: z.coerce.number().int().min(1).max(100).default(10),
     })
     .strict();
 
+function presentRelatedTrip(
+    row: {
+        id: string;
+        status: string;
+        plannedStartAt: Date;
+        schoolIdRef: { timezone: string };
+    } | null,
+) {
+    if (!row) {
+        return null;
+    }
+    return {
+        id: row.id,
+        status: row.status,
+        plannedStartAt: row.plannedStartAt,
+        timezone: row.schoolIdRef.timezone,
+    };
+}
+
+export async function parentAbsences(actor: Principal, query: unknown) {
+    const scoped = requireParent(actor);
+    const page = absencePageQuery.parse(query);
+    return transaction(async (db) => {
+        await requireTripReader(db, scoped);
+        const students = await listLinkedStudentsForParent(
+            scoped.schoolId,
+            scoped.accountId,
+            new Date(),
+            db,
+        );
+        if (!students.length) {
+            return pageResult([], 0, page);
+        }
+        const names = new Map(students.map(({ id, name }) => [id, name]));
+        const { rows, total } = await repository.forParent(
+            db,
+            scoped.schoolId,
+            scoped.accountId,
+            [...names.keys()],
+            page.page,
+            page.limit,
+        );
+        return pageResult(
+            rows.map((row) => {
+                const day = row.registrationDayIdRef;
+                const { studentId } = day.registrationIdRef;
+                return {
+                    id: row.id,
+                    tripId: row.tripId,
+                    studentId,
+                    studentName: names.get(studentId)!,
+                    serviceDate: dateText(day.serviceDate),
+                    direction: day.direction,
+                    status: row.status,
+                    submittedAt: row.submittedAt,
+                    appliedAt: row.appliedAt,
+                    relatedTrip: presentRelatedTrip(row.tripIdRef),
+                };
+            }),
+            total,
+            page,
+        );
+    }, "RepeatableRead");
+}
+
 export async function absenceQueue(actor: Principal, query: unknown) {
     const scoped = requireSchoolAdmin(actor);
     const { schoolId } = scoped;
-    const data = absenceQueueQuery.parse(query);
+    const data = absencePageQuery.parse(query);
     return transaction(async (db) => {
         await requireTripReader(db, scoped);
         const { rows, total } = await repository.queue(
@@ -114,6 +197,7 @@ export async function readAbsence(actor: Principal, id: string) {
             reason: row.reason,
             submittedAt: row.submittedAt,
             appliedAt: row.appliedAt,
+            relatedTrip: presentRelatedTrip(row.tripIdRef),
         };
     }, "RepeatableRead");
 }

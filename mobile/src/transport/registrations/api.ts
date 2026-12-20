@@ -81,7 +81,8 @@ export function createRegistrationApi(transport: RegistrationTransport) {
     }
   }
   return {
-    students: () => request('/students', decodeLinkedStudents),
+    students: (signal?: AbortSignal) =>
+      request('/students', decodeLinkedStudents, { signal }),
     servicePoints: () => request('/service-points', decodeServicePoints),
     list: (page = 1) =>
       request('?page=' + page + '&limit=100', decodeRegistrationPage),

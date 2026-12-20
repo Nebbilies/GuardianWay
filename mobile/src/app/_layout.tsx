@@ -114,6 +114,7 @@ export default function RootLayout() {
             </Stack.Protected>
             <Stack.Protected guard={registrationsEnabled}>
               <Stack.Screen name="(registration-flow)" />
+              <Stack.Screen name="(absence-flow)" />
             </Stack.Protected>
             <Stack.Protected guard={__DEV__}>
               <Stack.Screen name="fixtures" />

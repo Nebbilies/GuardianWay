@@ -3,7 +3,7 @@ import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/app-text';
 import { Stack } from '@/components/stack';
-import { Button } from '@/components/ui';
+import { Button, StatusBadge } from '@/components/ui';
 import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, spacing } from '@/constants/theme';
 
@@ -77,6 +77,8 @@ export function AttendanceRow({
         : null;
   const label = action === 'BOARD' ? 'Lên xe' : 'Xuống xe';
   const tone = action === 'BOARD' ? 'info' : 'success';
+  const isAbsent =
+    status === 'NOT_BOARDED' && passenger.disposition === 'ABSENT_APPROVED';
   const statusText =
     status === 'NOT_BOARDED' && passenger.disposition !== 'EXPECTED'
       ? 'Không còn trong lịch đón trả'
@@ -86,19 +88,25 @@ export function AttendanceRow({
     <View ref={row} tabIndex={-1} style={styles.studentRow}>
       <Stack gap="xs" style={styles.studentText}>
         <AppText variant="compact">{passenger.studentName}</AppText>
-        <AppText
-          variant="label"
-          accessibilityLiveRegion="polite"
-          tone={
-            status === 'REVIEW_REQUIRED'
-              ? 'warning'
-              : status === 'ON_BOARD' || status === 'ALIGHTED'
-                ? 'success'
-                : 'muted'
-          }
-        >
-          {statusText}
-        </AppText>
+        {isAbsent ? (
+          <View accessibilityLiveRegion="polite">
+            <StatusBadge status="danger" label="Nghỉ" />
+          </View>
+        ) : (
+          <AppText
+            variant="label"
+            accessibilityLiveRegion="polite"
+            tone={
+              status === 'REVIEW_REQUIRED'
+                ? 'warning'
+                : status === 'ON_BOARD' || status === 'ALIGHTED'
+                  ? 'success'
+                  : 'muted'
+            }
+          >
+            {statusText}
+          </AppText>
+        )}
         {status === 'REVIEW_REQUIRED' && (
           <AppText variant="label" tone="muted">
             Liên hệ điều phối.
