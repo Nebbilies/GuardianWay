@@ -79,6 +79,11 @@ it("validates the range and roles, distinguishes empty and unprepared manifests,
     const first = await search(admin, day)
         .expect(200)
         .expect("Cache-Control", "no-store");
+    const { timezone } = await prisma.school.findUniqueOrThrow({
+        where: { id: fx.schoolA.id },
+        select: { timezone: true },
+    });
+    expect(first.body.metadata.schoolTimezone).toBe(timezone);
     expect(tripResultsResponse.parse(first.body).data).toMatchObject([
         { id: fx.tripA.id, manifestPreparedAt: null },
     ]);
@@ -130,7 +135,10 @@ it("validates the range and roles, distinguishes empty and unprepared manifests,
             manifestPreparedAt: expect.any(String),
         },
     ]);
-    expect((await roster(admin, tie.id).expect(200)).body.data).toEqual([]);
+    expect((await roster(admin, tie.id).expect(200)).body).toMatchObject({
+        data: [],
+        metadata: { schoolTimezone: timezone },
+    });
     expect(
         (await search(admin, date).expect(200)).body.metadata.totalCount,
     ).toBe(0);
@@ -315,6 +323,7 @@ it("keeps original and corrected identities scoped and preserves the decision re
                 {
                     eventId: null,
                     original: null,
+                    originalMethod: null,
                     passenger: null,
                     effect: "REPLACED",
                     revisions: [
@@ -975,6 +984,14 @@ it("QD-036 exposes the actual drivers before and after a same-vehicle handover",
     );
     const segments = tripResultsResponse.parse(response.body).data[0]!
         .assignments;
+    expect(response.body.data[0].plannedVehicleCode).toBe(fx.busA.code);
+    expect(response.body.data[0].assignments).toMatchObject([
+        {
+            vehicleCode: fx.busA.code,
+            driverName: fx.resourcesA.driver.fullName,
+        },
+        { vehicleCode: fx.busA.code, driverName: profile.fullName },
+    ]);
     expect(segments?.map((a) => a.vehicleId)).toEqual([
         old.vehicleId,
         old.vehicleId,
@@ -988,9 +1005,19 @@ it("QD-036 exposes the actual drivers before and after a same-vehicle handover",
             (segment) => segment.driverId,
         ),
     ).toEqual([old.driverId, profile.id]);
-    expect(
-        (await child(trip.id, fx.studentA.id)).evidence?.assignments,
-    ).toEqual([expect.objectContaining({ id: old.id, driverId: null })]);
+    expect(await child(trip.id, fx.studentA.id)).toMatchObject({
+        evidence: {
+            assignments: [
+                {
+                    id: old.id,
+                    driverId: null,
+                    driverName: null,
+                    vehicleCode: fx.busA.code,
+                },
+            ],
+            movements: [{ originalMethod: "MANUAL_ONLINE" }],
+        },
+    });
 });
 
 it("UC-GST-005 preserves a saved absence after dispatch retires the roster entry", async () => {

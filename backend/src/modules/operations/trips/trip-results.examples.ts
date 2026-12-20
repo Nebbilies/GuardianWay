@@ -1,16 +1,19 @@
-import { pageResult } from "../../../http/contracts/pagination";
 import {
+    resultPage,
     resultStudentsResponse,
     tripResultsResponse,
 } from "./trip-results.contracts";
 
 const page = { page: 1, limit: 10 };
+const timezone = "Asia/Ho_Chi_Minh";
 const start = "2026-09-08T00:00:00.000Z";
 const boarded = "2026-09-08T00:06:00.000Z";
 const vehicleId = "137a3a84-217a-4190-952f-b4c142d92f2b";
 const segment = {
     id: "97263667-afcc-4608-ba61-c44b94113184",
     vehicleId,
+    vehicleCode: "BUS-01",
+    driverName: "Minh Nguyen",
     driverId: "668a34a0-4348-4ef4-9cc2-4b6a2370ccb8",
     effectiveFrom: start,
     effectiveTo: null,
@@ -22,6 +25,7 @@ const trip = {
     status: "OPEN",
     plannedStartAt: start,
     plannedVehicleId: vehicleId,
+    plannedVehicleCode: segment.vehicleCode,
     startedAt: start,
     completedAt: null,
     cancelledAt: null,
@@ -54,19 +58,24 @@ const pupil = {
 export const tripResultExamples = {
     coordinator: {
         value: tripResultsResponse.parse(
-            pageResult([{ ...trip, assignments: [segment] }], 1, page),
+            resultPage(
+                [{ ...trip, assignments: [segment] }],
+                1,
+                page,
+                timezone,
+            ),
         ),
     },
     parent: {
         value: tripResultsResponse.parse(
-            pageResult([{ ...trip, assignments: null }], 1, page),
+            resultPage([{ ...trip, assignments: null }], 1, page, timezone),
         ),
     },
 };
 export const studentResultExamples = {
     coordinatorRoster: {
         value: resultStudentsResponse.parse(
-            pageResult(
+            resultPage(
                 [
                     { ...pupil, evidence: null },
                     {
@@ -87,12 +96,13 @@ export const studentResultExamples = {
                 ],
                 2,
                 page,
+                timezone,
             ),
         ),
     },
     parentStudentDetail: {
         value: resultStudentsResponse.parse(
-            pageResult(
+            resultPage(
                 [
                     {
                         ...pupil,
@@ -108,6 +118,7 @@ export const studentResultExamples = {
                                         stop: plan.stop,
                                     },
                                     recordedAt: pupil.updatedAt,
+                                    originalMethod: "MANUAL_ONLINE",
                                     outsideManifest: false,
                                     passenger: plan,
                                     effect: "RECORDED",
@@ -115,7 +126,12 @@ export const studentResultExamples = {
                                 },
                             ],
                             assignments: [
-                                { ...segment, driverId: null, tripId: trip.id },
+                                {
+                                    ...segment,
+                                    driverId: null,
+                                    driverName: null,
+                                    tripId: trip.id,
+                                },
                             ],
                             transfers: [],
                             absence: null,
@@ -126,6 +142,7 @@ export const studentResultExamples = {
                 ],
                 1,
                 page,
+                timezone,
             ),
         ),
     },

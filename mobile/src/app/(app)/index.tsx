@@ -57,6 +57,11 @@ function ParentHome() {
             Báo nghỉ xe
           </Button>
         </Link>
+        <Link href="/trip-results" asChild>
+          <Button variant="secondary" fullWidth style={styles.absenceLink}>
+            Lịch sử chuyến
+          </Button>
+        </Link>
       </Screen>
     </View>
   );

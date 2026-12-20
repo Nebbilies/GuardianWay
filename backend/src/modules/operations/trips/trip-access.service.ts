@@ -89,4 +89,5 @@ export async function requireTripReader(db: Database, actor: SchoolPrincipal) {
     ) {
         throw new AuthorizationError();
     }
+    return school;
 }

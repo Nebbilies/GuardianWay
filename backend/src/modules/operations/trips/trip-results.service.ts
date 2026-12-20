@@ -1,6 +1,5 @@
 import { transaction, type Database } from "../../../config/database";
 import { NotFoundError } from "../../../errors/http-errors";
-import { pageResult } from "../../../http/contracts/pagination";
 import {
     requireSchoolRoles,
     type Principal,
@@ -9,6 +8,7 @@ import {
 import { dateText } from "../../../utils/school-time";
 import { requireTripReader } from "./trip-access.service";
 import {
+    resultPage,
     resultStudentsQuery,
     tripResultsQuery,
     resultTrip,
@@ -23,7 +23,7 @@ async function authorizeFilters(
     tripId?: string,
     studentId?: string,
 ) {
-    await requireTripReader(db, actor);
+    const school = await requireTripReader(db, actor);
     if (tripId) {
         if (!(await repository.visibleTrip(db, actor, tripId, studentId))) {
             throw new NotFoundError();
@@ -34,13 +34,19 @@ async function authorizeFilters(
     ) {
         throw new NotFoundError();
     }
+    return school.timezone;
 }
 
 export function listTripResults(principal: Principal, filters: unknown) {
     const actor = requireSchoolRoles(principal, ["PARENT", "SCHOOL_ADMIN"]);
     const query = tripResultsQuery.parse(filters);
     return transaction(async (db) => {
-        await authorizeFilters(db, actor, query.tripId, query.studentId);
+        const timezone = await authorizeFilters(
+            db,
+            actor,
+            query.tripId,
+            query.studentId,
+        );
         const { ids, total } = await repository.tripKeys(db, actor, query);
         const trips = await repository.tripsById(db, actor.schoolId, ids);
         const assignments =
@@ -55,6 +61,7 @@ export function listTripResults(principal: Principal, filters: unknown) {
                 status: t.status,
                 plannedStartAt: t.plannedStartAt.toISOString(),
                 plannedVehicleId: t.initialVehicleId,
+                plannedVehicleCode: t.initialVehicleIdRef?.code ?? null,
                 startedAt: t.startedAt?.toISOString() ?? null,
                 completedAt: t.completedAt?.toISOString() ?? null,
                 cancelledAt: t.cancelledAt?.toISOString() ?? null,
@@ -67,7 +74,7 @@ export function listTripResults(principal: Principal, filters: unknown) {
                         .map((a) => assignmentSegment(a, true)) ?? null,
             }),
         );
-        return pageResult(data, total, query);
+        return resultPage(data, total, query, timezone);
     }, "RepeatableRead");
 }
 
@@ -79,7 +86,12 @@ export function readResultStudents(
     const actor = requireSchoolRoles(principal, ["PARENT", "SCHOOL_ADMIN"]);
     const query = resultStudentsQuery.parse(filters);
     return transaction(async (db) => {
-        await authorizeFilters(db, actor, tripId, query.studentId);
+        const timezone = await authorizeFilters(
+            db,
+            actor,
+            tripId,
+            query.studentId,
+        );
         const { ids, total } = await repository.studentKeys(
             db,
             actor,
@@ -87,7 +99,7 @@ export function readResultStudents(
             query,
         );
         if (!ids.length) {
-            return pageResult([], total, query);
+            return resultPage([], total, query, timezone);
         }
         const [trip] = await repository.tripsById(db, actor.schoolId, [tripId]);
         if (!trip) {
@@ -100,7 +112,7 @@ export function readResultStudents(
             ids,
             trip.closedReconciliationIdRef?.id,
         );
-        return pageResult(
+        return resultPage(
             evidence.students.map((s) =>
                 studentResult(
                     trip,
@@ -112,6 +124,7 @@ export function readResultStudents(
             ),
             total,
             query,
+            timezone,
         );
     }, "RepeatableRead");
 }

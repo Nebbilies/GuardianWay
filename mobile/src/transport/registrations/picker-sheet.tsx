@@ -261,10 +261,12 @@ export function DateRangeSheet({
 
 export function SingleDateSheet({
   value,
+  title = 'Chọn ngày nghỉ',
   onSelect,
   onClose,
 }: {
   value: string;
+  title?: string;
   onSelect: (value: string) => void;
   onClose: () => void;
 }) {
@@ -272,7 +274,7 @@ export function SingleDateSheet({
     initialMonth({ startDate: value, endDate: '' }, 'startDate'),
   );
   return (
-    <PickerSheet title="Chọn ngày nghỉ" onClose={onClose}>
+    <PickerSheet title={title} onClose={onClose}>
       <Calendar
         monthKey={monthKey}
         onMonthChange={setMonthKey}

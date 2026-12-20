@@ -6,9 +6,9 @@ School coordinators and parents use the same two authenticated GET endpoints. Th
 
 `GET /api/trip-results?dateFrom=2026-09-08&dateTo=2026-09-08&direction=PICKUP`
 
-Use 1–31 inclusive school-local service dates. Optional filters are `direction`, `tripId`, `studentId`, `page` and `limit`. The default page size is 10 and the maximum is 100. Trips are ordered by service date, planned start and trip ID. All timestamps other than the service date are instants.
+Use 1–31 inclusive school-local service dates. Optional filters are `direction`, `tripId`, `studentId`, `page` and `limit`. The default page size is 10 and the maximum is 100. Trips are ordered by service date, planned start and trip ID. Both endpoints include `metadata.schoolTimezone`, including empty pages. Format instants in that timezone and keep the service date as a calendar date.
 
-Each trip includes its planned vehicle and start, saved milestones and the manifest preparation timestamp. A null preparation time indicates that the roster has yet to be prepared. A prepared roster may contain zero students. Coordinators receive actual vehicle and driver IDs for each assignment interval. Parents receive their child's related intervals on drill-down with `driverId: null`.
+Each trip includes its planned vehicle ID and code, planned start, saved milestones and the manifest preparation timestamp. A null preparation time indicates that the roster has yet to be prepared. A prepared roster may contain zero students. Assignment intervals carry the vehicle code. Coordinators also see the actual driver ID and name. Parents receive their child's related intervals on drill-down with both driver fields set to null.
 
 ## Compare the roster with attendance
 
@@ -20,7 +20,7 @@ Each trip includes its planned vehicle and start, saved milestones and the manif
 | `hasOutsideManifestObservation` | True when an original observation for the student was recorded outside the roster. The flag records history even after a revision or void. |
 | `attendanceStatus` | `NOT_BOARDED` means no effective boarding is recorded. `ON_BOARD` and `ALIGHTED` reflect the ordered movements. Show `REVIEW_REQUIRED` for conflicting evidence. |
 | `disposition` | Show a matched applied absence, confirmed absence, pending verification, conflicting disposition or no disposition separately from attendance. A completed trip can still have a student with no recorded boarding. |
-| `movements` | Show occurrence and entry times separately. A replacement or void retains the visible original. `effect` says whether the movement remains recorded, was replaced or removed for this student, or needs review. A correction into the child's history may have a null original and event ID. |
+| `movements` | Show occurrence and entry times separately. A replacement or void retains the visible original. `originalMethod` comes from the visible original. A correction into the child's history can have a null original, method and event ID. |
 | `transfers` and `assignments` | Identify the actual vehicle and trip on each referenced segment. Coordinators also receive the driver ID. A transfer across trips includes the counterpart segment only when the caller may read that trip for the student. An unavailable side is null. The outgoing assignment may end at the handover instant. The receiving assignment must still be active at that instant. A transfer remains reviewable. A vehicle change alone cannot establish boarding or alighting. |
 | `closeItem` | The student's saved closing decision and its scoped evidence links. The trip summary carries the closing milestone. Later attendance revisions can change the current status independently. |
 
