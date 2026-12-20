@@ -1,4 +1,5 @@
 export { requireStudent, lockStudent } from "./student-access";
+export { trackingGrant } from "./guardian-links/tracking-grant";
 export {
     listLinkedStudentsForParent,
     requireGuardianAccess,
