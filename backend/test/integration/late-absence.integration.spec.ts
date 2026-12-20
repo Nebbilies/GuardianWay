@@ -288,20 +288,6 @@ it("clarifies then approves an unboarded late absence, updates driver manifest, 
     expect(history[0]!.effectiveTo).not.toBeNull();
     expect(history[1]!.previousPassengerId).toBe(history[0]!.id);
 
-    // Driver cannot manually BOARD an ABSENT_APPROVED passenger
-    await post(
-        `/api/bus-trips/${built.trip.id}/attendance/manual`,
-        {
-            operationKey: randomUUID(),
-            tripPassengerId: updatedRow.id,
-            expectedAssignmentId: started.body.assignment.id,
-            eventKind: "BOARD",
-            occurredAt: new Date().toISOString(),
-            reason: "Accidental board",
-        },
-        driver,
-    ).expect(409);
-
     // Parent detail exposes outcome/note without coordinator-only fields
     const parentView = await get(
         `/api/absence-requests/${late.body.id}`,
@@ -911,21 +897,7 @@ it("preserves a driver BOARD observed before late approval so the student enters
     ).expect(200);
     const passengerV2Id = approved.body.context.passenger.id;
 
-    // A brand-new BOARD after approval (against v2 ABSENT_APPROVED or occurring after v1 closed) is still rejected
-    await post(
-        `/api/bus-trips/${built.trip.id}/attendance/manual`,
-        {
-            operationKey: randomUUID(),
-            tripPassengerId: passengerV2Id,
-            expectedAssignmentId: started.body.assignment.id,
-            eventKind: "BOARD",
-            occurredAt: new Date(Date.now() + 1).toISOString(),
-            reason: "Post-approval board on v2",
-        },
-        driver,
-    ).expect(409);
-
-    // An unsaved BOARD observed BEFORE late approval (against v1, occurredAt < v1.effectiveTo) commits cleanly
+    // A BOARD observed BEFORE late approval (against v1, occurredAt < v1.effectiveTo) commits cleanly
     const boardKey = randomUUID();
     const boarded = await post(
         `/api/bus-trips/${built.trip.id}/attendance/manual`,
@@ -1061,6 +1033,142 @@ it("preserves both pre-approval BOARD and pre-approval ALIGHT on the superseded 
         `/api/bus-trips/${built.trip.id}/complete`,
         {
             expectedDataVersion: alighted.body.dataVersion,
+            expectedAssignmentId: started.body.assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(200);
+});
+
+it("allows recording a post-cutoff BOARD after late approval on v1 or v2 while still blocking BOARD on pre-trip absences", async () => {
+    const built = await buildDriverTrip(app, fx, admin, parent, { count: 3 });
+    const [studentA, studentB, studentC] = built.demands.map(
+        (d) => d.studentId,
+    );
+
+    // Student C gets a PRE-TRIP absence before the trip starts
+    await submitLate(studentC!).expect(201);
+    const started = await startTrip(built.trip.id, 2).expect(200);
+
+    const preTripPassengerC = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: built.trip.id,
+            studentId: studentC!,
+            effectiveTo: null,
+        },
+    });
+    expect(preTripPassengerC.disposition).toBe("ABSENT_APPROVED");
+    // Pre-trip ABSENT_APPROVED still blocks manual BOARD
+    await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: preTripPassengerC.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "BOARD",
+            occurredAt: new Date().toISOString(),
+            reason: "Pre-trip absent should stay blocked",
+        },
+        driver,
+    ).expect(409);
+
+    // Students A and B get POST-START late absence approvals
+    const passengerV1A = await prisma.tripPassenger.findFirstOrThrow({
+        where: {
+            tripId: built.trip.id,
+            studentId: studentA!,
+            effectiveTo: null,
+        },
+    });
+    const lateA = await submitLate(studentA!).expect(201);
+    const lateB = await submitLate(studentB!).expect(201);
+    await post(
+        `/api/absence-requests/${lateA.body.id}/approve`,
+        { resolutionNote: "Late approval A", expectedProcessedAt: null },
+        admin,
+    ).expect(200);
+    const approvedB = await post(
+        `/api/absence-requests/${lateB.body.id}/approve`,
+        { resolutionNote: "Late approval B", expectedProcessedAt: null },
+        admin,
+    ).expect(200);
+    const passengerV2BId = approvedB.body.context.passenger.id;
+
+    // Wait briefly so observations are strictly AT/AFTER the late approval cutoff
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    // Path 1: Driver still operating from previously valid v1 roster records post-cutoff BOARD + ALIGHT
+    const boardA = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV1A.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "BOARD",
+            occurredAt: new Date().toISOString(),
+            reason: "Student A boarded after late approval before driver refreshed",
+        },
+        driver,
+    ).expect(200);
+    expect(boardA.body.attendanceStatus).toBe("ON_BOARD");
+
+    // Path 2: Driver who refreshed to post-start late-approved v2 records post-cutoff BOARD
+    const boardB = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV2BId,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "BOARD",
+            occurredAt: new Date().toISOString(),
+            reason: "Student B boarded after late approval on refreshed roster",
+        },
+        driver,
+    ).expect(200);
+    expect(boardB.body.attendanceStatus).toBe("ON_BOARD");
+
+    // Reconciliation blocks completion until both boarded students alight
+    const blocked = await post(
+        `/api/bus-trips/${built.trip.id}/complete`,
+        {
+            expectedDataVersion: boardB.body.dataVersion,
+            expectedAssignmentId: started.body.assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(409);
+    expect(blocked.body.code).toBe("TRIP_STUDENTS_ON_BOARD");
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV1A.id,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "ALIGHT",
+            occurredAt: new Date().toISOString(),
+            reason: "Student A alighted",
+        },
+        driver,
+    ).expect(200);
+    const alightB = await post(
+        `/api/bus-trips/${built.trip.id}/attendance/manual`,
+        {
+            operationKey: randomUUID(),
+            tripPassengerId: passengerV2BId,
+            expectedAssignmentId: started.body.assignment.id,
+            eventKind: "ALIGHT",
+            occurredAt: new Date().toISOString(),
+            reason: "Student B alighted",
+        },
+        driver,
+    ).expect(200);
+
+    await post(
+        `/api/bus-trips/${built.trip.id}/complete`,
+        {
+            expectedDataVersion: alightB.body.dataVersion,
             expectedAssignmentId: started.body.assignment.id,
             vehicleCheckConfirmed: true,
         },

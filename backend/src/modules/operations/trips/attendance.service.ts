@@ -162,14 +162,15 @@ async function record(
         ? trip.stops.find((row) => row.id === input.tripStopId)
         : undefined;
     const { occurredAt } = input;
-    // Preserve driver movements (BOARD and ALIGHT) observed before a post-start late
-    // absence approval closed the EXPECTED passenger version, so the full journey can
-    // still be recorded at its true times and enter evidence-based reconciliation.
+    // Preserve driver movements (BOARD and ALIGHT) when a post-start late absence
+    // approval superseded an EXPECTED passenger row, whether the driver is still
+    // operating from the superseded EXPECTED row (before or at/after cutoff) or has
+    // refreshed to the post-start ABSENT_APPROVED successor (at/after cutoff).
+    // Pre-trip absences (effectiveFrom <= trip.startedAt) still block manual BOARD.
     const supersededByLateAbsence =
         passenger.effectiveTo !== null &&
         passenger.disposition === "EXPECTED" &&
         !passenger.absenceRequestId &&
-        occurredAt < passenger.effectiveTo &&
         (await repository.lateAbsenceSuccessor(
             db,
             schoolId,
@@ -177,6 +178,11 @@ async function record(
             passenger.id,
             trip.startedAt,
         )) !== null;
+    const lateApprovedAbsence =
+        !passenger.effectiveTo &&
+        passenger.disposition === "ABSENT_APPROVED" &&
+        passenger.absenceRequestId !== null &&
+        passenger.effectiveFrom > trip.startedAt;
     if (
         (!supersededByLateAbsence && passenger.effectiveTo) ||
         passenger.effectiveFrom > at ||
@@ -185,6 +191,7 @@ async function record(
         ) ||
         (input.tripStopId && !stop) ||
         (input.eventKind === "BOARD" &&
+            !lateApprovedAbsence &&
             (passenger.disposition !== "EXPECTED" ||
                 passenger.absenceRequestId))
     ) {
