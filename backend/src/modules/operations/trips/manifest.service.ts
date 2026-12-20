@@ -126,11 +126,11 @@ export function manifestChangeInstant(
 export async function requireNoManifestOperationalChanges(
     db: Database,
     trip: Trip,
-    allowAppliedAbsences = false,
+    allowPreTripOverlays = false,
 ) {
     if (
-        allowAppliedAbsences &&
-        (await repository.onlyAppliedAbsences(db, trip.schoolId, trip.id))
+        allowPreTripOverlays &&
+        (await repository.onlyPreTripOverlays(db, trip.schoolId, trip.id))
     ) {
         return;
     }
@@ -291,10 +291,12 @@ export async function prepareTripManifest(
     const trip = await lockManifestTrip(db, schoolId, tripId);
     requirePlannedTrip(trip, options.expectedDataVersion);
     await authorizeTripDriver(db, actor, trip);
-    const preserveAbsences =
-        (options.allowAppliedAbsences || options.preserveAppliedAbsences) &&
-        (await repository.onlyAppliedAbsences(db, schoolId, tripId));
-    if (!preserveAbsences) {
+    const preserveOverlays = options.allowAppliedAbsences
+        ? await repository.onlyPreTripOverlays(db, schoolId, tripId)
+        : options.preserveAppliedAbsences
+          ? await repository.onlyAppliedAbsences(db, schoolId, tripId)
+          : false;
+    if (!preserveOverlays) {
         await requireNoManifestOperationalChanges(db, trip);
     }
     const { schedule } = await tripBasis(db, trip);
@@ -307,7 +309,47 @@ export async function prepareTripManifest(
         },
         db,
     );
-    const targets = assignments.map((assignment) => {
+    const history = await repository.history(db, schoolId, trip.id);
+    const current = history.filter((row) => !row.effectiveTo);
+    const movedOut = options.allowAppliedAbsences
+        ? await repository.movedOutRegistrationDayIds(
+              db,
+              schoolId,
+              trip.id,
+              assignments.map((a) => a.registrationDayId),
+          )
+        : new Set<string>();
+    const activeByDay = new Map(
+        current.map((row) => [row.registrationDayId, row]),
+    );
+    const targets: {
+        studentId: string;
+        registrationDayId: string;
+        plannedPassengerId: string | null;
+        tripStopId: string;
+        stopChangeRequestId: string | null;
+    }[] = [];
+    for (const assignment of assignments) {
+        if (movedOut.has(assignment.registrationDayId)) {
+            continue;
+        }
+        const existingOverlay = preserveOverlays
+            ? activeByDay.get(assignment.registrationDayId)
+            : undefined;
+        if (
+            existingOverlay &&
+            existingOverlay.stopChangeRequestId &&
+            trip.stops.some((stop) => stop.id === existingOverlay.tripStopId)
+        ) {
+            targets.push({
+                studentId: assignment.studentId,
+                registrationDayId: assignment.registrationDayId,
+                plannedPassengerId: assignment.plannedPassengerId,
+                tripStopId: existingOverlay.tripStopId,
+                stopChangeRequestId: existingOverlay.stopChangeRequestId,
+            });
+            continue;
+        }
         const stops = trip.stops.filter(
             (stop) =>
                 stop.plannedStopId === assignment.plannedStopId &&
@@ -319,18 +361,49 @@ export async function prepareTripManifest(
                 "MANIFEST_STOP_MISMATCH",
             );
         }
-        return { ...assignment, tripStopId: stops[0]!.id };
-    });
+        targets.push({
+            studentId: assignment.studentId,
+            registrationDayId: assignment.registrationDayId,
+            plannedPassengerId: assignment.plannedPassengerId,
+            tripStopId: stops[0]!.id,
+            stopChangeRequestId: null,
+        });
+    }
+    if (preserveOverlays) {
+        for (const row of current) {
+            if (
+                row.plannedPassengerId === null &&
+                row.stopChangeRequestId !== null &&
+                !targets.some(
+                    (target) =>
+                        target.registrationDayId === row.registrationDayId,
+                )
+            ) {
+                if (!trip.stops.some((stop) => stop.id === row.tripStopId)) {
+                    throw new ConflictError(
+                        "Stop-change passenger references an inactive trip stop",
+                        "MANIFEST_STOP_MISMATCH",
+                    );
+                }
+                targets.push({
+                    studentId: row.studentId,
+                    registrationDayId: row.registrationDayId,
+                    plannedPassengerId: null,
+                    tripStopId: row.tripStopId,
+                    stopChangeRequestId: row.stopChangeRequestId,
+                });
+            }
+        }
+    }
     await requireManifestCapacity(db, trip, targets.length);
-    const history = await repository.history(db, schoolId, trip.id);
-    const current = history.filter((row) => !row.effectiveTo);
     const same = (row: TripPassenger, target: (typeof targets)[number]) =>
         row.studentId === target.studentId &&
         row.registrationDayId === target.registrationDayId &&
         row.plannedPassengerId === target.plannedPassengerId &&
         row.tripStopId === target.tripStopId &&
+        row.stopChangeRequestId === target.stopChangeRequestId &&
         (row.disposition === "EXPECTED" ||
-            (preserveAbsences &&
+            (preserveOverlays &&
                 row.disposition === "ABSENT_APPROVED" &&
                 !!row.absenceRequestId));
     const removed = current.filter(
@@ -340,12 +413,12 @@ export async function prepareTripManifest(
         (target) => !current.some((row) => same(row, target)),
     );
     if (
-        preserveAbsences &&
+        preserveOverlays &&
         !options.preserveAppliedAbsences &&
         (removed.length || added.length)
     ) {
         throw new ConflictError(
-            "Assignments changed after an absence was applied",
+            "Assignments changed after an operational overlay was applied",
             "MANIFEST_HAS_OPERATIONAL_CHANGES",
         );
     }
@@ -361,7 +434,7 @@ export async function prepareTripManifest(
         const previous = history.find(
             (row) => row.studentId === target.studentId,
         );
-        const absence = preserveAbsences
+        const absence = preserveOverlays
             ? history.find(
                   (row) =>
                       row.studentId === target.studentId &&
@@ -371,7 +444,7 @@ export async function prepareTripManifest(
               )
             : undefined;
         if (
-            preserveAbsences &&
+            preserveOverlays &&
             !absence &&
             history.some(
                 (row) =>
@@ -394,6 +467,7 @@ export async function prepareTripManifest(
             previousPassengerId: previous?.id,
             disposition: absence ? "ABSENT_APPROVED" : "EXPECTED",
             absenceRequestId: absence?.absenceRequestId,
+            stopChangeRequestId: target.stopChangeRequestId,
             effectiveFrom: at,
             changedById: actor.accountId,
             changeReason: options.reason,

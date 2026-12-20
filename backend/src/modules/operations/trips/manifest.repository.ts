@@ -98,6 +98,60 @@ export const manifestRepository = {
             )
         );
     },
+    async onlyPreTripOverlays(db: Database, schoolId: string, tripId: string) {
+        const where = { schoolId, tripId };
+        const [attendance, resolutions, reconciliations, stops, passengers] =
+            await Promise.all([
+                db.attendanceEvent.count({ where }),
+                db.studentTripResolution.count({ where }),
+                db.tripReconciliation.count({ where }),
+                db.tripStop.count({
+                    where: { ...where, changeRequestId: { not: null } },
+                }),
+                db.tripPassenger.findMany({ where }),
+            ]);
+        const hasOverlay =
+            stops > 0 ||
+            passengers.some(
+                (p) =>
+                    (p.disposition === "ABSENT_APPROVED" &&
+                        !!p.absenceRequestId) ||
+                    !!p.stopChangeRequestId,
+            );
+        return (
+            !attendance &&
+            !resolutions &&
+            !reconciliations &&
+            hasOverlay &&
+            passengers.every(
+                (p) =>
+                    (p.disposition === "EXPECTED" && !p.absenceRequestId) ||
+                    (p.disposition === "ABSENT_APPROVED" &&
+                        !!p.absenceRequestId),
+            )
+        );
+    },
+    async movedOutRegistrationDayIds(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        registrationDayIds: string[],
+    ) {
+        if (!registrationDayIds.length) {
+            return new Set<string>();
+        }
+        const rows = await db.tripPassenger.findMany({
+            where: {
+                schoolId,
+                tripId: { not: tripId },
+                registrationDayId: { in: registrationDayIds },
+                effectiveTo: null,
+                stopChangeRequestId: { not: null },
+            },
+            select: { registrationDayId: true },
+        });
+        return new Set(rows.map((r) => r.registrationDayId));
+    },
     close(
         db: Database,
         schoolId: string,
