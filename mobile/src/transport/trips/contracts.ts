@@ -346,6 +346,10 @@ export function decodeDriverManifest(value: unknown) {
         studentName: text(object(pupil.student).name),
         studentId: id(object(pupil.student).id),
         disposition: text(pupil.disposition),
+        lateAbsenceApproved:
+          pupil.lateAbsenceApproved === undefined
+            ? false
+            : bool(pupil.lateAbsenceApproved),
         attendanceStatus: decodeAttendanceStatus(pupil.attendanceStatus),
         sequenceNo: number(pupil.sequenceNo),
         plannedAt: instant(pupil.plannedAt),

@@ -1094,6 +1094,31 @@ it("allows recording a post-cutoff BOARD after late approval on v1 or v2 while s
     ).expect(200);
     const passengerV2BId = approvedB.body.context.passenger.id;
 
+    // Driver manifest distinguishes post-start late approvals from pre-trip absences
+    const refreshedManifest = await get(
+        `/api/bus-trips/${built.trip.id}/passengers`,
+        driver,
+    ).expect(200);
+    expect(refreshedManifest.body.passengers).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                student: expect.objectContaining({ id: studentA! }),
+                disposition: "ABSENT_APPROVED",
+                lateAbsenceApproved: true,
+            }),
+            expect.objectContaining({
+                student: expect.objectContaining({ id: studentB! }),
+                disposition: "ABSENT_APPROVED",
+                lateAbsenceApproved: true,
+            }),
+            expect.objectContaining({
+                student: expect.objectContaining({ id: studentC! }),
+                disposition: "ABSENT_APPROVED",
+                lateAbsenceApproved: false,
+            }),
+        ]),
+    );
+
     // Wait briefly so observations are strictly AT/AFTER the late approval cutoff
     await new Promise((resolve) => setTimeout(resolve, 15));
 

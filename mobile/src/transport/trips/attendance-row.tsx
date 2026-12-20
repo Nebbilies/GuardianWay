@@ -7,18 +7,18 @@ import { Button, StatusBadge } from '@/components/ui';
 import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, spacing } from '@/constants/theme';
 
+import {
+  resolveAttendanceRowAction,
+  type AttendancePassenger,
+} from './attendance-action';
 import type { DriverTripApiError } from './api';
 import type {
   AttendanceEntry,
   AttendanceOperation,
 } from './attendance-session';
-import type {
-  AttendanceKind,
-  AttendanceStatus,
-  DriverManifest,
-} from './contracts';
+import type { AttendanceKind, AttendanceStatus } from './contracts';
 
-export type AttendancePassenger = DriverManifest['passengers'][number];
+export type { AttendancePassenger };
 
 const labels: Record<AttendanceStatus, string> = {
   NOT_BOARDED: 'Chưa lên xe',
@@ -65,20 +65,16 @@ export function AttendanceRow({
   onRetry: (operation: AttendanceOperation) => void;
 }) {
   const row = useRef<View>(null);
-  const status =
-    entry?.kind === 'confirmed' && entry.receipt.dataVersion > rosterVersion
-      ? entry.receipt.attendanceStatus
-      : passenger.attendanceStatus;
-  const action =
-    status === 'ON_BOARD'
-      ? 'ALIGHT'
-      : status === 'NOT_BOARDED' && passenger.disposition === 'EXPECTED'
-        ? 'BOARD'
-        : null;
-  const label = action === 'BOARD' ? 'Lên xe' : 'Xuống xe';
-  const tone = action === 'BOARD' ? 'info' : 'success';
-  const isAbsent =
-    status === 'NOT_BOARDED' && passenger.disposition === 'ABSENT_APPROVED';
+  const { status, action, isAbsent, lateAbsenceBoard } =
+    resolveAttendanceRowAction(passenger, entry, rosterVersion);
+  const label =
+    action === 'BOARD'
+      ? lateAbsenceBoard
+        ? 'Vẫn lên xe'
+        : 'Lên xe'
+      : 'Xuống xe';
+  const tone =
+    action === 'BOARD' ? (lateAbsenceBoard ? 'warning' : 'info') : 'success';
   const statusText =
     status === 'NOT_BOARDED' && passenger.disposition !== 'EXPECTED'
       ? 'Không còn trong lịch đón trả'
@@ -89,9 +85,14 @@ export function AttendanceRow({
       <Stack gap="xs" style={styles.studentText}>
         <AppText variant="compact">{passenger.studentName}</AppText>
         {isAbsent ? (
-          <View accessibilityLiveRegion="polite">
+          <Stack gap="xs" accessibilityLiveRegion="polite">
             <StatusBadge status="danger" label="Nghỉ" />
-          </View>
+            {lateAbsenceBoard && (
+              <AppText variant="label" tone="muted">
+                Duyệt nghỉ sau khi mở chuyến
+              </AppText>
+            )}
+          </Stack>
         ) : (
           <AppText
             variant="label"
@@ -162,7 +163,11 @@ export function AttendanceRow({
           style={styles.action}
           tone={tone}
           disabled={refreshPending}
-          accessibilityLabel={label + ' cho ' + passenger.studentName}
+          accessibilityLabel={
+            lateAbsenceBoard
+              ? 'Ghi nhận lên xe thực tế cho ' + passenger.studentName
+              : label + ' cho ' + passenger.studentName
+          }
           leftIcon={
             <MaterialIcon
               name={action === 'BOARD' ? 'login' : 'logout'}

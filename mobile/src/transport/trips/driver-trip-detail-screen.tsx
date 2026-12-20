@@ -657,6 +657,11 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
           key={draft.passenger.id + draft.eventKind}
           studentName={draft.passenger.studentName}
           eventKind={draft.eventKind}
+          lateAbsence={
+            draft.eventKind === 'BOARD' &&
+            draft.passenger.disposition === 'ABSENT_APPROVED' &&
+            draft.passenger.lateAbsenceApproved
+          }
           occurredAt={draft.occurredAt}
           vehicle={draft.vehicle}
           timezone={timezone}

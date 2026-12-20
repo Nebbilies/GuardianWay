@@ -223,6 +223,11 @@ async function readSaved(db: Database, trip: Trip) {
             stop = row.tripStopIdRef;
         const snapshot = stopSnapshotSchema.parse(stop.stopSnapshot);
         const history = projectAttendance(attendance.get(student.id) ?? []);
+        const lateAbsenceApproved =
+            trip.startedAt !== null &&
+            row.disposition === "ABSENT_APPROVED" &&
+            row.absenceRequestId !== null &&
+            row.effectiveFrom > trip.startedAt;
         return {
             id: row.id,
             student: {
@@ -236,6 +241,7 @@ async function readSaved(db: Database, trip: Trip) {
             tripStopId: stop.id,
             versionNo: row.versionNo,
             disposition: row.disposition,
+            lateAbsenceApproved,
             sequenceNo: stop.sequenceNo,
             plannedAt: stop.plannedAt,
             attendance: history.attendance,

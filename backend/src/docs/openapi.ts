@@ -783,7 +783,7 @@ export function buildOpenApi() {
         "Read saved trip passenger manifest",
         manifestSchema,
         {
-            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership. Each passenger has chronological attendance and an attendanceStatus derived from recorded movements. REVIEW_REQUIRED indicates unresolved evidence. Roster disposition is independent of attendance.",
+            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership. Each passenger has chronological attendance and an attendanceStatus derived from recorded movements. REVIEW_REQUIRED indicates unresolved evidence. Roster disposition is independent of attendance. lateAbsenceApproved is true only for an ABSENT_APPROVED passenger version created after trip.startedAt, letting Driver Mobile offer an explicit actual-boarding action without restoring planned pickup or allowing boarding on pre-trip absences.",
         },
     );
     group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN"])(
