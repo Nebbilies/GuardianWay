@@ -927,11 +927,13 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
     const detailWire = absenceDetailResponse.extend({
         appliedAt: receiptWire.shape.appliedAt,
         submittedAt: z.iso.datetime(),
+        processedAt: z.iso.datetime().nullable(),
         relatedTrip: tripWire,
     });
     const historyWire = parentAbsenceRowResponse.extend({
         appliedAt: receiptWire.shape.appliedAt,
         submittedAt: z.iso.datetime(),
+        processedAt: z.iso.datetime().nullable(),
         relatedTrip: tripWire,
     });
     const applied = await capture(
