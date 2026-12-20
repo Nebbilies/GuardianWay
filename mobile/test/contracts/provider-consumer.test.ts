@@ -2,6 +2,13 @@ import { createRequire } from 'node:module';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authApi } from '../../src/auth/auth-api';
 import { createRegistrationApi } from '../../src/transport/registrations/api';
+import { createAbsenceApi } from '../../src/transport/absences/api';
+import {
+  decodeAbsenceDetail,
+  decodeAbsencePage,
+  decodeAbsenceReceipt,
+  type AbsenceInput,
+} from '../../src/transport/absences/contracts';
 import { createDriverTripApi } from '../../src/transport/trips/api';
 import {
   decodeDriverTripDetail,
@@ -68,7 +75,23 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
     const trips = createDriverTripApi((path, init = {}) =>
       globalThis.fetch('http://provider.test' + path, init),
     );
+    const absences = createAbsenceApi((path, init = {}) =>
+      globalThis.fetch('http://provider.test' + path, init),
+    );
     switch (record.id) {
+      case 'absences.applied':
+      case 'absences.pending':
+        result = await absences.submit(record.request.body as AbsenceInput);
+        expected = decodeAbsenceReceipt(record.response.body);
+        break;
+      case 'absences.detail':
+        result = await absences.get(record.request.path.split('/')[3]!);
+        expected = decodeAbsenceDetail(record.response.body);
+        break;
+      case 'absences.history':
+        result = await absences.list(1);
+        expected = decodeAbsencePage(record.response.body);
+        break;
       case 'driver-trips.school':
         result = await trips.school();
         expected = decodeSchoolContext(record.response.body);

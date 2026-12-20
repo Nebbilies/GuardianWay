@@ -1,10 +1,11 @@
 import { beforeAll, beforeEach, afterEach, expect, it, vi } from "vitest";
 import request from "supertest";
+import bcrypt from "bcrypt";
 import { randomUUID } from "node:crypto";
 import type { Express } from "express";
 import prisma from "../../src/config/prisma";
 import redis from "../../src/config/redis";
-import { resetAndSeed, type Fixture } from "./fixtures";
+import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
 import { buildDriverTrip } from "./helpers/driver-trip";
 import {
@@ -147,6 +148,127 @@ const start = (id: string) =>
         .set("Cookie", driver)
         .send({ expectedDataVersion: 1, sourceDeviceKey: "phone" });
 
+it("lists only the parent's own requests for currently linked students before paginating", async () => {
+    const c = await buildDriverTrip(app, fx, admin, parent, { count: 2 });
+    const path = "/api/absence-requests";
+    const list = (cookies = parent, page = 1) =>
+        request(app).get(`${path}?page=${page}&limit=1`).set("Cookie", cookies);
+    const first = (await submit().expect(201)).body;
+    const secondBody = {
+        studentId: c.demands[1]!.studentId,
+        serviceDate: "2026-09-08",
+        direction: "PICKUP",
+    };
+    const second = (
+        await request(app)
+            .post(path)
+            .set("Cookie", parent)
+            .send(secondBody)
+            .expect(201)
+    ).body;
+    const submittedAt = new Date("2026-09-08T00:00:00Z");
+    await prisma.absenceRequest.updateMany({ data: { submittedAt } });
+    const newest = [first.id, second.id].sort().reverse();
+    const pageOne = await list().expect(200);
+    expect(pageOne.headers["cache-control"]).toBe("no-store");
+    expect(pageOne.body.metadata).toMatchObject({ totalCount: 2, nextPage: 2 });
+    expect(pageOne.body.data[0]).toMatchObject({
+        id: newest[0],
+        status: "APPLIED",
+        submittedAt: submittedAt.toISOString(),
+        relatedTrip: {
+            id: c.trip.id,
+            status: "PLANNED",
+            plannedStartAt: expect.any(String),
+        },
+    });
+    expect(pageOne.body.data[0]).not.toHaveProperty("reason");
+    expect((await list(parent, 2).expect(200)).body.data[0].id).toBe(newest[1]);
+    await list(admin).expect(403);
+    await request(app).get(path).expect(401);
+    await list(parent, 0).expect(400);
+
+    const passwordHash = await bcrypt.hash(TEST_PASSWORD, 10);
+    const otherParent = await prisma.userAccount.create({
+        data: {
+            schoolId: fx.schoolA.id,
+            role: "PARENT",
+            status: "ACTIVE",
+            email: "second-guardian@gw.test",
+            displayName: "Second guardian",
+            passwordHash,
+            activatedAt: new Date(),
+        },
+    });
+    await request(app)
+        .post(`/api/students/${fx.studentA.id}/guardians`)
+        .set("Cookie", admin)
+        .send({
+            guardianAccountId: otherParent.id,
+            relationshipLabel: "Guardian",
+            canRequest: true,
+            canTrack: true,
+        })
+        .expect(201);
+    const otherSession = await loginAs(app, otherParent.email);
+    expect(
+        (await list(otherSession).expect(200)).body.metadata.totalCount,
+    ).toBe(0);
+    const foreignParent = await prisma.userAccount.create({
+        data: {
+            schoolId: fx.schoolB.id,
+            role: "PARENT",
+            status: "ACTIVE",
+            email: "foreign-guardian@gw.test",
+            displayName: "Other school guardian",
+            passwordHash,
+            activatedAt: new Date(),
+        },
+    });
+    await request(app)
+        .post(`/api/students/${fx.studentB.id}/guardians`)
+        .set("Cookie", foreign)
+        .send({
+            guardianAccountId: foreignParent.id,
+            relationshipLabel: "Guardian",
+            canRequest: true,
+            canTrack: true,
+        })
+        .expect(201);
+    const foreignSession = await loginAs(app, foreignParent.email);
+    expect((await list(foreignSession).expect(200)).body.data).toEqual([]);
+    await request(app)
+        .get(`${path}/${first.id}`)
+        .set("Cookie", foreignSession)
+        .expect(404);
+
+    await prisma.guardianLink.updateMany({
+        where: {
+            guardianAccountId: fx.parentA.id,
+            studentId: secondBody.studentId,
+        },
+        data: { effectiveTo: new Date() },
+    });
+    await prisma.guardianLink.updateMany({
+        where: { guardianAccountId: fx.parentA.id, studentId: fx.studentA.id },
+        data: { canRequest: false },
+    });
+    await submit().expect(403);
+    vi.stubEnv("ABSENCE_SUBMISSIONS_ENABLED", "false");
+    try {
+        const filtered = await list().expect(200);
+        expect(filtered.body.metadata).toMatchObject({
+            totalCount: 1,
+            nextPage: null,
+        });
+        expect(filtered.body.data.map((row: { id: string }) => row.id)).toEqual(
+            [first.id],
+        );
+    } finally {
+        vi.unstubAllEnvs();
+    }
+});
+
 it("routes a late request for a boarded child to the coordinator without changing operational history", async () => {
     const c = await build();
     const opened = await start(c.trip.id).expect(200);
@@ -180,6 +302,19 @@ it("routes a late request for a boarded child to the coordinator without changin
         appliedAt: null,
     });
     expect((await submit().expect(201)).body.id).toBe(pending.body.id);
+    const saved = await request(app)
+        .get("/api/absence-requests")
+        .set("Cookie", parent)
+        .expect(200);
+    expect(saved.body.data).toEqual([
+        expect.objectContaining({
+            id: pending.body.id,
+            status: "PENDING_COORDINATOR",
+            appliedAt: null,
+            submittedAt: expect.any(String),
+            relatedTrip: expect.objectContaining({ status: "OPEN" }),
+        }),
+    ]);
     expect(
         await prisma.tripPassenger.findMany({ where: { tripId: c.trip.id } }),
     ).toEqual(before);

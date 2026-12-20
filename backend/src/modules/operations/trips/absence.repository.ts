@@ -2,6 +2,15 @@ import type { Prisma } from "@prisma/client";
 import type { Database } from "../../../config/database";
 import type { AbsenceQueueQuery } from "./absence.contracts";
 
+const relatedTrip = {
+    select: {
+        id: true,
+        status: true,
+        plannedStartAt: true,
+        schoolIdRef: { select: { timezone: true } },
+    },
+} as const;
+
 const detailInclude = {
     registrationDayIdRef: {
         include: {
@@ -30,6 +39,7 @@ const detailInclude = {
             cancelledAt: true,
             dataVersion: true,
             initialDriverId: true,
+            schoolIdRef: { select: { timezone: true } },
         },
     },
     processedByIdRef: {
@@ -141,6 +151,50 @@ export const absenceRepository = {
             where: { schoolId, id },
             include: detailInclude,
         });
+    },
+    async forParent(
+        db: Database,
+        schoolId: string,
+        accountId: string,
+        studentIds: string[],
+        page: number,
+        limit: number,
+    ) {
+        const where: Prisma.AbsenceRequestWhereInput = {
+            schoolId,
+            submittedById: accountId,
+            status: { in: trackedStatuses },
+            registrationDayIdRef: {
+                registrationIdRef: { studentId: { in: studentIds } },
+            },
+        };
+        const [rows, total] = await Promise.all([
+            db.absenceRequest.findMany({
+                where,
+                select: {
+                    id: true,
+                    tripId: true,
+                    status: true,
+                    submittedAt: true,
+                    appliedAt: true,
+                    processedAt: true,
+                    resolutionNote: true,
+                    tripIdRef: relatedTrip,
+                    registrationDayIdRef: {
+                        select: {
+                            serviceDate: true,
+                            direction: true,
+                            registrationIdRef: { select: { studentId: true } },
+                        },
+                    },
+                },
+                orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+                skip: (page - 1) * limit,
+                take: limit,
+            }),
+            db.absenceRequest.count({ where }),
+        ]);
+        return { rows, total };
     },
     async queue(db: Database, schoolId: string, query: AbsenceQueueQuery) {
         const where: Prisma.AbsenceRequestWhereInput = {

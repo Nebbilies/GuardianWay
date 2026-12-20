@@ -111,6 +111,8 @@ export function OptionSheet({
             <Pressable
               key={option.id}
               accessibilityRole="radio"
+              accessibilityLabel={option.title}
+              accessibilityHint={option.description}
               aria-checked={selected}
               onPress={() => onSelect(option.id)}
               style={({ pressed }) => [
@@ -187,20 +189,6 @@ export function DateRangeSheet({
     initial.startDate ? field : 'startDate',
   );
   const [monthKey, setMonthKey] = useState(() => initialMonth(initial, field));
-  const month = parseCivilDate(monthKey)!;
-  const year = month.getUTCFullYear();
-  const monthNumber = month.getUTCMonth();
-  const cells = monthCells(month);
-  const { width } = useWindowDimensions();
-  const narrowCalendar = width < 364;
-
-  function changeMonth(offset: number) {
-    const changed = new Date(month);
-    changed.setUTCMonth(monthNumber + offset);
-    if (changed.getUTCFullYear() >= 0 && changed.getUTCFullYear() <= 9999)
-      setMonthKey(civilDate(changed));
-  }
-
   function select(value: string) {
     if (active === 'startDate' || !range.startDate || value < range.startDate) {
       setRange({
@@ -260,6 +248,71 @@ export function DateRangeSheet({
           </Pressable>
         ))}
       </Stack>
+      <Calendar
+        monthKey={monthKey}
+        onMonthChange={setMonthKey}
+        startDate={range.startDate}
+        endDate={range.endDate}
+        onSelect={select}
+      />
+    </PickerSheet>
+  );
+}
+
+export function SingleDateSheet({
+  value,
+  onSelect,
+  onClose,
+}: {
+  value: string;
+  onSelect: (value: string) => void;
+  onClose: () => void;
+}) {
+  const [monthKey, setMonthKey] = useState(() =>
+    initialMonth({ startDate: value, endDate: '' }, 'startDate'),
+  );
+  return (
+    <PickerSheet title="Chọn ngày nghỉ" onClose={onClose}>
+      <Calendar
+        monthKey={monthKey}
+        onMonthChange={setMonthKey}
+        startDate={value}
+        endDate=""
+        onSelect={onSelect}
+      />
+    </PickerSheet>
+  );
+}
+
+function Calendar({
+  monthKey,
+  onMonthChange,
+  startDate,
+  endDate,
+  onSelect: select,
+}: {
+  monthKey: string;
+  onMonthChange: (month: string) => void;
+  startDate: string;
+  endDate: string;
+  onSelect: (date: string) => void;
+}) {
+  const month = parseCivilDate(monthKey)!;
+  const year = month.getUTCFullYear();
+  const monthNumber = month.getUTCMonth();
+  const cells = monthCells(month);
+  const { width } = useWindowDimensions();
+  const narrowCalendar = width < 364;
+
+  function changeMonth(offset: number) {
+    const changed = new Date(month);
+    changed.setUTCMonth(monthNumber + offset);
+    if (changed.getUTCFullYear() >= 0 && changed.getUTCFullYear() <= 9999)
+      onMonthChange(civilDate(changed));
+  }
+
+  return (
+    <Stack gap="sm">
       <Stack direction="row" align="center" justify="space-between">
         <Pressable
           accessibilityRole="button"
@@ -313,10 +366,8 @@ export function DateRangeSheet({
           >
             {cells.slice(row * 7, row * 7 + 7).map((cell, column) => {
               if (!cell) return <View key={column} style={styles.dayCell} />;
-              const endpoint =
-                cell.key === range.startDate || cell.key === range.endDate;
-              const inRange =
-                cell.key > range.startDate && cell.key < range.endDate;
+              const endpoint = cell.key === startDate || cell.key === endDate;
+              const inRange = cell.key > startDate && cell.key < endDate;
               return (
                 <Pressable
                   key={cell.key}
@@ -344,7 +395,7 @@ export function DateRangeSheet({
           </Stack>
         ))}
       </View>
-    </PickerSheet>
+    </Stack>
   );
 }
 

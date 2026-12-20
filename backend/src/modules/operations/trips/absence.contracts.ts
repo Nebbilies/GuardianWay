@@ -31,13 +31,37 @@ export const absenceResponse = z.object({
     appliedAt: z.date().nullable(),
 });
 
+export const relatedTripResponse = z.object({
+    id: z.uuid(),
+    status: z.enum(["PLANNED", "OPEN", "COMPLETED", "CANCELLED"]),
+    plannedStartAt: z.date(),
+    timezone: z.string(),
+});
+
 export const absenceDetailResponse = absenceResponse.extend({
     tripId: z.uuid().nullable(),
     reason: z.string().nullable(),
     submittedAt: z.date(),
     processedAt: z.date().nullable(),
     resolutionNote: z.string().nullable(),
+    relatedTrip: relatedTripResponse.nullable(),
 });
+
+export const parentAbsenceRowResponse = absenceResponse.extend({
+    tripId: z.uuid().nullable(),
+    studentName: z.string(),
+    submittedAt: z.date(),
+    processedAt: z.date().nullable(),
+    resolutionNote: z.string().nullable(),
+    relatedTrip: relatedTripResponse.nullable(),
+});
+
+export const absencePageQuery = z
+    .object({
+        page: z.coerce.number().int().min(1).max(100000).default(1),
+        limit: z.coerce.number().int().min(1).max(100).default(10),
+    })
+    .strict();
 
 export const absenceDecisionBody = z
     .object({
@@ -49,10 +73,8 @@ export const absenceApproveBody = absenceDecisionBody.extend({
     expectedTripDataVersion: z.number().int().positive().optional(),
 });
 
-export const absenceQueueQuery = z
-    .object({
-        page: z.coerce.number().int().min(1).max(100000).default(1),
-        limit: z.coerce.number().int().min(1).max(100).default(10),
+export const absenceQueueQuery = absencePageQuery
+    .extend({
         status: z
             .enum(["PENDING_COORDINATOR", "NEEDS_CLARIFICATION"])
             .optional(),

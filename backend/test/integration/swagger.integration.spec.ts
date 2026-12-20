@@ -35,6 +35,12 @@ it("publishes mounted operations and groups transport fixtures by module", async
         }
     }
     expect(mounted).toContain("post /api/auth/token/login");
+    expect(mounted).toContain("get /api/absence-requests");
+    const parentAbsences = spec.paths["/api/absence-requests"].get;
+    expect(parentAbsences.description).toContain("Access: PARENT.");
+    expect(
+        parentAbsences.parameters.map((item: { name: string }) => item.name),
+    ).toEqual(["page", "limit"]);
     expect(mounted).toContain("post /api/bus-trips/{id}/start");
     const preview = spec.paths["/api/bus-trips/{id}/reconciliation"].get;
     expect(preview.description).toContain("SCHOOL_ADMIN");

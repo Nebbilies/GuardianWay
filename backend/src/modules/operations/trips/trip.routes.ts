@@ -12,6 +12,7 @@ import {
     reconciliation,
     complete,
     absence,
+    listParentAbsences,
     pendingAbsences,
     absenceDetail,
     approveAbsence,
@@ -22,6 +23,7 @@ import { authorize } from "../../../middlewares/authorize.middleware";
 export const tripRouter = Router();
 export const absenceRouter = Router();
 absenceRouter.post("/", authorize(["PARENT"]), absence);
+absenceRouter.get("/", authorize(["PARENT"]), listParentAbsences);
 absenceRouter.get("/pending", authorize(["SCHOOL_ADMIN"]), pendingAbsences);
 absenceRouter.get("/:id", authorize(["SCHOOL_ADMIN", "PARENT"]), absenceDetail);
 absenceRouter.post("/:id/approve", authorize(["SCHOOL_ADMIN"]), approveAbsence);

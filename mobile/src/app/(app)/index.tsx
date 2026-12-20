@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { useAuthStore } from '@/auth/auth-store';
@@ -52,6 +52,11 @@ function ParentHome() {
             </Button>
           </Stack>
         </Card>
+        <Link href="/absences" asChild>
+          <Button variant="secondary" fullWidth style={styles.absenceLink}>
+            Báo nghỉ xe
+          </Button>
+        </Link>
       </Screen>
     </View>
   );
@@ -61,6 +66,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.surface },
   content: { paddingBottom: spacing.layout + spacing.xl },
   service: { padding: spacing.xl },
+  absenceLink: { marginTop: spacing.lg },
   serviceCopy: { flex: 1, minWidth: 0 },
   icon: {
     alignSelf: 'flex-start',

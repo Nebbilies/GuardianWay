@@ -157,6 +157,26 @@ it("recovers a lost absence response after cancellation and requires an explicit
     );
     expect(await prisma.absenceRequest.count()).toBe(2);
     expect(await prisma.notification.count()).toBe(notificationCount + 1);
+    const stored = await request(app)
+        .get("/api/absence-requests")
+        .set("Cookie", parent)
+        .expect(200);
+    expect(stored.body.data).toEqual([
+        expect.objectContaining({
+            id: first.body.id,
+            relatedTrip: expect.objectContaining({
+                id: c.trip.id,
+                status: "CANCELLED",
+            }),
+        }),
+        expect.objectContaining({
+            id: next.body.id,
+            relatedTrip: expect.objectContaining({
+                id: replacement.body.id,
+                status: "PLANNED",
+            }),
+        }),
+    ]);
     expect(
         await prisma.tripPassenger.findMany({
             where: { tripId: c.trip.id },

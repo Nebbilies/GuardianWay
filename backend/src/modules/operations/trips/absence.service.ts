@@ -13,7 +13,10 @@ import { transaction, type Database } from "../../../config/database";
 import { pageResult } from "../../../http/contracts/pagination";
 import { dateText } from "../../../utils/school-time";
 import { publishAbsenceNotification } from "../../system/notifications";
-import { requireGuardianAccess } from "../../records/students";
+import {
+    listLinkedStudentsForParent,
+    requireGuardianAccess,
+} from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { attendanceRepository } from "./attendance.repository";
 import { projectAttendance } from "./attendance.policy";
@@ -26,6 +29,7 @@ import {
     absenceApproveBody,
     absenceBody,
     absenceDecisionBody,
+    absencePageQuery,
     absenceQueueQuery,
 } from "./absence.contracts";
 import { absenceRepository as repository } from "./absence.repository";
@@ -38,8 +42,10 @@ export {
     absenceDecisionBody,
     absenceDetailResponse,
     absenceDetailViewResponse,
+    absencePageQuery,
     absenceQueueQuery,
     absenceResponse,
+    parentAbsenceRowResponse,
 } from "./absence.contracts";
 
 type DetailRow = NonNullable<Awaited<ReturnType<typeof repository.detail>>>;
@@ -51,6 +57,25 @@ function stopName(snapshot: unknown) {
         typeof (snapshot as Record<string, unknown>).name === "string"
         ? ((snapshot as Record<string, unknown>).name as string)
         : null;
+}
+
+function presentRelatedTrip(
+    row: {
+        id: string;
+        status: string;
+        plannedStartAt: Date;
+        schoolIdRef: { timezone: string };
+    } | null,
+) {
+    if (!row) {
+        return null;
+    }
+    return {
+        id: row.id,
+        status: row.status,
+        plannedStartAt: row.plannedStartAt,
+        timezone: row.schoolIdRef.timezone,
+    };
 }
 
 function evaluateApprovalEligibility(input: {
@@ -121,6 +146,7 @@ function baseDetail(row: DetailRow) {
         appliedAt: row.appliedAt,
         processedAt: row.processedAt,
         resolutionNote: row.resolutionNote,
+        relatedTrip: presentRelatedTrip(row.tripIdRef),
     };
 }
 
@@ -239,6 +265,54 @@ function assertPendingForDecision(status: string) {
             "ABSENCE_ALREADY_DECIDED",
         );
     }
+}
+
+export async function parentAbsences(actor: Principal, query: unknown) {
+    const scoped = requireParent(actor);
+    const page = absencePageQuery.parse(query);
+    return transaction(async (db) => {
+        await requireTripReader(db, scoped);
+        const students = await listLinkedStudentsForParent(
+            scoped.schoolId,
+            scoped.accountId,
+            new Date(),
+            db,
+        );
+        if (!students.length) {
+            return pageResult([], 0, page);
+        }
+        const names = new Map(students.map(({ id, name }) => [id, name]));
+        const { rows, total } = await repository.forParent(
+            db,
+            scoped.schoolId,
+            scoped.accountId,
+            [...names.keys()],
+            page.page,
+            page.limit,
+        );
+        return pageResult(
+            rows.map((row) => {
+                const day = row.registrationDayIdRef;
+                const { studentId } = day.registrationIdRef;
+                return {
+                    id: row.id,
+                    tripId: row.tripId,
+                    studentId,
+                    studentName: names.get(studentId)!,
+                    serviceDate: dateText(day.serviceDate),
+                    direction: day.direction,
+                    status: row.status,
+                    submittedAt: row.submittedAt,
+                    appliedAt: row.appliedAt,
+                    processedAt: row.processedAt,
+                    resolutionNote: row.resolutionNote,
+                    relatedTrip: presentRelatedTrip(row.tripIdRef),
+                };
+            }),
+            total,
+            page,
+        );
+    }, "RepeatableRead");
 }
 
 export async function absenceQueue(actor: Principal, query: unknown) {

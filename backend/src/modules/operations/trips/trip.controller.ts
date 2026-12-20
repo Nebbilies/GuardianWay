@@ -12,10 +12,17 @@ import {
     submitAbsence,
     absenceQueue,
     readAbsence,
+    parentAbsences,
     approveLateAbsence,
     rejectLateAbsence,
     clarifyLateAbsence,
 } from "./absence.service";
+
+export async function listParentAbsences(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await parentAbsences(authenticatedActor(req), req.query),
+    );
+}
 
 export async function pendingAbsences(req: Request, res: Response) {
     res.set("Cache-Control", "no-store").json(
