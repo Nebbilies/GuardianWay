@@ -66,6 +66,11 @@ import {
 } from "@/modules/system/auth/contracts";
 import { getErrorMessage, i18n } from "@/lib/i18n";
 import {
+    resultApi,
+    pupilsPageSchema,
+    tripsPageSchema,
+} from "@/modules/operations/trip-results/contracts";
+import {
     registrationApi,
     registrationSchema,
 } from "@/modules/transport/registration-review/contracts";
@@ -91,6 +96,9 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 const schemas: Record<string, z.ZodType> = {
+    "trip-results.web.list": tripsPageSchema,
+    "trip-results.web.empty": tripsPageSchema,
+    "trip-results.web.detail": pupilsPageSchema,
     "auth.web.login": webLoginSchema,
     "auth.web.refresh": webLoginSchema,
     "auth.me": currentUserSchema,
@@ -136,6 +144,21 @@ function studentId(record: Case) {
 async function invoke(record: Case) {
     const input = record.request.body;
     switch (record.id) {
+        case "trip-results.web.list":
+        case "trip-results.web.empty": {
+            const query = new URL(record.request.path, "http://provider.test")
+                .searchParams;
+            return resultApi.list({
+                dateFrom: query.get("dateFrom")!,
+                dateTo: query.get("dateTo")!,
+            });
+        }
+        case "trip-results.web.detail": {
+            const url = new URL(record.request.path, "http://provider.test");
+            return resultApi.pupils(url.pathname.split("/")[3]!, {
+                studentId: url.searchParams.get("studentId")!,
+            });
+        }
         case "manifests.populated":
         case "manifests.empty":
         case "problem.manifests.forbidden":

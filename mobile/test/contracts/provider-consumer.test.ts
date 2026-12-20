@@ -10,6 +10,12 @@ import {
   type AbsenceInput,
 } from '../../src/transport/absences/contracts';
 import { createDriverTripApi } from '../../src/transport/trips/api';
+import { createTripResultsApi } from '../../src/transport/trip-results/api';
+import {
+  decodePupils,
+  decodeTrips,
+  rangeIsValid,
+} from '../../src/transport/trip-results/contracts';
 import {
   decodeDriverTripDetail,
   decodeDriverTripPage,
@@ -79,6 +85,40 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
       globalThis.fetch('http://provider.test' + path, init),
     );
     switch (record.id) {
+      case 'trip-results.parent.list':
+      case 'trip-results.parent.empty':
+      case 'trip-results.parent.detail':
+      case 'trip-results.parent.denied': {
+        const tripResults = createTripResultsApi((path, init) =>
+          globalThis.fetch('http://provider.test' + path, init),
+        );
+        const url = new URL(record.request.path, 'http://provider.test');
+        const studentId = url.searchParams.get('studentId')!;
+        const signal = new AbortController().signal;
+        if (
+          record.id === 'trip-results.parent.detail' ||
+          record.id === 'trip-results.parent.denied'
+        ) {
+          result = await tripResults
+            .pupil(url.pathname.split('/')[3]!, studentId, signal)
+            .catch((error) => error);
+          if (record.id === 'trip-results.parent.denied') {
+            expect(result).toMatchObject({ status: 404 });
+            expected = result;
+          } else expected = decodePupils(record.response.body);
+        } else {
+          result = await tripResults.list(
+            {
+              studentId,
+              dateFrom: url.searchParams.get('dateFrom')!,
+              dateTo: url.searchParams.get('dateTo')!,
+            },
+            signal,
+          );
+          expected = decodeTrips(record.response.body);
+        }
+        break;
+      }
       case 'absences.applied':
       case 'absences.pending':
         result = await absences.submit(record.request.body as AbsenceInput);
@@ -242,4 +282,11 @@ it('rejects incomplete sessions and invalid roles or token lifetimes', () => {
   expect(() =>
     decodeAuthSession({ ...body, user: { ...body.user, schoolId: null } }),
   ).toThrow();
+});
+
+it('validates inclusive trip-result calendar ranges independently of the device offset', () => {
+  expect(rangeIsValid('2028-02-29', '2028-02-29')).toBe(true);
+  expect(rangeIsValid('2026-09-01', '2026-10-01')).toBe(true);
+  expect(rangeIsValid('2026-09-01', '2026-10-02')).toBe(false);
+  expect(rangeIsValid('2026-02-29', '2026-03-01')).toBe(false);
 });

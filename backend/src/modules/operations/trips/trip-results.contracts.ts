@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
     listQuerySchema,
     pageResponseSchema,
+    pageResult,
+    type ListQuery,
 } from "../../../http/contracts/pagination";
 import { instant, localDate } from "../../../http/contracts/values";
 import { direction } from "../../../http/normalization";
@@ -32,6 +34,8 @@ const closeCheck = z.strictObject({
 const segment = z.strictObject({
     id,
     vehicleId: id,
+    vehicleCode: z.string().nullable(),
+    driverName: z.string().nullable(),
     driverId: id
         .nullable()
         .describe("Actual driver ID for coordinators. Null for parents."),
@@ -46,6 +50,7 @@ export const resultTrip = z.strictObject({
     status: z.enum(["PLANNED", "OPEN", "CANCELLED", "COMPLETED"]),
     plannedStartAt: instant,
     plannedVehicleId: id.nullable(),
+    plannedVehicleCode: z.string().nullable(),
     startedAt: instant.nullable(),
     completedAt: instant.nullable(),
     cancelledAt: instant.nullable(),
@@ -80,6 +85,7 @@ const revision = z.strictObject({
 const movement = z.strictObject({
     eventId: id.nullable(),
     original: observation.nullable(),
+    originalMethod: z.string().nullable(),
     recordedAt: instant.nullable(),
     outsideManifest: z.boolean().nullable(),
     passenger: plan.nullable(),
@@ -137,9 +143,27 @@ export const resultStudent = z.strictObject({
         })
         .nullable(),
 });
-export const tripResultsResponse = pageResponseSchema(resultTrip).strict();
-export const resultStudentsResponse =
-    pageResponseSchema(resultStudent).strict();
+export function resultPage<T>(
+    data: T[],
+    total: number,
+    query: Pick<ListQuery, "page" | "limit">,
+    schoolTimezone: string,
+) {
+    const page = pageResult(data, total, query);
+    return { ...page, metadata: { ...page.metadata, schoolTimezone } };
+}
+function resultPageSchema<T extends z.ZodType>(row: T) {
+    const page = pageResponseSchema(row);
+    return page
+        .extend({
+            metadata: page.shape.metadata.extend({
+                schoolTimezone: z.string(),
+            }),
+        })
+        .strict();
+}
+export const tripResultsResponse = resultPageSchema(resultTrip);
+export const resultStudentsResponse = resultPageSchema(resultStudent);
 export type TripResultsQuery = z.infer<typeof tripResultsQuery>;
 export type ResultStudentsQuery = z.infer<typeof resultStudentsQuery>;
 export type ResultStudent = z.infer<typeof resultStudent>;

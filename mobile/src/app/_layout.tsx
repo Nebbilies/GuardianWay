@@ -55,6 +55,7 @@ export default function RootLayout() {
   });
   const status = useAuthStore((state) => state.status);
   const isDriver = useAuthStore((state) => state.user?.role === 'DRIVER');
+  const isParent = useAuthStore((state) => state.user?.role === 'PARENT');
   const registrationsEnabled = useRegistrationAccess();
   const fixturePreview = usePathname() === '/fixtures' && __DEV__;
   const restoreSession = useAuthStore((state) => state.restoreSession);
@@ -111,6 +112,9 @@ export default function RootLayout() {
             </Stack.Protected>
             <Stack.Protected guard={status === 'signedIn' && isDriver}>
               <Stack.Screen name="(driver-flow)" />
+            </Stack.Protected>
+            <Stack.Protected guard={status === 'signedIn' && isParent}>
+              <Stack.Screen name="(trip-results-flow)" />
             </Stack.Protected>
             <Stack.Protected guard={registrationsEnabled}>
               <Stack.Screen name="(registration-flow)" />

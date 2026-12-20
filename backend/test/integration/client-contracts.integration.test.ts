@@ -16,6 +16,8 @@ import {
     absenceResponse,
     absenceDetailResponse,
     parentAbsenceRowResponse,
+    tripResultsResponse,
+    resultStudentsResponse,
 } from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
 import { loadApp, loginAs } from "./helpers/login";
@@ -753,6 +755,90 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         attendanceStatus: "ON_BOARD",
         replayed: false,
     });
+    const resultStudentId = recorded.body.event.studentId;
+    await prisma.guardianLink.updateMany({
+        where: { studentId: resultStudentId, effectiveTo: null },
+        data: { effectiveFrom: new Date("2000-01-01Z") },
+    });
+    const resultsPath = "/api/trip-results";
+    const detailPath =
+        resultsPath +
+        "/" +
+        driverTrip.body.id +
+        "/students?studentId=" +
+        resultStudentId;
+    const resultDate = "dateFrom=2026-09-04&dateTo=2026-09-04";
+    const emptyDate = "dateFrom=2026-01-01&dateTo=2026-01-01";
+    await capture(
+        "trip-results.web.list",
+        "get",
+        resultsPath + "?" + resultDate,
+        undefined,
+        tripResultsResponse,
+        200,
+    );
+    await capture(
+        "trip-results.web.detail",
+        "get",
+        detailPath,
+        undefined,
+        resultStudentsResponse,
+        200,
+    );
+    await capture(
+        "trip-results.web.empty",
+        "get",
+        resultsPath + "?" + emptyDate,
+        undefined,
+        tripResultsResponse,
+        200,
+    );
+    const parentResults = resultsPath + "?studentId=" + resultStudentId + "&";
+    const parentList = await parentCapture(
+        "trip-results.parent.list",
+        "get",
+        parentResults + resultDate,
+        undefined,
+        tripResultsResponse,
+    );
+    expect(parentList.body.data).toMatchObject([
+        { id: driverTrip.body.id, assignments: null },
+    ]);
+    const parentResult = await parentCapture(
+        "trip-results.parent.detail",
+        "get",
+        detailPath,
+        undefined,
+        resultStudentsResponse,
+    );
+    expect(parentResult.body.data).toMatchObject([
+        {
+            student: { id: resultStudentId },
+            evidence: {
+                assignments: [{ driverId: null, driverName: null }],
+                movements: [{ originalMethod: "MANUAL_ONLINE" }],
+            },
+        },
+    ]);
+    await parentCapture(
+        "trip-results.parent.empty",
+        "get",
+        parentResults + emptyDate,
+        undefined,
+        tripResultsResponse,
+    );
+    await parentCapture(
+        "trip-results.parent.denied",
+        "get",
+        resultsPath +
+            "/" +
+            randomUUID() +
+            "/students?studentId=" +
+            resultStudentId,
+        undefined,
+        problemSchema,
+        404,
+    );
     const replay = await capture(
         "driver-trips.attendance.replay",
         "post",

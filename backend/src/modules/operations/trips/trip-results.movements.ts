@@ -43,6 +43,8 @@ export function assignmentSegment(
         id: assignment.id,
         vehicleId: assignment.vehicleId,
         driverId: includeDriver ? assignment.driverId : null,
+        vehicleCode: assignment.vehicleIdRef.code,
+        driverName: includeDriver ? assignment.driverIdRef.fullName : null,
         effectiveFrom: assignment.effectiveFrom.toISOString(),
         effectiveTo: assignment.effectiveTo?.toISOString() ?? null,
     };
@@ -140,6 +142,7 @@ function studentMovement(
     const movement: Movement = {
         eventId: originalOwner ? event.id : null,
         original: originalOwner ? original.recorded : null,
+        originalMethod: originalOwner ? event.method : null,
         recordedAt: originalOwner ? event.createdAt.toISOString() : null,
         outsideManifest: originalOwner ? event.outsideManifest : null,
         passenger: originalOwner && passenger ? passengerPlan(passenger) : null,
