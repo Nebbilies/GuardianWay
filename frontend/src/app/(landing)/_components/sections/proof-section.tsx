@@ -138,7 +138,7 @@ export default function ProofSection({
                 >
                     <div>
                         <p className={"text-sm text-background/75"}>
-                            Điểm theo dõi gần nhất
+                            Tín hiệu vị trí tài xế báo gần nhất
                         </p>
                         <p className={"text-base font-semibold"}>
                             {isUnavailable
@@ -146,6 +146,10 @@ export default function ProofSection({
                                 : formatTimestamp(
                                       proof?.metrics.latestTrackingAt ?? null,
                                   )}
+                        </p>
+                        <p className={"mt-1 text-xs text-background/65"}>
+                            Tổng hợp từ các điểm định vị có độ chính xác do
+                            thiết bị tài xế gửi trong 24 giờ gần nhất
                         </p>
                     </div>
                     <div className={"relative h-16 w-28"}>

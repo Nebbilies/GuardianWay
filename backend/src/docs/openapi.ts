@@ -309,6 +309,9 @@ export function buildOpenApi() {
         "/landing-proof",
         "Read landing page statistics",
         landingProofSchema,
+        {
+            note: "trackingLogsLast24Hours and latestTrackingAt aggregate driver-reported ACCEPTED GPS observations with reported fix accuracy (accuracyMetres present) from active schools within the last 24 hours; they reflect submitted driver reports rather than hardware-attested telemetry.",
+        },
     );
     const schools = group("Schools", "/api/schools", platform);
     schools("get", "", "List schools", pageResponseSchema(schoolViewSchema), {
@@ -592,7 +595,7 @@ export function buildOpenApi() {
         {
             body: gpsPositionBody,
             statuses: [200, 201],
-            note: "Online single-sample ingestion only (no offline backfill). Requires the assigned driver's active TrackingSession ID and sourceDeviceKey from trip start/detail, a phone-generated UUID measurementId, finite coordinates, optional non-negative accuracyMetres, and ISO measuredAt with at most millisecond precision. Returns 201 on first persistence and 200 (replayed=true) on exact retry with the same measurementId and payload. Reusing measurementId with a different payload (including a different measuredAt) returns 409 GPS_MEASUREMENT_CONFLICT. Non-OPEN trips return 409 TRIP_NOT_OPEN; closed, expired, or mismatched tracking sources return 409 GPS_TRACKING_SOURCE_INVALID; timestamps outside the active session window or future skew return 409 GPS_TIME_INVALID. Does not increment trip dataVersion.",
+            note: "Online single-sample ingestion only (no offline backfill). Requires the assigned driver's active TrackingSession ID and sourceDeviceKey from trip start/detail, a globally unique phone-generated UUID measurementId, finite coordinates, optional non-negative accuracyMetres, and ISO measuredAt with at most millisecond precision. Returns 201 on first persistence and 200 (replayed=true) on exact retry with the same measurementId and payload within the authorized trip. Reusing measurementId with a different payload (including a different measuredAt) or across trips/schools returns 409 GPS_MEASUREMENT_CONFLICT without exposing foreign receipts. Non-OPEN trips return 409 TRIP_NOT_OPEN; closed, expired, or mismatched tracking sources return 409 GPS_TRACKING_SOURCE_INVALID; timestamps outside the active session window or future skew return 409 GPS_TIME_INVALID. Does not increment trip dataVersion.",
         },
     );
     tripReads(

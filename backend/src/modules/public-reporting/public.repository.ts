@@ -47,6 +47,7 @@ export const publicRepository = {
             prisma.gpsPosition.aggregate({
                 where: {
                     qualityStatus: "ACCEPTED",
+                    accuracyMetres: { not: null },
                     measuredAt: {
                         gte: new Date(now.getTime() - 86400000),
                         lte: now,
