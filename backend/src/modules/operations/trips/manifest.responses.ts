@@ -30,6 +30,7 @@ export const manifestSchema = z.object({
             tripStopId: z.uuid(),
             versionNo: z.number().int().positive(),
             disposition: z.string().min(1),
+            lateAbsenceApproved: z.boolean(),
             sequenceNo: z.number().int().positive(),
             plannedAt: instant,
             attendanceStatus,

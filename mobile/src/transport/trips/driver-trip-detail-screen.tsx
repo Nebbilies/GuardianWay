@@ -14,6 +14,10 @@ import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, radius, spacing } from '@/constants/theme';
 
 import { DriverTripApiError } from './api';
+import {
+  canSubmitAttendanceDraft,
+  isLateAbsenceDraft,
+} from './attendance-action';
 import { AttendanceForm } from './attendance-form';
 import { AttendanceItinerary } from './attendance-itinerary';
 import { attendanceError, type AttendancePassenger } from './attendance-row';
@@ -260,6 +264,21 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   const rosterBehind = currentVersion < newestReceiptVersion;
   const attendanceBusy = loadingTrip || (!manifestError && rosterBehind);
   const draftEntry = draft && attendance[draft.passenger.studentId];
+  const draftCurrentPassenger = draft
+    ? manifest?.passengers.find(
+        (student) => student.studentId === draft.passenger.studentId,
+      )
+    : undefined;
+  const draftCanSubmit = !!(
+    draft &&
+    mayRecord &&
+    !attendanceBusy &&
+    draftEntry?.kind !== 'sending' &&
+    canSubmitAttendanceDraft(draft, manifest, activeAssignment?.id)
+  );
+  const draftLateAbsence = !!(
+    draft && isLateAbsenceDraft(draft, draftCurrentPassenger)
+  );
   const hasUnconfirmed = Object.values(attendance).some(
     (entry) => entry?.kind === 'unconfirmed',
   );
@@ -325,15 +344,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   }
 
   function confirmAttendance(reason: string, tripStopId?: string) {
-    if (
-      !draft ||
-      !mayRecord ||
-      attendanceBusy ||
-      draftEntry?.kind === 'sending' ||
-      draft.assignmentId !== activeAssignment?.id ||
-      !manifest?.passengers.some((student) => student.id === draft.passenger.id)
-    )
-      return;
+    if (!draft || !draftCanSubmit) return;
     void runAttendance(
       {
         studentId: draft.passenger.studentId,
@@ -657,13 +668,14 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
           key={draft.passenger.id + draft.eventKind}
           studentName={draft.passenger.studentName}
           eventKind={draft.eventKind}
+          lateAbsence={draftLateAbsence}
           occurredAt={draft.occurredAt}
           vehicle={draft.vehicle}
           timezone={timezone}
           stops={trip.stops}
           busy={draftEntry?.kind === 'sending'}
           error={attendanceFormError}
-          canConfirm={mayRecord && !attendanceBusy}
+          canConfirm={draftCanSubmit}
           onClose={closeAttendance}
           onConfirm={confirmAttendance}
         />

@@ -2,7 +2,17 @@ import { AppText } from '@/components/app-text';
 import { Stack } from '@/components/stack';
 import { StatusBadge } from '@/components/ui';
 import { directionLabels, formatCivilDate } from '../registrations/draft';
-import type { AbsenceDetail, AbsenceReceipt } from './contracts';
+import type { AbsenceDetail, AbsenceReceipt, AbsenceStatus } from './contracts';
+
+const statusMeta: Record<
+  AbsenceStatus,
+  { status: 'success' | 'warning' | 'info' | 'danger'; label: string }
+> = {
+  APPLIED: { status: 'success', label: 'Đã áp dụng' },
+  PENDING_COORDINATOR: { status: 'warning', label: 'Chờ điều phối xử lý' },
+  NEEDS_CLARIFICATION: { status: 'info', label: 'Cần làm rõ thêm' },
+  REJECTED: { status: 'danger', label: 'Đã từ chối' },
+};
 
 function formatInstant(value: string, timezone?: string, showDate = false) {
   const options: Intl.DateTimeFormatOptions = {
@@ -32,7 +42,7 @@ export function AbsenceOutcome({
   studentName: string;
   heading?: boolean;
 }) {
-  const applied = result.status === 'APPLIED';
+  const badge = statusMeta[result.status];
   const trip = detail?.relatedTrip;
   return (
     <Stack gap="sm">
@@ -46,15 +56,22 @@ export function AbsenceOutcome({
         {directionLabels[result.direction]},{' '}
         {formatCivilDate(result.serviceDate)}
       </AppText>
-      <StatusBadge
-        status={applied ? 'success' : 'warning'}
-        label={applied ? 'Đã áp dụng' : 'Chờ điều phối xử lý'}
-      />
+      <StatusBadge status={badge.status} label={badge.label} />
       {detail && (
         <AppText variant="label" tone="muted">
           Đã gửi lúc {formatInstant(detail.submittedAt, trip?.timezone, true)}
         </AppText>
       )}
+      {detail?.processedAt && (
+        <AppText variant="label" tone="muted">
+          Cập nhật lúc {formatInstant(detail.processedAt, trip?.timezone, true)}
+        </AppText>
+      )}
+      {detail?.resolutionNote ? (
+        <AppText variant="compact" tone="muted">
+          Phản hồi nhà trường: {detail.resolutionNote}
+        </AppText>
+      ) : null}
       {trip?.status === 'CANCELLED' ? (
         <AppText variant="compact" tone="warning">
           Chuyến liên quan đã hủy. Liên hệ nhà trường nếu cần báo nghỉ cho

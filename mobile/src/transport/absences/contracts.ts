@@ -7,7 +7,8 @@ export type AbsenceDraft = {
   direction: Direction | '';
 };
 export type AbsenceInput = AbsenceDraft & { direction: Direction };
-export type AbsenceStatus = 'APPLIED' | 'PENDING_COORDINATOR';
+export type AbsenceStatus =
+  'APPLIED' | 'PENDING_COORDINATOR' | 'NEEDS_CLARIFICATION' | 'REJECTED';
 export type AbsenceReceipt = AbsenceInput & {
   id: string;
   tripId: string | null;
@@ -22,6 +23,8 @@ export type RelatedTrip = {
 };
 export type AbsenceDetail = AbsenceReceipt & {
   submittedAt: string;
+  processedAt?: string | null;
+  resolutionNote?: string | null;
   relatedTrip: RelatedTrip | null;
 };
 export type AbsenceHistoryRow = AbsenceDetail & { studentName: string };
@@ -39,6 +42,14 @@ export function absenceInput(draft: AbsenceDraft): AbsenceInput | null {
 
 function isDirection(value: unknown): value is Direction {
   return value === 'PICKUP' || value === 'DROPOFF';
+}
+function isAbsenceStatus(value: unknown): value is AbsenceStatus {
+  return (
+    value === 'APPLIED' ||
+    value === 'PENDING_COORDINATOR' ||
+    value === 'NEEDS_CLARIFICATION' ||
+    value === 'REJECTED'
+  );
 }
 function invalid(): never {
   throw new Error('Phản hồi báo nghỉ không hợp lệ');
@@ -68,7 +79,7 @@ export function decodeAbsenceReceipt(value: unknown): AbsenceReceipt {
   if (
     !isDirection(direction) ||
     !parseCivilDate(serviceDate) ||
-    (status !== 'APPLIED' && status !== 'PENDING_COORDINATOR')
+    !isAbsenceStatus(status)
   )
     return invalid();
   return {
@@ -106,7 +117,25 @@ export function decodeAbsenceDetail(value: unknown): AbsenceDetail {
   const receipt = decodeAbsenceReceipt(row);
   const relatedTrip = decodeRelatedTrip(row.relatedTrip);
   if (relatedTrip && relatedTrip.id !== receipt.tripId) return invalid();
-  return { ...receipt, submittedAt: instant(row.submittedAt), relatedTrip };
+  const processedAt =
+    row.processedAt === undefined
+      ? undefined
+      : row.processedAt === null
+        ? null
+        : instant(row.processedAt);
+  const resolutionNote =
+    row.resolutionNote === undefined
+      ? undefined
+      : row.resolutionNote === null
+        ? null
+        : string(row.resolutionNote);
+  return {
+    ...receipt,
+    submittedAt: instant(row.submittedAt),
+    ...(processedAt === undefined ? {} : { processedAt }),
+    ...(resolutionNote === undefined ? {} : { resolutionNote }),
+    relatedTrip,
+  };
 }
 
 export function decodeAbsencePage(value: unknown): AbsencePage {

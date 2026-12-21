@@ -81,41 +81,73 @@ export function unprotectToken(value: string) {
     );
 }
 
+const absenceNotificationCopy = {
+    APPLIED: {
+        title: "Absence applied",
+        body: "The trip passenger list has been updated.",
+        eventKind: "ABSENCE_APPLIED",
+    },
+    LATE_APPLIED: {
+        title: "Late absence approved",
+        body: "The school approved the late absence request and updated the trip passenger list.",
+        eventKind: "ABSENCE_APPLIED",
+    },
+    PENDING_COORDINATOR: {
+        title: "Absence awaiting coordinator review",
+        body: "A late absence request needs school review. The passenger record is unchanged.",
+        eventKind: "ABSENCE_PENDING_COORDINATOR",
+    },
+    NEEDS_CLARIFICATION: {
+        title: "Absence request needs clarification",
+        body: "The school requested more information before deciding this late absence request. The passenger record is unchanged.",
+        eventKind: "ABSENCE_NEEDS_CLARIFICATION",
+    },
+    REJECTED: {
+        title: "Late absence declined",
+        body: "The school reviewed the late absence request and kept the current trip record unchanged.",
+        eventKind: "ABSENCE_REJECTED",
+    },
+} as const;
+
 export async function publishAbsenceNotification(
     db: Database,
     event: {
         schoolId: string;
         requestId: string;
-        tripId: string;
+        tripId: string | null;
         studentId: string;
         actorId: string;
         at: Date;
-        status: "APPLIED" | "PENDING_COORDINATOR";
+        status:
+            | "APPLIED"
+            | "PENDING_COORDINATOR"
+            | "NEEDS_CLARIFICATION"
+            | "REJECTED";
+        lateDecision?: boolean;
         accountIds: string[];
     },
 ) {
+    const copy =
+        event.status === "APPLIED" && event.lateDecision
+            ? absenceNotificationCopy.LATE_APPLIED
+            : absenceNotificationCopy[event.status];
+    const occurrenceKey =
+        event.status === "NEEDS_CLARIFICATION"
+            ? `absence:${event.requestId}:${event.status}:${event.at.toISOString()}`
+            : `absence:${event.requestId}:${event.status}`;
     return repository.publish(
         db,
         {
             schoolId: event.schoolId,
-            title:
-                event.status === "APPLIED"
-                    ? "Absence applied"
-                    : "Absence awaiting coordinator review",
-            body:
-                event.status === "APPLIED"
-                    ? "The trip passenger list has been updated."
-                    : "A late absence request needs school review. The passenger record is unchanged.",
+            title: copy.title,
+            body: copy.body,
             navigationKind: "ABSENCE_REQUEST",
-            eventKind:
-                event.status === "APPLIED"
-                    ? "ABSENCE_APPLIED"
-                    : "ABSENCE_PENDING_COORDINATOR",
+            eventKind: copy.eventKind,
             occurredAt: event.at,
             actorId: event.actorId,
             contextTripId: event.tripId,
             contextStudentId: event.studentId,
-            occurrenceKey: `absence:${event.requestId}:${event.status}`,
+            occurrenceKey,
             actionSnapshot: {
                 requestId: event.requestId,
                 tripId: event.tripId,

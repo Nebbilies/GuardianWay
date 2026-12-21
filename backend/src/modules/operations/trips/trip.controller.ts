@@ -13,6 +13,9 @@ import {
     absenceQueue,
     readAbsence,
     parentAbsences,
+    approveLateAbsence,
+    rejectLateAbsence,
+    clarifyLateAbsence,
 } from "./absence.service";
 
 export async function listParentAbsences(req: Request, res: Response) {
@@ -39,6 +42,39 @@ export async function absence(req: Request, res: Response) {
     res.status(201).json(
         await submitAbsence(
             authenticatedActor(req),
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function approveAbsence(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await approveLateAbsence(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function rejectAbsence(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await rejectLateAbsence(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function clarifyAbsence(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await clarifyLateAbsence(
+            authenticatedActor(req),
+            idParams.parse(req.params).id,
             req.body,
             requestMetadata(req),
         ),

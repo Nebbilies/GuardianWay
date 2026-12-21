@@ -161,21 +161,50 @@ async function record(
     const stop = input.tripStopId
         ? trip.stops.find((row) => row.id === input.tripStopId)
         : undefined;
+    const { occurredAt } = input;
+    // Preserve driver movements (BOARD and ALIGHT) when a post-start late absence
+    // approval superseded an EXPECTED passenger row, whether the driver is still
+    // operating from the superseded EXPECTED row (before or at/after cutoff) or has
+    // refreshed to the post-start ABSENT_APPROVED successor (at/after cutoff).
+    // Pre-trip absences (effectiveFrom <= trip.startedAt) still block manual BOARD.
+    const lateSuccessor =
+        passenger.effectiveTo !== null &&
+        passenger.effectiveTo > trip.startedAt &&
+        passenger.disposition === "EXPECTED" &&
+        !passenger.absenceRequestId
+            ? await repository.lateAbsenceSuccessor(
+                  db,
+                  schoolId,
+                  trip.id,
+                  passenger.studentId,
+                  passenger.id,
+                  passenger.effectiveTo,
+              )
+            : null;
+    const supersededByLateAbsence =
+        lateSuccessor !== null &&
+        (lateSuccessor.effectiveTo === null ||
+            occurredAt < lateSuccessor.effectiveTo);
+    const lateApprovedAbsence =
+        !passenger.effectiveTo &&
+        passenger.disposition === "ABSENT_APPROVED" &&
+        passenger.absenceRequestId !== null &&
+        passenger.effectiveFrom > trip.startedAt;
     if (
-        passenger.effectiveTo ||
+        (!supersededByLateAbsence && passenger.effectiveTo) ||
         passenger.effectiveFrom > at ||
         !trip.stops.some(
             (row) => row.id === passenger.tripStopId && row.effectiveFrom <= at,
         ) ||
         (input.tripStopId && !stop) ||
         (input.eventKind === "BOARD" &&
+            !lateApprovedAbsence &&
             (passenger.disposition !== "EXPECTED" ||
                 passenger.absenceRequestId))
     ) {
         invalidContext();
     }
 
-    const { occurredAt } = input;
     if (
         occurredAt > at ||
         occurredAt < trip.startedAt ||

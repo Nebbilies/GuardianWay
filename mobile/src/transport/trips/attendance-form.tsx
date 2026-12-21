@@ -15,7 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText } from '@/components/app-text';
 import { BottomActionBar } from '@/components/bottom-action-bar';
 import { Stack } from '@/components/stack';
-import { Button, TextField } from '@/components/ui';
+import { Alert, Button, TextField } from '@/components/ui';
 import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, radius, spacing, theme } from '@/constants/theme';
 
@@ -25,6 +25,7 @@ import { displayHour } from './trip-schedule';
 type AttendanceFormProps = {
   studentName: string;
   eventKind: AttendanceKind;
+  lateAbsence?: boolean;
   occurredAt: string;
   vehicle: string;
   timezone: string;
@@ -39,6 +40,7 @@ type AttendanceFormProps = {
 export function AttendanceForm({
   studentName,
   eventKind,
+  lateAbsence = false,
   occurredAt,
   vehicle,
   timezone,
@@ -56,7 +58,12 @@ export function AttendanceForm({
   const heading = useRef<Text>(null);
   const stopToggle = useRef<View>(null);
   const selectedStop = stops.find((stop) => stop.id === stopId);
-  const action = eventKind === 'BOARD' ? 'Lên xe' : 'Xuống xe';
+  const action =
+    eventKind === 'BOARD'
+      ? lateAbsence
+        ? 'Ghi nhận lên xe thực tế'
+        : 'Lên xe'
+      : 'Xuống xe';
 
   function chooseStop(id?: string) {
     setStopId(id);
@@ -139,6 +146,12 @@ export function AttendanceForm({
                   </AppText>
                 </Stack>
               </Stack>
+              {lateAbsence && eventKind === 'BOARD' && (
+                <Alert severity="warning" title="Học sinh đã duyệt nghỉ muộn">
+                  Không khôi phục lịch đón dự kiến. Chỉ ghi nhận nếu học sinh
+                  thực tế đã lên xe để đưa vào đối soát chuyến.
+                </Alert>
+              )}
               <TextField
                 label="Lý do"
                 multiline

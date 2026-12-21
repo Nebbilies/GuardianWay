@@ -10,6 +10,8 @@ New submissions are disabled by default. Apply the additive `20261216000000_push
 
 Disabling submissions stops new writes but does not undo applied decisions. After the first applied absence, the rollback floor for trip-start/dispatch traffic is the compatible BL-010 implementation in this PR (or a later compatible revision). Retain or route affected trips to compatible handlers during any partial rollback. Do not route those trips to the merge-base backend, remove its compatibility code, or erase passenger decisions to make an old binary accept the data. Use the explicit dispatch recovery path for assignment corrections. This is a deployment constraint: a new handler cannot change the behavior of an old instance still serving traffic.
 
+For BL-011 coordinator decisions (`POST /api/absence-requests/:id/{approve,reject,clarify}`), apply the additive `20261220000000_absence_request_trip_uniqueness` migration first so the database enforces at most one `AbsenceRequest` per `(school_id, trip_id, registration_day_id)` across mixed versions and retries. Deploy the BL-011 backend (including the BL-011 Manual Attendance handler) and updated mobile clients (supporting `NEEDS_CLARIFICATION` and `REJECTED`) to **every** instance serving absence and trip/attendance traffic with `ABSENCE_DECISIONS_ENABLED=false` before enabling `ABSENCE_DECISIONS_ENABLED=true`. While disabled, coordinator decision writes return 503 while queue/detail reads, Manual Attendance, and parent submissions remain available. Disabling `ABSENCE_DECISIONS_ENABLED` stops new decisions but leaves already-applied `ABSENT_APPROVED` successors in place. Once any late `APPLIED` approval is written on an open trip, the rollback floor for Manual Attendance (`POST /api/bus-trips/:id/attendance/manual`) on affected open trips is the BL-011 backend revision (older attendance handlers reject driver `BOARD`/`ALIGHT` writes against the closed `EXPECTED` predecessor and the post-start `ABSENT_APPROVED` successor). Once any `NEEDS_CLARIFICATION` or `REJECTED` decision is written, the rollback floor for absence submission, history, and coordinator-queue traffic is likewise the BL-011 backend revision. Do not route affected trips or absence traffic to pre-BL-011 instances during a partial rollback.
+
 When a trip is `OPEN` and has started, submission saves `PENDING_COORDINATOR` with no application timestamp. The school reads its oldest pending requests through `GET /api/absence-requests/pending`; parents and the school can recover an outcome using `GET /api/absence-requests/:id`. Passenger versions, boarding events, route, trip version and other students remain unchanged. Repeated and concurrent submissions return the existing request. Cancelled/completed trips reject new requests. Coordinator decisions and their resulting operational actions belong to UC-DKX-004 / BL-011; this handoff does not decide them automatically.
 
 Both immediate application and late handoff save a typed notification and its recipients in the same transaction as the request and audit. Recipients are active school coordinators, the assigned driver (actual assignment once started), and parents with an effective link granting request or tracking permission. No recipient means no notification can be read by that account. `GET /api/notifications` lists the caller's inbox, rechecking current student/trip permission. `POST /api/notifications/:id/read` marks only that caller's inbox item read; it never resolves an absence. Private request reasons and child details are omitted from lock-screen pushes.
@@ -29,3 +31,19 @@ The API process starts a worker when encryption is configured. Notification reci
 ### Validation
 
 The dedicated absence integration suites check the boarded-child handoff, dispatch recovery, queue and inbox scope, endpoint ownership, deadlines, provider failures/receipts using an injected transport, rollback and concurrent submission/start. `npm run test:smoke:bl010` and `npm run test:e2e:bl010` cover the live API handoff and recorded Swagger/browser flow. Both commands require `LOCALAPPDATA` to be set; see the [BL-091 Windows prerequisites and setup instructions](bl091-assignment-conflicts.md). The smoke command requires no Chromium or FFmpeg installation. Only the recorded browser flow needs the cached Chromium and FFmpeg installations described there. Physical device push delivery requires a provisioned Expo client and credentials; automated tests exercise the provider boundary without contacting real devices.
+
+### Coordinator verification for late absences
+
+Read the coordinator detail first. A blocked request includes its blocking reason. When approval is available, send the current trip data version and processed timestamp, and explicitly record the coordination checks:
+
+    {
+      "expectedTripDataVersion": 2,
+      "expectedProcessedAt": null,
+      "resolutionNote": "Confirmed with the driver before the pickup stop",
+      "verification": {
+        "notBoarded": true,
+        "serviceMilestone": "BEFORE_PICKUP_STOP"
+      }
+    }
+
+Use the returned processed timestamp after clarification and use BEFORE_SCHOOL_DEPARTURE for dropoff. The server checks for an existing departure timestamp or valid attendance beyond the milestone. Absence of recorded movement does not establish that the vehicle is still before the milestone. Use clarify when the coordinator is still verifying. If evidence already shows passage, approval is blocked and the coordinator can record a rejection without changing attendance or the roster.

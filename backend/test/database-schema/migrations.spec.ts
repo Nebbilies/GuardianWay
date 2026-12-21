@@ -159,6 +159,7 @@ describe("independent migration history", () => {
                 "20261216000000_push_token_ownership",
                 "20261217000000_push_installation_version",
                 "20261218000000_push_installation_secret",
+                "20261220000000_absence_request_trip_uniqueness",
             ]) {
                 await other.query(
                     readFileSync(

@@ -82,9 +82,13 @@ import {
     tripBody,
     absenceBody,
     absenceResponse,
-    absenceDetailResponse,
+    absenceDetailViewResponse,
+    absenceCoordinatorDetailResponse,
+    absenceDecisionBody,
+    absenceClarifyBody,
+    absenceApproveBody,
     absencePageQuery,
-    absenceQueueRowResponse,
+    absenceQueueQuery,
     parentAbsenceRowResponse,
     tripPatch,
     cancelBody,
@@ -636,15 +640,54 @@ export function buildOpenApi() {
         "get",
         "/pending",
         "List late absences awaiting coordinator review",
-        pageResponseSchema(absenceQueueRowResponse),
-        { query: absencePageQuery },
+        pageResponseSchema(absenceCoordinatorDetailResponse),
+        {
+            query: absenceQueueQuery,
+            note: "Returns open PENDING_COORDINATOR and NEEDS_CLARIFICATION requests enriched with live trip, passenger, attendance and cross-trip boarding evidence. Never gated by ABSENCE_SUBMISSIONS_ENABLED.",
+        },
     );
     group("Absence requests", "/api/absence-requests", [
         "SCHOOL_ADMIN",
         "PARENT",
-    ])("get", "/{id}", "Read absence request outcome", absenceDetailResponse, {
-        note: "Parents must retain an active link to the student. Reading a request does not process it.",
-    });
+    ])(
+        "get",
+        "/{id}",
+        "Read absence request outcome",
+        absenceDetailViewResponse,
+        {
+            note: "Parents must retain an active link to the student and receive only their child's request fields. School coordinators also receive processedBy and live decision context. Reading a request never processes it.",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/approve",
+        "Approve and apply a late absence request",
+        absenceCoordinatorDetailResponse,
+        {
+            body: absenceApproveBody,
+            note: "Requires ABSENCE_DECISIONS_ENABLED=true (503 when disabled). Submit the current expectedTripDataVersion and expectedProcessedAt (null for the first decision), with explicit verification that the student has not boarded and the vehicle has not passed the service cutoff. Use the coordinator context's requiredServiceMilestone: BEFORE_PICKUP_STOP for pickup or BEFORE_SCHOOL_DEPARTURE for dropoff. canApprove means no recorded evidence blocks approval; coordinator verification is still required. If verification is incomplete, use clarify. Wrong-direction verification returns 409 ABSENCE_VERIFICATION_MISMATCH. Recorded passage returns 409 ABSENCE_SERVICE_MILESTONE_PASSED. Stale versions return 409 TRIP_VERSION_CONFLICT or ABSENCE_VERSION_CONFLICT; finalized requests return ABSENCE_ALREADY_DECIDED. The operation preserves recorded attendance and atomically versions the passenger, records verification in audit, and notifies authorized recipients. Driver Manual Attendance can still record actual observations after an approval.",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/reject",
+        "Decline a late absence request",
+        absenceCoordinatorDetailResponse,
+        {
+            body: absenceDecisionBody,
+            note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for PENDING_COORDINATOR or the current processedAt timestamp for NEEDS_CLARIFICATION). Returns 409 ABSENCE_VERSION_CONFLICT while open if another coordinator updated the request, or 409 ABSENCE_ALREADY_DECIDED once finalized. Records REJECTED with coordinator identity, timestamp, and rationale without mutating TripPassenger, AttendanceEvent, or TripReconciliation. Allowed on OPEN, COMPLETED, and CANCELLED trips (including when the student already boarded).",
+        },
+    );
+    group("Absence requests", "/api/absence-requests", ["SCHOOL_ADMIN"])(
+        "post",
+        "/{id}/clarify",
+        "Hold a late absence request for clarification",
+        absenceCoordinatorDetailResponse,
+        {
+            body: absenceClarifyBody,
+            note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for initial clarification or the current processedAt timestamp to replace an existing clarification). While the request remains open for coordinator processing, a stale expectedProcessedAt returns 409 ABSENCE_VERSION_CONFLICT without overwriting a newer clarification or duplicating notifications. Once a coordinator has approved or rejected the request, clarify returns 409 ABSENCE_ALREADY_DECIDED without overwriting the terminal decision. In either 409 case, reload GET /api/absence-requests/{id} to inspect the saved outcome.",
+        },
+    );
     const notifications = group("Notifications", "/api/notifications", [
         "SCHOOL_ADMIN",
         "DRIVER",
@@ -768,7 +811,7 @@ export function buildOpenApi() {
         "Read saved trip passenger manifest",
         manifestSchema,
         {
-            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership. Each passenger has chronological attendance and an attendanceStatus derived from recorded movements. REVIEW_REQUIRED indicates unresolved evidence. Roster disposition is independent of attendance.",
+            note: "Saved snapshot, including prepared empty manifests. Drivers must be assigned to this trip. Reading never regenerates membership. Each passenger has chronological attendance and an attendanceStatus derived from recorded movements. REVIEW_REQUIRED indicates unresolved evidence. Roster disposition is independent of attendance. lateAbsenceApproved is true only for an ABSENT_APPROVED passenger version created after trip.startedAt, letting Driver Mobile offer an explicit actual-boarding action without restoring planned pickup or allowing boarding on pre-trip absences.",
         },
     );
     group("Trips", "/api/bus-trips", ["SCHOOL_ADMIN"])(

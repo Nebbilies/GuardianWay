@@ -62,3 +62,55 @@ it('decodes server time and cancelled related service without changing the saved
     { data: [row], nextPage: 2 },
   );
 });
+
+it('decodes coordinator clarification and rejection outcomes across submit recovery, detail and history', async () => {
+  const clarified = {
+    ...receipt,
+    status: 'NEEDS_CLARIFICATION' as const,
+    appliedAt: null,
+  };
+  const rejectedDetail = {
+    ...receipt,
+    status: 'REJECTED' as const,
+    appliedAt: null,
+    submittedAt: instant,
+    processedAt: instant,
+    resolutionNote: 'Học sinh đã lên xe theo xác nhận của tài xế',
+    relatedTrip: { id, status: 'OPEN' as const, plannedStartAt: instant },
+  };
+  const historyPage = {
+    data: [
+      { ...rejectedDetail, studentName: 'Học sinh A' },
+      {
+        ...clarified,
+        submittedAt: instant,
+        processedAt: instant,
+        resolutionNote: 'Vui lòng gọi lại văn phòng',
+        studentName: 'Học sinh B',
+        relatedTrip: { id, status: 'OPEN' as const, plannedStartAt: instant },
+      },
+    ],
+    metadata: { nextPage: null },
+  };
+
+  const api = createAbsenceApi(async (path, init) => {
+    if (init?.method === 'POST')
+      return Response.json(clarified, { status: 201 });
+    if (path.startsWith('/api/absence-requests?'))
+      return Response.json(historyPage, { status: 200 });
+    return Response.json(rejectedDetail, { status: 200 });
+  });
+
+  expect(await api.submit(input)).toEqual(clarified);
+  expect(await api.get(id)).toEqual(rejectedDetail);
+  expect(await api.list(1)).toEqual({
+    data: historyPage.data,
+    nextPage: null,
+  });
+  expect(() =>
+    decodeAbsencePage({
+      data: [{ ...rejectedDetail, status: 'UNKNOWN', studentName: 'X' }],
+      metadata: { nextPage: null },
+    }),
+  ).toThrow();
+});
