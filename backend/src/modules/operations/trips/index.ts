@@ -40,3 +40,5 @@ export {
     driverTripDetailSchema,
     tripStartResponseSchema,
 } from "./driver-trip.responses";
+export { gpsPositionBody, gpsQualityStatus } from "./gps.contracts";
+export { gpsPositionSchema, gpsPositionReceiptSchema } from "./gps.responses";
