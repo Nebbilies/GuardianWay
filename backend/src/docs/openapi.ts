@@ -622,6 +622,7 @@ export function buildOpenApi() {
     });
     trips("post", "/{id}/cancel", "Cancel trip", tripDetailSchema, {
         body: cancelBody,
+        note: "For a trip carrying students moved by BL-012, cancellation restores each student to an eligible prepared trip in the same transaction. Returns 409 STOP_CHANGE_RECOVERY_UNAVAILABLE if any student cannot be restored within capacity.",
     });
     const registrations = group(
         "Service registrations",

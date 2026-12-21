@@ -1,6 +1,18 @@
 import { z } from "zod";
 import { instant, localDate } from "../../../http/contracts/values";
 
+const stopChangeId = z.uuid().toLowerCase();
+const dbText = z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .refine(
+        (value) => !value.includes("\u0000") && !/[\uD800-\uDFFF]/u.test(value),
+        "Invalid characters in stop-change text",
+    );
+export const stopChangeIdParams = z.object({ id: stopChangeId });
+
 export const stopChangeStatus = z.enum(["PENDING", "APPROVED", "REJECTED"]);
 export type StopChangeStatus = z.infer<typeof stopChangeStatus>;
 
@@ -8,11 +20,11 @@ export const stopChangeDirection = z.enum(["PICKUP", "DROPOFF"]);
 
 export const stopChangeBody = z
     .object({
-        studentId: z.uuid(),
+        studentId: stopChangeId,
         serviceDate: localDate,
         direction: stopChangeDirection,
-        requestedStopId: z.uuid(),
-        reason: z.string().trim().min(1).max(1000).optional(),
+        requestedStopId: stopChangeId,
+        reason: dbText.optional(),
     })
     .strict();
 export type StopChangeBody = z.infer<typeof stopChangeBody>;
@@ -24,8 +36,8 @@ export const stopChangeListQuery = z
         status: stopChangeStatus.optional(),
         serviceDate: localDate.optional(),
         direction: stopChangeDirection.optional(),
-        studentId: z.uuid().optional(),
-        tripId: z.uuid().optional(),
+        studentId: stopChangeId.optional(),
+        tripId: stopChangeId.optional(),
     })
     .strict();
 export type StopChangeListQuery = z.infer<typeof stopChangeListQuery>;
@@ -39,9 +51,9 @@ export const newTripStopInput = z
 
 export const stopChangeApproveBody = z
     .object({
-        reviewNote: z.string().trim().min(1).max(1000),
+        reviewNote: dbText,
         expectedTripDataVersion: z.number().int().positive().optional(),
-        targetTripId: z.uuid().optional(),
+        targetTripId: stopChangeId.optional(),
         newTripStop: newTripStopInput.optional(),
     })
     .strict()
@@ -53,31 +65,31 @@ export type StopChangeApproveBody = z.infer<typeof stopChangeApproveBody>;
 
 export const stopChangeRejectBody = z
     .object({
-        reviewNote: z.string().trim().min(1).max(1000),
+        reviewNote: dbText,
     })
     .strict();
 export type StopChangeRejectBody = z.infer<typeof stopChangeRejectBody>;
 
 export const stopChangeStopRef = z.object({
-    id: z.uuid(),
+    id: stopChangeId,
     code: z.string(),
     name: z.string(),
     address: z.string(),
 });
 
 export const stopChangeStudentRef = z.object({
-    id: z.uuid(),
+    id: stopChangeId,
     code: z.string(),
     name: z.string(),
 });
 
 export const stopChangeActorRef = z.object({
-    id: z.uuid(),
+    id: stopChangeId,
     displayName: z.string(),
 });
 
 export const stopChangeTripSummary = z.object({
-    id: z.uuid(),
+    id: stopChangeId,
     serviceDate: localDate,
     direction: stopChangeDirection,
     status: z.enum(["PLANNED", "OPEN", "COMPLETED", "CANCELLED"]),
@@ -88,12 +100,12 @@ export const stopChangeTripSummary = z.object({
 });
 
 export const stopChangeCandidateTrip = z.object({
-    id: z.uuid(),
+    id: stopChangeId,
     plannedStartAt: instant,
     dataVersion: z.number().int().positive(),
     routeCode: z.string(),
     routeLabel: z.string(),
-    tripStopId: z.uuid(),
+    tripStopId: stopChangeId,
     sequenceNo: z.number().int().positive(),
     plannedAt: instant,
     currentPassengerCount: z.number().int().min(0),

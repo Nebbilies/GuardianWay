@@ -41,11 +41,20 @@ import { checkTripPolicy, requireSchoolTimezone } from "./trip.service";
 
 function cutoffMinutes(): number {
     const raw = process.env.STOP_CHANGE_CUTOFF_MINUTES;
-    if (!raw) {
+    if (raw === undefined) {
         return 0;
     }
     const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+    if (
+        !/^[1-9][0-9]*$/.test(raw) ||
+        !Number.isSafeInteger(parsed) ||
+        parsed > Math.floor(Number.MAX_SAFE_INTEGER / 60_000)
+    ) {
+        throw new ServiceUnavailableError(
+            "Stop-change cutoff configuration is invalid",
+        );
+    }
+    return parsed;
 }
 
 function isPastCutoff(plannedStartAt: Date, at: Date): boolean {
@@ -566,13 +575,13 @@ export async function approveStopChange(
                 "STOP_CHANGE_ALREADY_REVIEWED",
             );
         }
-        if (!reqRow.tripId) {
+        if (reqRow.tripId !== initial.tripId) {
             throw new ConflictError(
-                "Stop-change request is not linked to a planned trip",
-                "STOP_CHANGE_TRIP_NOT_PLANNED",
+                "The request trip changed; reload before reviewing",
+                "TRIP_VERSION_CONFLICT",
             );
         }
-        const sourceTrip = lockedTrips.get(reqRow.tripId)!;
+        const sourceTrip = lockedTrips.get(initial.tripId)!;
         const day = reqRow.registrationDayIdRef;
         const studentId = day.registrationIdRef.studentId;
         const now = new Date();

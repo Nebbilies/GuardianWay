@@ -207,7 +207,12 @@ export async function requireManifestCapacity(
 }
 
 async function readSaved(db: Database, trip: Trip) {
-    const passengers = await repository.passengers(db, trip.schoolId, trip.id);
+    const passengers = await repository.passengers(
+        db,
+        trip.schoolId,
+        trip.id,
+        trip.cancelledAt,
+    );
     const events = await attendanceRepository.history(
         db,
         trip.schoolId,
@@ -540,15 +545,14 @@ export async function prepareTripManifest(
     const added = targets.filter(
         (target) => !current.some((row) => same(row, target)),
     );
-    const cancelledMoveOuts =
-        preserveOverlays && !options.preserveAppliedAbsences && added.length
-            ? await repository.cancelledMoveOutRegistrationDayIds(
-                  db,
-                  schoolId,
-                  trip.id,
-                  added.map((target) => target.registrationDayId),
-              )
-            : new Set<string>();
+    const cancelledMoveOuts = added.length
+        ? await repository.cancelledMoveOutRegistrationDayIds(
+              db,
+              schoolId,
+              trip.id,
+              added.map((target) => target.registrationDayId),
+          )
+        : new Set<string>();
     const isCancelledMoveRestore = (target: (typeof targets)[number]) =>
         cancelledMoveOuts.has(target.registrationDayId) &&
         history.some(

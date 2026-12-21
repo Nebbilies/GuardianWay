@@ -3,6 +3,7 @@ import { authenticatedActor } from "../../../middlewares/auth.middleware";
 import { requestMetadata } from "../../../http/request";
 import { idParams } from "../../../http/normalization";
 import { tripQuery } from "./trip.contracts";
+import { stopChangeIdParams } from "./stop-change.contracts";
 import { tripService } from "./trip.service";
 import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
@@ -44,7 +45,7 @@ export async function getStopChangeDetail(req: Request, res: Response) {
     res.set("Cache-Control", "no-store").json(
         await readStopChange(
             authenticatedActor(req),
-            idParams.parse(req.params).id,
+            stopChangeIdParams.parse(req.params).id,
         ),
     );
 }
@@ -53,7 +54,7 @@ export async function approveStopChangeRequest(req: Request, res: Response) {
     res.json(
         await approveStopChange(
             authenticatedActor(req),
-            idParams.parse(req.params).id,
+            stopChangeIdParams.parse(req.params).id,
             req.body,
             requestMetadata(req),
         ),
@@ -64,7 +65,7 @@ export async function rejectStopChangeRequest(req: Request, res: Response) {
     res.json(
         await rejectStopChange(
             authenticatedActor(req),
-            idParams.parse(req.params).id,
+            stopChangeIdParams.parse(req.params).id,
             req.body,
             requestMetadata(req),
         ),

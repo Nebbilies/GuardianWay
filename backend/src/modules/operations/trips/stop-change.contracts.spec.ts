@@ -102,6 +102,30 @@ describe("stop-change contracts", () => {
         ).toThrow();
     });
 
+    it("canonicalizes UUIDs and rejects text PostgreSQL cannot store", () => {
+        const uuid = "aabbccdd-0011-4000-8000-000000000001";
+        expect(
+            stopChangeApproveBody.parse({
+                reviewNote: "Confirmed",
+                targetTripId: uuid.toUpperCase(),
+            }).targetTripId,
+        ).toBe(uuid);
+        expect(
+            stopChangeListQuery.parse({
+                studentId: uuid.toUpperCase(),
+                tripId: uuid.toUpperCase(),
+            }),
+        ).toMatchObject({ studentId: uuid, tripId: uuid });
+        for (const reviewNote of ["abc\u0000", "abc\uD800", "abc\uDFFF"]) {
+            expect(
+                stopChangeApproveBody.safeParse({ reviewNote }).success,
+            ).toBe(false);
+            expect(stopChangeRejectBody.safeParse({ reviewNote }).success).toBe(
+                false,
+            );
+        }
+    });
+
     it("requires non-empty reviewNote on reject and defaults pagination on list query", () => {
         expect(() =>
             stopChangeRejectBody.parse({ reviewNote: "  " }),

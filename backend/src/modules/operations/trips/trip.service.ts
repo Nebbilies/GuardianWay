@@ -23,6 +23,7 @@ import { requireDriver } from "../../records/drivers";
 import { requireActiveStops } from "../../planning/stops";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { tripRepository } from "./trip.repository";
+import { recoverBeforeCancellation } from "./stop-change-recovery.service";
 import { tripBody, tripPatch, cancelBody, tripQuery } from "./trip.contracts";
 import { manifestRepository } from "./manifest.repository";
 import { requireTripAssignmentAvailability } from "./assignment-availability.service";
@@ -430,11 +431,20 @@ export const tripService = {
         input: unknown,
         metadata: RequestMetadata,
     ) {
-        const { schoolId } = requireSchoolAdmin(actor),
-            data = cancelBody.parse(input);
+        const admin = requireSchoolAdmin(actor);
+        const { schoolId } = admin;
+        const data = cancelBody.parse(input);
         return manifestTransaction(async (database) => {
-            const before = await lockManifestTrip(database, schoolId, id);
-            planned(before, data.expectedDataVersion);
+            const {
+                trip: before,
+                at,
+                restored,
+            } = await recoverBeforeCancellation(
+                database,
+                admin,
+                id,
+                data.expectedDataVersion,
+            );
             const result = await tripRepository.compareAndSet(
                 database,
                 schoolId,
@@ -442,7 +452,7 @@ export const tripService = {
                 data.expectedDataVersion,
                 {
                     status: "CANCELLED",
-                    cancelledAt: new Date(),
+                    cancelledAt: at,
                     cancelledById: actor.accountId,
                     cancellationReason: data.reason,
                 },
@@ -462,7 +472,7 @@ export const tripService = {
                     subjectKind: "TRIP",
                     subjectReference: id,
                     before,
-                    after,
+                    after: restored.length ? { ...after, restored } : after,
                     reason: data.reason,
                 },
                 metadata,

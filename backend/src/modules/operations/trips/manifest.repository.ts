@@ -17,9 +17,21 @@ export const manifestRepository = {
             orderBy: [{ versionNo: "desc" }, { id: "asc" }],
         });
     },
-    passengers(db: Database, schoolId: string, tripId: string) {
+    passengers(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        cancelledAt?: Date | null,
+    ) {
         return db.tripPassenger.findMany({
-            where: { schoolId, tripId, effectiveTo: null },
+            where: {
+                schoolId,
+                tripId,
+                OR: [
+                    { effectiveTo: null },
+                    ...(cancelledAt ? [{ effectiveTo: cancelledAt }] : []),
+                ],
+            },
             include: {
                 studentIdRef: {
                     select: { id: true, studentCode: true, fullName: true },
@@ -179,6 +191,59 @@ export const manifestRepository = {
         }
         return activeMovedOut;
     },
+    incomingStopChanges(db: Database, schoolId: string, tripId: string) {
+        return db.tripPassenger.findMany({
+            where: {
+                schoolId,
+                tripId,
+                effectiveTo: null,
+                plannedPassengerId: null,
+                stopChangeRequestIdRef: {
+                    is: { status: "APPROVED", appliedAt: { not: null } },
+                },
+            },
+            select: { registrationDayId: true },
+        });
+    },
+    recoveryPassengerHistory(
+        db: Database,
+        schoolId: string,
+        tripId: string | undefined,
+        registrationDayIds: string[],
+    ) {
+        return db.tripPassenger.findMany({
+            where: {
+                schoolId,
+                ...(tripId ? { tripId: { not: tripId } } : {}),
+                registrationDayId: { in: registrationDayIds },
+                effectiveTo: { not: null },
+                disposition: "EXPECTED",
+                studentIdRef: { status: "ACTIVE", deletedAt: null },
+                tripIdRef: {
+                    status: "PLANNED",
+                    startedAt: null,
+                    passengerManifestPreparedAt: { not: null },
+                },
+                OR: [
+                    {
+                        stopChangeRequestIdRef: {
+                            is: {
+                                status: "APPROVED",
+                                appliedAt: { not: null },
+                            },
+                        },
+                    },
+                    { plannedPassengerIdRef: { is: { endedAt: null } } },
+                ],
+            },
+            orderBy: [
+                { effectiveTo: "desc" },
+                { effectiveFrom: "desc" },
+                { versionNo: "desc" },
+                { id: "desc" },
+            ],
+        });
+    },
     async supersededCancelledRecoveryDayIds(
         db: Database,
         schoolId: string,
@@ -188,55 +253,53 @@ export const manifestRepository = {
         if (!registrationDayIds.length) {
             return new Set<string>();
         }
-        const [activeOnAnyNonCancelled, cancelledDays] = await Promise.all([
-            db.tripPassenger.findMany({
-                where: {
+        const [activeOnAnyNonCancelled, cancelledDays, formerPassengers] =
+            await Promise.all([
+                db.tripPassenger.findMany({
+                    where: {
+                        schoolId,
+                        registrationDayId: { in: registrationDayIds },
+                        effectiveTo: null,
+                        tripIdRef: { status: { not: "CANCELLED" } },
+                    },
+                    select: { registrationDayId: true },
+                }),
+                manifestRepository.cancelledMoveOutRegistrationDayIds(
+                    db,
                     schoolId,
-                    registrationDayId: { in: registrationDayIds },
-                    effectiveTo: null,
-                    tripIdRef: { status: { not: "CANCELLED" } },
-                },
-                select: { registrationDayId: true },
-            }),
-            manifestRepository.cancelledMoveOutRegistrationDayIds(
-                db,
-                schoolId,
-                tripId,
-                registrationDayIds,
-            ),
-        ]);
+                    tripId,
+                    registrationDayIds,
+                ),
+                db.tripPassenger.findMany({
+                    where: {
+                        schoolId,
+                        tripId,
+                        registrationDayId: { in: registrationDayIds },
+                        effectiveTo: { not: null },
+                        disposition: "EXPECTED",
+                    },
+                    select: { registrationDayId: true },
+                }),
+            ]);
         const activeDays = new Set(
             activeOnAnyNonCancelled.map((r) => r.registrationDayId),
         );
+        const formerDays = new Set(
+            formerPassengers.map((row) => row.registrationDayId),
+        );
         const pendingRecoveryDays = [...cancelledDays].filter(
-            (dayId) => !activeDays.has(dayId),
+            (dayId) => formerDays.has(dayId) && !activeDays.has(dayId),
         );
         if (!pendingRecoveryDays.length) {
             return new Set<string>();
         }
-        const closedRecoverable = await db.tripPassenger.findMany({
-            where: {
+        const closedRecoverable =
+            await manifestRepository.recoveryPassengerHistory(
+                db,
                 schoolId,
-                registrationDayId: { in: pendingRecoveryDays },
-                effectiveTo: { not: null },
-                disposition: "EXPECTED",
-                tripIdRef: { status: "PLANNED", startedAt: null },
-                OR: [
-                    { stopChangeRequestId: { not: null } },
-                    { plannedPassengerIdRef: { is: { endedAt: null } } },
-                ],
-            },
-            select: {
-                tripId: true,
-                registrationDayId: true,
-            },
-            orderBy: [
-                { effectiveTo: "desc" },
-                { effectiveFrom: "desc" },
-                { versionNo: "desc" },
-                { id: "desc" },
-            ],
-        });
+                undefined,
+                pendingRecoveryDays,
+            );
         const latestOwnerByDay = new Map<string, string>();
         for (const row of closedRecoverable) {
             if (!latestOwnerByDay.has(row.registrationDayId)) {
