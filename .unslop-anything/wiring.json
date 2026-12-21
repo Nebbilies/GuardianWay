@@ -1,0 +1,256 @@
+{
+  "version": 1,
+  "targets": [
+    "frontend/src/modules/transport/late-absence",
+    "frontend/src/app/admin/late-absences",
+    "frontend/src/app/admin/_components/admin-sidebar.tsx"
+  ],
+  "items": [
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/contracts.ts",
+      "file": "frontend/src/modules/transport/late-absence/contracts.ts",
+      "line": 1
+    },
+    {
+      "kind": "route",
+      "value": "/absence-requests/",
+      "line": 147,
+      "file": "frontend/src/modules/transport/late-absence/contracts.ts"
+    },
+    {
+      "kind": "route",
+      "value": "/absence-requests/",
+      "line": 155,
+      "file": "frontend/src/modules/transport/late-absence/contracts.ts"
+    },
+    {
+      "kind": "route",
+      "value": "/absence-requests/",
+      "line": 167,
+      "file": "frontend/src/modules/transport/late-absence/contracts.ts"
+    },
+    {
+      "kind": "route",
+      "value": "/absence-requests/",
+      "line": 179,
+      "file": "frontend/src/modules/transport/late-absence/contracts.ts"
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/detail.tsx",
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onClick query.mutate",
+      "line": 143,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick setActionError",
+      "line": 331,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick setActionError",
+      "line": 343,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick setActionError",
+      "line": 354,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onConfirm approve",
+      "line": 387,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose busy",
+      "line": 388,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onConfirm mutateDecision",
+      "line": 398,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose busy",
+      "line": 399,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onConfirm mutateDecision",
+      "line": 409,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose busy",
+      "line": 410,
+      "file": "frontend/src/modules/transport/late-absence/detail.tsx"
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/dialogs.tsx",
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onClick onClose",
+      "line": 27,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose onClose",
+      "line": 58,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onSubmit event.preventDefault",
+      "line": 64,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onCheckedChange setConfirmed",
+      "line": 81,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onChange setNote",
+      "line": 111,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose onClose",
+      "line": 120,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose onClose",
+      "line": 163,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onSubmit event.preventDefault",
+      "line": 169,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onChange setNote",
+      "line": 197,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClose onClose",
+      "line": 205,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "id",
+      "value": "late-absence-approve-note",
+      "line": 109,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "id",
+      "value": "late-absence-decision-note",
+      "line": 195,
+      "file": "frontend/src/modules/transport/late-absence/dialogs.tsx"
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/list.tsx",
+      "file": "frontend/src/modules/transport/late-absence/list.tsx",
+      "line": 1
+    },
+    {
+      "kind": "handler",
+      "value": "onValueChange setStatus",
+      "line": 56,
+      "file": "frontend/src/modules/transport/late-absence/list.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onValueChange setDirection",
+      "line": 75,
+      "file": "frontend/src/modules/transport/late-absence/list.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onChange setServiceDate",
+      "line": 92,
+      "file": "frontend/src/modules/transport/late-absence/list.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onClick clearFilters",
+      "line": 102,
+      "file": "frontend/src/modules/transport/late-absence/list.tsx"
+    },
+    {
+      "kind": "handler",
+      "value": "onPage setPage",
+      "line": 115,
+      "file": "frontend/src/modules/transport/late-absence/list.tsx"
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/page.tsx",
+      "file": "frontend/src/modules/transport/late-absence/page.tsx",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/paths.ts",
+      "file": "frontend/src/modules/transport/late-absence/paths.ts",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/modules/transport/late-absence/presentation.tsx",
+      "file": "frontend/src/modules/transport/late-absence/presentation.tsx",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/app/admin/late-absences/page.tsx",
+      "file": "frontend/src/app/admin/late-absences/page.tsx",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/app/admin/late-absences/[id]/page.tsx",
+      "file": "frontend/src/app/admin/late-absences/[id]/page.tsx",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "frontend/src/app/admin/_components/admin-sidebar.tsx",
+      "file": "frontend/src/app/admin/_components/admin-sidebar.tsx",
+      "line": 1
+    }
+  ]
+}
