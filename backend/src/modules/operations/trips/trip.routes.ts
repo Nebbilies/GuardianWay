@@ -9,6 +9,7 @@ import {
     regeneratePassengers,
     start,
     manualAttendance,
+    recordGpsPosition,
     reconciliation,
     complete,
     absence,
@@ -43,6 +44,7 @@ tripRouter.post(
     authorize(["DRIVER"]),
     manualAttendance,
 );
+tripRouter.post("/:id/gps-positions", authorize(["DRIVER"]), recordGpsPosition);
 tripRouter.get(
     "/:id/passengers",
     authorize(["SCHOOL_ADMIN", "DRIVER"]),
