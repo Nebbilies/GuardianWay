@@ -58,6 +58,9 @@ export const gpsRepository = {
     lockSession(db: Database, schoolId: string, sessionId: string) {
         return db.$queryRaw`SELECT id FROM tracking_session WHERE school_id = ${schoolId}::uuid AND id = ${sessionId}::uuid FOR UPDATE`;
     },
+    lockMeasurementKey(db: Database, measurementId: string) {
+        return db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${measurementId}, 2))`;
+    },
     session(db: Database, schoolId: string, sessionId: string) {
         return db.trackingSession.findFirst({
             where: { schoolId, id: sessionId },
@@ -104,6 +107,18 @@ export const gpsRepository = {
             },
             orderBy: [{ measuredAt: "desc" }, { id: "desc" }],
         });
+    },
+    async existsKeyGlobally(db: Database, measurementId: string) {
+        const row = await db.gpsPosition.findFirst({
+            where: {
+                OR: [
+                    { id: measurementId },
+                    { sourceMessageKey: measurementId },
+                ],
+            },
+            select: { id: true },
+        });
+        return row !== null;
     },
     async insert(db: Database, data: Prisma.GpsPositionUncheckedCreateInput) {
         try {

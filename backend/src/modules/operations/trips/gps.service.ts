@@ -107,6 +107,8 @@ async function ingest(
         invalidSource();
     }
 
+    await repository.lockMeasurementKey(db, input.measurementId);
+
     const sessionIds = (
         await repository.tripSessionIds(db, schoolId, trip.id)
     ).map((row) => row.id);
@@ -131,7 +133,10 @@ async function ingest(
             ),
         };
     }
-    if (replayOnly) {
+    if (
+        replayOnly ||
+        (await repository.existsKeyGlobally(db, input.measurementId))
+    ) {
         measurementConflict();
     }
 
