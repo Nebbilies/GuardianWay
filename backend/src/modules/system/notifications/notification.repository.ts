@@ -362,6 +362,38 @@ export const notificationRepository = {
             SELECT d.id FROM push_delivery d
             JOIN notification_recipient r ON r.id = d.recipient_id
             WHERE d.id = ${delivery.id}::uuid FOR UPDATE OF r, d`;
+        const recipient = await db.notificationRecipient.findUnique({
+            where: { id: delivery.recipientId },
+            include: { accountIdRef: true },
+        });
+        const account = recipient?.accountIdRef;
+        if (
+            !recipient ||
+            !account ||
+            !["PARENT", "DRIVER", "SCHOOL_ADMIN"].includes(account.role) ||
+            !(await notificationRepository.account(
+                db,
+                recipient.schoolId,
+                account.id,
+            ))
+        ) {
+            return null;
+        }
+        const actor = {
+            kind: "school",
+            schoolId: recipient.schoolId,
+            accountId: account.id,
+            role: account.role,
+        } as SchoolPrincipal;
+        if (
+            !(await notificationRepository.recipient(
+                db,
+                actor,
+                delivery.recipientId,
+            ))
+        ) {
+            return null;
+        }
         return db.pushEndpoint.findFirst({
             where: {
                 id: delivery.endpointId,
