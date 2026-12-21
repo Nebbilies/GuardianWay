@@ -695,4 +695,115 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
         driver,
     ).expect(409);
     expect(collision.body.code).toBe("GPS_MEASUREMENT_CONFLICT");
+
+    // Reusing the same measurementId across trips with a DIFFERENT measuredAt must also reject
+    const diffTimeCollision = await post(
+        `/api/bus-trips/${secondTrip.id}/gps-positions`,
+        {
+            measurementId: sharedId,
+            trackingSessionId: secondStart.body.trackingSession.id,
+            sourceDeviceKey: "drv-cross-2",
+            measuredAt: new Date(
+                Date.parse(sharedMeasuredAt) + 500,
+            ).toISOString(),
+            latitude: 10.78,
+            longitude: 106.69,
+        },
+        driver,
+    ).expect(409);
+    expect(diffTimeCollision.body.code).toBe("GPS_MEASUREMENT_CONFLICT");
+
+    // Concurrent competing cross-trip uses of the same measurementId with different measuredAt serialize so only one succeeds
+    const racedId = randomUUID();
+    const raceBase = Math.max(
+        Date.now(),
+        Date.parse(firstTrip.session.effectiveFrom),
+        Date.parse(secondStart.body.trackingSession.effectiveFrom),
+    );
+    const [raceA, raceB] = await Promise.all([
+        post(
+            `/api/bus-trips/${firstTrip.trip.id}/gps-positions`,
+            {
+                measurementId: racedId,
+                trackingSessionId: firstTrip.session.id,
+                sourceDeviceKey: "drv-cross-1",
+                measuredAt: new Date(raceBase + 100).toISOString(),
+                latitude: 10.781,
+                longitude: 106.691,
+            },
+            driver,
+        ),
+        post(
+            `/api/bus-trips/${secondTrip.id}/gps-positions`,
+            {
+                measurementId: racedId,
+                trackingSessionId: secondStart.body.trackingSession.id,
+                sourceDeviceKey: "drv-cross-2",
+                measuredAt: new Date(raceBase + 250).toISOString(),
+                latitude: 10.782,
+                longitude: 106.692,
+            },
+            driver,
+        ),
+    ]);
+    expect([raceA.status, raceB.status].sort()).toEqual([201, 409]);
+    const racedConflict = raceA.status === 409 ? raceA : raceB;
+    expect(racedConflict.body.code).toBe("GPS_MEASUREMENT_CONFLICT");
+    expect(
+        await prisma.gpsPosition.count({
+            where: {
+                OR: [{ id: racedId }, { sourceMessageKey: racedId }],
+            },
+        }),
+    ).toBe(1);
+});
+
+it("excludes accuracy-less GPS reports from public landing-proof metrics while counting accuracy-bearing ACCEPTED reports", async () => {
+    const { trip, session, deviceKey } = await startOpenTrip("drv-pub-1");
+    const sessionStartMs = Date.parse(session.effectiveFrom);
+
+    // ACCEPTED report with null accuracy must NOT appear in public landing-proof tracking metrics
+    await post(
+        `/api/bus-trips/${trip.id}/gps-positions`,
+        {
+            measurementId: randomUUID(),
+            trackingSessionId: session.id,
+            sourceDeviceKey: deviceKey,
+            measuredAt: new Date(sessionStartMs).toISOString(),
+            latitude: 10.78,
+            longitude: 106.69,
+            accuracyMetres: null,
+        },
+        driver,
+    ).expect(201);
+
+    const beforeAccurate = await request(app)
+        .get("/api/public/landing-proof")
+        .expect(200);
+    expect(beforeAccurate.body.metrics.trackingLogsLast24Hours).toBe(0);
+    expect(beforeAccurate.body.metrics.latestTrackingAt).toBeNull();
+
+    // ACCEPTED report with finite accuracy IS counted in public landing-proof metrics
+    const measuredAccurate = new Date(
+        Math.max(sessionStartMs, Date.now()),
+    ).toISOString();
+    await post(
+        `/api/bus-trips/${trip.id}/gps-positions`,
+        {
+            measurementId: randomUUID(),
+            trackingSessionId: session.id,
+            sourceDeviceKey: deviceKey,
+            measuredAt: measuredAccurate,
+            latitude: 10.781,
+            longitude: 106.691,
+            accuracyMetres: 12,
+        },
+        driver,
+    ).expect(201);
+
+    const afterAccurate = await request(app)
+        .get("/api/public/landing-proof")
+        .expect(200);
+    expect(afterAccurate.body.metrics.trackingLogsLast24Hours).toBe(1);
+    expect(afterAccurate.body.metrics.latestTrackingAt).toBe(measuredAccurate);
 });
