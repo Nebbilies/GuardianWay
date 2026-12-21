@@ -2260,7 +2260,23 @@ it("restores a chained cross-trip move onto the intermediate trip when the final
         admin,
     ).expect(200);
 
-    // Regenerating T2 with preserveAppliedAbsences restores studentA onto T2 at Stop B with req1
+    // If studentA is inactive, closed-overlay restoration on T2 must reject with 409 MANIFEST_SOURCE_INVALID
+    await prisma.student.update({
+        where: { id: fx.studentA.id },
+        data: { status: "INACTIVE" },
+    });
+    const inactiveRestore = await post(
+        `/api/bus-trips/${trip2.id}/passengers/regenerate`,
+        { expectedDataVersion: 3, preserveAppliedAbsences: true },
+        admin,
+    ).expect(409);
+    expect(inactiveRestore.body.code).toBe("MANIFEST_SOURCE_INVALID");
+
+    // Once active again, regenerating T2 with preserveAppliedAbsences restores studentA onto T2 at Stop B with req1
+    await prisma.student.update({
+        where: { id: fx.studentA.id },
+        data: { status: "ACTIVE" },
+    });
     const restoredT2 = await post(
         `/api/bus-trips/${trip2.id}/passengers/regenerate`,
         { expectedDataVersion: 3, preserveAppliedAbsences: true },
@@ -2800,7 +2816,11 @@ it("restores an earlier same-trip stop change on T1 after a later cross-trip mov
         driver,
     ).expect(200);
     const activeOnT1 = await prisma.tripPassenger.findFirstOrThrow({
-        where: { tripId: trip1.id, studentId: fx.studentA.id, effectiveTo: null },
+        where: {
+            tripId: trip1.id,
+            studentId: fx.studentA.id,
+            effectiveTo: null,
+        },
         include: { tripStopIdRef: true },
     });
     expect(activeOnT1.tripStopIdRef.stopId).toBe(stopB.id);

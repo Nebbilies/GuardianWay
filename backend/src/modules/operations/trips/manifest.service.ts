@@ -25,6 +25,7 @@ import {
     stopSnapshotSchema,
 } from "../../planning/route-plans";
 import { requireVehicle } from "../../records/vehicles";
+import { requireStudent } from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { manifestRegenerationBody } from "./manifest.contracts";
 import { manifestRepository as repository } from "./manifest.repository";
@@ -54,7 +55,7 @@ export async function manifestTransaction<T>(
             const commitCause =
                 error instanceof Error && error.name === "DriverAdapterError"
                     ? (error as Error & { cause?: { originalCode?: string } })
-                        .cause
+                          .cause
                     : undefined;
             const retryable =
                 commitCause?.originalCode === "40001" ||
@@ -328,8 +329,8 @@ export async function prepareTripManifest(
         );
         return historical
             ? trip.stops.find(
-                (stop) => stop.logicalStopKey === historical.logicalStopKey,
-            )
+                  (stop) => stop.logicalStopKey === historical.logicalStopKey,
+              )
             : undefined;
     };
     const targets: {
@@ -369,14 +370,14 @@ export async function prepareTripManifest(
         const closedOverlay =
             !existingOverlay && preserveOverlays
                 ? history.find(
-                    (row) =>
-                        row.effectiveTo !== null &&
-                        row.studentId === assignment.studentId &&
-                        row.registrationDayId ===
-                        assignment.registrationDayId &&
-                        row.stopChangeRequestId !== null &&
-                        row.disposition === "EXPECTED",
-                )
+                      (row) =>
+                          row.effectiveTo !== null &&
+                          row.studentId === assignment.studentId &&
+                          row.registrationDayId ===
+                              assignment.registrationDayId &&
+                          row.stopChangeRequestId !== null &&
+                          row.disposition === "EXPECTED",
+                  )
                 : undefined;
         const closedOverlayStop = closedOverlay
             ? resolveActiveStop(closedOverlay.tripStopId)
@@ -486,6 +487,22 @@ export async function prepareTripManifest(
                 if (!activeStop) {
                     continue;
                 }
+                const student = await requireStudent(
+                    schoolId,
+                    closedRow.studentId,
+                    db,
+                ).catch((error: unknown) => {
+                    if (error instanceof NotFoundError) {
+                        return null;
+                    }
+                    throw error;
+                });
+                if (!student || student.status !== "ACTIVE") {
+                    throw new ConflictError(
+                        "Student is no longer active for stop-change restoration",
+                        "MANIFEST_SOURCE_INVALID",
+                    );
+                }
                 targets.push({
                     studentId: closedRow.studentId,
                     registrationDayId: closedRow.registrationDayId,
@@ -516,11 +533,11 @@ export async function prepareTripManifest(
     const cancelledMoveOuts =
         preserveOverlays && !options.preserveAppliedAbsences && added.length
             ? await repository.cancelledMoveOutRegistrationDayIds(
-                db,
-                schoolId,
-                trip.id,
-                added.map((target) => target.registrationDayId),
-            )
+                  db,
+                  schoolId,
+                  trip.id,
+                  added.map((target) => target.registrationDayId),
+              )
             : new Set<string>();
     const isCancelledMoveRestore = (target: (typeof targets)[number]) =>
         cancelledMoveOuts.has(target.registrationDayId) &&
@@ -557,12 +574,12 @@ export async function prepareTripManifest(
         );
         const absence = preserveOverlays
             ? history.find(
-                (row) =>
-                    row.studentId === target.studentId &&
-                    row.registrationDayId === target.registrationDayId &&
-                    row.disposition === "ABSENT_APPROVED" &&
-                    row.absenceRequestId,
-            )
+                  (row) =>
+                      row.studentId === target.studentId &&
+                      row.registrationDayId === target.registrationDayId &&
+                      row.disposition === "ABSENT_APPROVED" &&
+                      row.absenceRequestId,
+              )
             : undefined;
         if (
             preserveOverlays &&
@@ -593,7 +610,7 @@ export async function prepareTripManifest(
             changedById: actor.accountId,
             changeReason: isCancelledMoveRestore(target)
                 ? (options.reason ??
-                    "Restored after receiving trip cancellation")
+                  "Restored after receiving trip cancellation")
                 : options.reason,
         });
         addedIds.push(row.id);
