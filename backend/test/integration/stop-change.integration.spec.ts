@@ -2291,7 +2291,40 @@ it("restores a chained cross-trip move onto the intermediate trip when the final
         }),
     ]);
 
-    // And T2 starts cleanly with studentA restored!
+    // If an active cross-trip passenger becomes inactive, both unchanged-manifest
+    // regeneration and driver start must reject with 409 MANIFEST_SOURCE_INVALID.
+    await prisma.student.update({
+        where: { id: fx.studentA.id },
+        data: { status: "INACTIVE" },
+    });
+    const inactiveRegenActive = await post(
+        `/api/bus-trips/${trip2.id}/passengers/regenerate`,
+        { expectedDataVersion: 4, preserveAppliedAbsences: true },
+        admin,
+    ).expect(409);
+    expect(inactiveRegenActive.body.code).toBe("MANIFEST_SOURCE_INVALID");
+
+    const inactiveStartActive = await post(
+        `/api/bus-trips/${trip2.id}/start`,
+        { expectedDataVersion: 4, sourceDeviceKey: "drv-chain-2" },
+        driver2.cookies,
+    ).expect(409);
+    expect(inactiveStartActive.body.code).toBe("MANIFEST_SOURCE_INVALID");
+
+    // Once active again, regeneration preserves the eligible overlay unchanged
+    // and T2 starts cleanly with studentA restored!
+    await prisma.student.update({
+        where: { id: fx.studentA.id },
+        data: { status: "ACTIVE" },
+    });
+    const unchangedT2 = await post(
+        `/api/bus-trips/${trip2.id}/passengers/regenerate`,
+        { expectedDataVersion: 4, preserveAppliedAbsences: true },
+        admin,
+    ).expect(200);
+    expect(unchangedT2.body.trip.dataVersion).toBe(4);
+    expect(unchangedT2.body.passengers).toEqual(restoredT2.body.passengers);
+
     await post(
         `/api/bus-trips/${trip2.id}/start`,
         { expectedDataVersion: 4, sourceDeviceKey: "drv-chain-2" },

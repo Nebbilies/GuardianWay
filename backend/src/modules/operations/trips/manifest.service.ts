@@ -415,6 +415,22 @@ export async function prepareTripManifest(
         });
     }
     if (preserveOverlays) {
+        const requireActiveOverlayStudent = async (studentId: string) => {
+            const student = await requireStudent(schoolId, studentId, db).catch(
+                (error: unknown) => {
+                    if (error instanceof NotFoundError) {
+                        return null;
+                    }
+                    throw error;
+                },
+            );
+            if (!student || student.status !== "ACTIVE") {
+                throw new ConflictError(
+                    "Student is no longer active for stop-change passenger",
+                    "MANIFEST_SOURCE_INVALID",
+                );
+            }
+        };
         for (const row of current) {
             if (
                 row.plannedPassengerId === null &&
@@ -430,6 +446,7 @@ export async function prepareTripManifest(
                         "MANIFEST_STOP_MISMATCH",
                     );
                 }
+                await requireActiveOverlayStudent(row.studentId);
                 targets.push({
                     studentId: row.studentId,
                     registrationDayId: row.registrationDayId,
@@ -487,22 +504,7 @@ export async function prepareTripManifest(
                 if (!activeStop) {
                     continue;
                 }
-                const student = await requireStudent(
-                    schoolId,
-                    closedRow.studentId,
-                    db,
-                ).catch((error: unknown) => {
-                    if (error instanceof NotFoundError) {
-                        return null;
-                    }
-                    throw error;
-                });
-                if (!student || student.status !== "ACTIVE") {
-                    throw new ConflictError(
-                        "Student is no longer active for stop-change restoration",
-                        "MANIFEST_SOURCE_INVALID",
-                    );
-                }
+                await requireActiveOverlayStudent(closedRow.studentId);
                 targets.push({
                     studentId: closedRow.studentId,
                     registrationDayId: closedRow.registrationDayId,
