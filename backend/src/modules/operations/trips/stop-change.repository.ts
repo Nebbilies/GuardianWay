@@ -47,6 +47,8 @@ const requestDetailInclude = {
                             id: true,
                             studentCode: true,
                             fullName: true,
+                            status: true,
+                            deletedAt: true,
                         },
                     },
                 },

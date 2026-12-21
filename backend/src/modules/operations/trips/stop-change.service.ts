@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { transaction, type Database } from "../../../config/database";
 import {
+    AuthorizationError,
     ConflictError,
     NotFoundError,
     ServiceUnavailableError,
@@ -170,6 +171,11 @@ async function presentCoordinator(
         isPastCutoff(trip.plannedStartAt, at)
     ) {
         blockingReason = "STOP_CHANGE_TRIP_NOT_PLANNED";
+    } else if (
+        day.registrationIdRef.studentIdRef.status !== "ACTIVE" ||
+        day.registrationIdRef.studentIdRef.deletedAt
+    ) {
+        blockingReason = "STOP_CHANGE_STUDENT_ABSENT";
     } else if (
         !passenger ||
         passenger.registrationDayId !== row.registrationDayId ||
@@ -499,13 +505,18 @@ export async function readStopChange(actor: Principal, id: string) {
         const studentId =
             row.registrationDayIdRef.registrationIdRef.studentIdRef.id;
         if (scoped.role === "PARENT") {
-            await requireGuardianAccess(
+            const link = await requireGuardianAccess(
                 scoped.schoolId,
                 studentId,
                 scoped.accountId,
                 {},
                 db,
             );
+            if (!link.canRequest && !link.canTrack) {
+                throw new AuthorizationError(
+                    "You do not have access to this stop-change request",
+                );
+            }
             return presentBase(row);
         }
         return {
@@ -585,6 +596,16 @@ export async function approveStopChange(
         const day = reqRow.registrationDayIdRef;
         const studentId = day.registrationIdRef.studentId;
         const now = new Date();
+        const student = await db.student.findFirst({
+            where: { schoolId: admin.schoolId, id: studentId },
+            select: { status: true, deletedAt: true },
+        });
+        if (!student || student.status !== "ACTIVE" || student.deletedAt) {
+            throw new ConflictError(
+                "Student is no longer eligible for stop-change approval",
+                "STOP_CHANGE_STUDENT_ABSENT",
+            );
+        }
 
         if (
             sourceTrip.status !== "PLANNED" ||

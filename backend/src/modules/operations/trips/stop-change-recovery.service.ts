@@ -2,6 +2,8 @@ import type { TripPassenger } from "@prisma/client";
 import type { Database } from "../../../config/database";
 import { ConflictError, ValidationError } from "../../../errors/http-errors";
 import type { SchoolPrincipal } from "../../../http/principal";
+import { dateText } from "../../../utils/school-time";
+import { listEffectiveRouteAssignments } from "../../planning/route-plans";
 import { requireDriver } from "../../records/drivers";
 import { requireActiveStops } from "../../planning/stops";
 import { manifestRepository as repository } from "./manifest.repository";
@@ -32,6 +34,32 @@ function recoveryStop(trip: LockedTrip, passenger: TripPassenger) {
     );
 }
 
+async function currentPlannedPassengerId(
+    db: Database,
+    schoolId: string,
+    trip: LockedTrip,
+    registrationDayId: string,
+): Promise<string | null> {
+    const basis = await repository.basis(db, schoolId, trip.scheduleId);
+    if (!basis || basis.direction !== trip.direction) {
+        return null;
+    }
+    const assignments = await listEffectiveRouteAssignments(
+        schoolId,
+        {
+            routeId: basis.routeId,
+            serviceDate: dateText(trip.serviceDate),
+            direction: trip.direction as "PICKUP" | "DROPOFF",
+        },
+        db,
+    );
+    return (
+        assignments.find(
+            (assignment) => assignment.registrationDayId === registrationDayId,
+        )?.plannedPassengerId ?? null
+    );
+}
+
 export async function recoverBeforeCancellation(
     db: Database,
     actor: SchoolPrincipal,
@@ -58,8 +86,9 @@ export async function recoverBeforeCancellation(
     }
     const trip = locked.get(tripId)!;
     requirePlannedTrip(trip, expectedDataVersion);
+    const source = await repository.history(db, schoolId, tripId);
     if (!days.length) {
-        return { trip, at: new Date(), restored: [] };
+        return { trip, at: manifestChangeInstant(source), restored: [] };
     }
 
     const activeElsewhere =
@@ -72,7 +101,6 @@ export async function recoverBeforeCancellation(
     if (activeElsewhere.size) {
         throw unavailable();
     }
-    const source = await repository.history(db, schoolId, tripId);
     const byDay = new Map(
         source
             .filter((row) => !row.effectiveTo)
@@ -86,6 +114,7 @@ export async function recoverBeforeCancellation(
         from: TripPassenger;
         previous: TripPassenger;
         tripStopId: string;
+        plannedPassengerId: string | null;
     }[] = [];
 
     for (const day of [...days].sort()) {
@@ -149,6 +178,33 @@ export async function recoverBeforeCancellation(
                 }
                 await requireDriver(schoolId, owner.initialDriverId, db);
                 await requireManifestCapacity(db, owner, count + 1);
+                const plannedPassengerId =
+                    previous.plannedPassengerId === null
+                        ? null
+                        : await currentPlannedPassengerId(
+                              db,
+                              schoolId,
+                              owner,
+                              from.registrationDayId,
+                          );
+                if (
+                    previous.plannedPassengerId !== null &&
+                    !plannedPassengerId
+                ) {
+                    continue;
+                }
+                restored.push({
+                    from,
+                    previous,
+                    tripStopId: stop.id,
+                    plannedPassengerId,
+                });
+                destinations.set(owner.id, {
+                    trip: owner,
+                    history: ownerHistory,
+                    count: count + 1,
+                });
+                break;
             } catch (error) {
                 if (
                     error instanceof ValidationError ||
@@ -158,13 +214,6 @@ export async function recoverBeforeCancellation(
                 }
                 throw error;
             }
-            restored.push({ from, previous, tripStopId: stop.id });
-            destinations.set(owner.id, {
-                trip: owner,
-                history: ownerHistory,
-                count: count + 1,
-            });
-            break;
         }
         if (restored.at(-1)?.from.registrationDayId !== day) {
             throw unavailable();
@@ -177,7 +226,7 @@ export async function recoverBeforeCancellation(
             (destination) => destination.history,
         ),
     ]);
-    for (const { from, previous, tripStopId } of restored) {
+    for (const { from, previous, tripStopId, plannedPassengerId } of restored) {
         const owner = destinations.get(previous.tripId)!;
         const latest = owner.history.find(
             (row) => row.studentId === from.studentId,
@@ -197,7 +246,7 @@ export async function recoverBeforeCancellation(
             tripId: owner.trip.id,
             studentId: from.studentId,
             registrationDayId: from.registrationDayId,
-            plannedPassengerId: previous.plannedPassengerId,
+            plannedPassengerId,
             tripStopId,
             versionNo: latest.versionNo + 1,
             previousPassengerId: latest.id,
