@@ -163,7 +163,93 @@ export const manifestRepository = {
             },
             select: { registrationDayId: true },
         });
-        return new Set(rows.map((r) => r.registrationDayId));
+        const activeMovedOut = new Set(rows.map((r) => r.registrationDayId));
+        const remaining = registrationDayIds.filter(
+            (dayId) => !activeMovedOut.has(dayId),
+        );
+        const superseded =
+            await manifestRepository.supersededCancelledRecoveryDayIds(
+                db,
+                schoolId,
+                tripId,
+                remaining,
+            );
+        for (const dayId of superseded) {
+            activeMovedOut.add(dayId);
+        }
+        return activeMovedOut;
+    },
+    async supersededCancelledRecoveryDayIds(
+        db: Database,
+        schoolId: string,
+        tripId: string,
+        registrationDayIds: string[],
+    ) {
+        if (!registrationDayIds.length) {
+            return new Set<string>();
+        }
+        const [activeOnAnyNonCancelled, cancelledDays] = await Promise.all([
+            db.tripPassenger.findMany({
+                where: {
+                    schoolId,
+                    registrationDayId: { in: registrationDayIds },
+                    effectiveTo: null,
+                    tripIdRef: { status: { not: "CANCELLED" } },
+                },
+                select: { registrationDayId: true },
+            }),
+            manifestRepository.cancelledMoveOutRegistrationDayIds(
+                db,
+                schoolId,
+                tripId,
+                registrationDayIds,
+            ),
+        ]);
+        const activeDays = new Set(
+            activeOnAnyNonCancelled.map((r) => r.registrationDayId),
+        );
+        const pendingRecoveryDays = [...cancelledDays].filter(
+            (dayId) => !activeDays.has(dayId),
+        );
+        if (!pendingRecoveryDays.length) {
+            return new Set<string>();
+        }
+        const closedRecoverable = await db.tripPassenger.findMany({
+            where: {
+                schoolId,
+                registrationDayId: { in: pendingRecoveryDays },
+                effectiveTo: { not: null },
+                disposition: "EXPECTED",
+                tripIdRef: { status: "PLANNED", startedAt: null },
+                OR: [
+                    { stopChangeRequestId: { not: null } },
+                    { plannedPassengerIdRef: { is: { endedAt: null } } },
+                ],
+            },
+            select: {
+                tripId: true,
+                registrationDayId: true,
+            },
+            orderBy: [
+                { effectiveTo: "desc" },
+                { effectiveFrom: "desc" },
+                { versionNo: "desc" },
+                { id: "desc" },
+            ],
+        });
+        const latestOwnerByDay = new Map<string, string>();
+        for (const row of closedRecoverable) {
+            if (!latestOwnerByDay.has(row.registrationDayId)) {
+                latestOwnerByDay.set(row.registrationDayId, row.tripId);
+            }
+        }
+        const superseded = new Set<string>();
+        for (const [dayId, ownerTripId] of latestOwnerByDay) {
+            if (ownerTripId !== tripId) {
+                superseded.add(dayId);
+            }
+        }
+        return superseded;
     },
     async cancelledMoveOutRegistrationDayIds(
         db: Database,

@@ -479,24 +479,32 @@ export async function prepareTripManifest(
         }
         if (latestClosedByDay.size > 0) {
             const candidateDayIds = [...latestClosedByDay.keys()];
-            const [activeElsewhere, cancelledElsewhere] = await Promise.all([
-                repository.activeRegistrationDayIdsOnOtherTrips(
-                    db,
-                    schoolId,
-                    trip.id,
-                    candidateDayIds,
-                ),
-                repository.cancelledMoveOutRegistrationDayIds(
-                    db,
-                    schoolId,
-                    trip.id,
-                    candidateDayIds,
-                ),
-            ]);
+            const [activeElsewhere, cancelledElsewhere, supersededElsewhere] =
+                await Promise.all([
+                    repository.activeRegistrationDayIdsOnOtherTrips(
+                        db,
+                        schoolId,
+                        trip.id,
+                        candidateDayIds,
+                    ),
+                    repository.cancelledMoveOutRegistrationDayIds(
+                        db,
+                        schoolId,
+                        trip.id,
+                        candidateDayIds,
+                    ),
+                    repository.supersededCancelledRecoveryDayIds(
+                        db,
+                        schoolId,
+                        trip.id,
+                        candidateDayIds,
+                    ),
+                ]);
             for (const [dayId, closedRow] of latestClosedByDay) {
                 if (
                     activeElsewhere.has(dayId) ||
-                    !cancelledElsewhere.has(dayId)
+                    !cancelledElsewhere.has(dayId) ||
+                    supersededElsewhere.has(dayId)
                 ) {
                     continue;
                 }
