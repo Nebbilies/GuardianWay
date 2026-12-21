@@ -1078,6 +1078,8 @@ model GpsPosition {
 
   @@id([measuredAt, id], map: "pk_gps_position")
   @@index([schoolId, trackingSessionId, measuredAt(sort: Desc), id(sort: Desc)], map: "ix_gps_position_1")
+  @@index([id], map: "ix_gps_position_id")
+  @@index([sourceMessageKey], map: "ix_gps_position_source_message_key")
   @@map("gps_position")
 }
 

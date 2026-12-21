@@ -114,4 +114,17 @@ describe("GPS storage contract", () => {
             ),
         ).rejects.toMatchObject({ code: "428C9" });
     });
+
+    it("provides non-unique indexes on id and source_message_key for global key lookups", async () => {
+        const result = await db.query<{ indexname: string }>(
+            `SELECT indexname FROM pg_indexes
+             WHERE schemaname = 'public' AND tablename = 'gps_position'
+               AND indexname IN ('ix_gps_position_id', 'ix_gps_position_source_message_key')
+             ORDER BY indexname`,
+        );
+        expect(result.rows.map((r) => r.indexname)).toEqual([
+            "ix_gps_position_id",
+            "ix_gps_position_source_message_key",
+        ]);
+    });
 });
