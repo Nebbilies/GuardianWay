@@ -107,8 +107,6 @@ async function ingest(
         invalidSource();
     }
 
-    await repository.lockMeasurementKey(db, input.measurementId);
-
     const sessionIds = (
         await repository.tripSessionIds(db, schoolId, trip.id)
     ).map((row) => row.id);
@@ -133,10 +131,7 @@ async function ingest(
             ),
         };
     }
-    if (
-        replayOnly ||
-        (await repository.existsKeyGlobally(db, input.measurementId))
-    ) {
+    if (replayOnly) {
         measurementConflict();
     }
 
@@ -184,6 +179,13 @@ async function ingest(
             "Measurement timestamp is outside the active tracking window",
             "GPS_TIME_INVALID",
         );
+    }
+
+    // Only check/lock the global key registry after verifying the caller is
+    // eligible to record a new measurement, avoiding post-closure key disclosure.
+    await repository.lockMeasurementKey(db, input.measurementId);
+    if (await repository.existsKeyGlobally(db, input.measurementId)) {
+        measurementConflict();
     }
 
     const latitude = normalizeCoordinate(input.latitude);

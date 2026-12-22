@@ -187,9 +187,10 @@ it("replays identical retries idempotently and rejects conflicting payloads on t
     expect(diffAcc.body.code).toBe("GPS_MEASUREMENT_CONFLICT");
 
     // Different measuredAt with same measurementId (TimescaleDB composite PK trap) -> 409 GPS_MEASUREMENT_CONFLICT
+    await new Promise((resolve) => setTimeout(resolve, 15));
     const diffTime = await post(
         `/api/bus-trips/${trip.id}/gps-positions`,
-        { ...payload, measuredAt: new Date(baseMs + 500).toISOString() },
+        { ...payload, measuredAt: new Date(Date.now()).toISOString() },
         driver,
     ).expect(409);
     expect(diffTime.body.code).toBe("GPS_MEASUREMENT_CONFLICT");
@@ -543,7 +544,8 @@ it("enforces RBAC, driver ownership, tenant isolation, and strict input validati
 
 it("serializes concurrent duplicate/conflicting GPS pings and races cleanly against POST /complete without deadlocks", async () => {
     const { trip, assignment, session, deviceKey } = await startOpenTrip();
-    const baseMs = Math.max(Date.now(), Date.parse(session.effectiveFrom));
+    const sessionStartMs = Date.parse(session.effectiveFrom);
+    await new Promise((resolve) => setTimeout(resolve, 25));
 
     // 1) Concurrent identical pings -> one 201 and one 200 (replayed: true), 1 row stored
     const dupId = randomUUID();
@@ -551,7 +553,7 @@ it("serializes concurrent duplicate/conflicting GPS pings and races cleanly agai
         measurementId: dupId,
         trackingSessionId: session.id,
         sourceDeviceKey: deviceKey,
-        measuredAt: new Date(baseMs).toISOString(),
+        measuredAt: new Date(sessionStartMs).toISOString(),
         latitude: 10.781,
         longitude: 106.691,
         accuracyMetres: 12,
@@ -571,7 +573,7 @@ it("serializes concurrent duplicate/conflicting GPS pings and races cleanly agai
             {
                 ...dupPayload,
                 measurementId: conflictId,
-                measuredAt: new Date(baseMs + 100).toISOString(),
+                measuredAt: new Date(sessionStartMs + 5).toISOString(),
             },
             driver,
         ),
@@ -580,7 +582,7 @@ it("serializes concurrent duplicate/conflicting GPS pings and races cleanly agai
             {
                 ...dupPayload,
                 measurementId: conflictId,
-                measuredAt: new Date(baseMs + 200).toISOString(),
+                measuredAt: new Date(sessionStartMs + 10).toISOString(),
             },
             driver,
         ),
@@ -608,7 +610,7 @@ it("serializes concurrent duplicate/conflicting GPS pings and races cleanly agai
             ...dupPayload,
             measurementId: racePingId,
             measuredAt: new Date(
-                Math.max(Date.now(), baseMs + 300),
+                Math.max(Date.now(), sessionStartMs + 15),
             ).toISOString(),
         },
         driver,
@@ -660,14 +662,14 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
         driver,
     ).expect(200);
 
+    const latestStartMs = Math.max(
+        Date.parse(firstTrip.session.effectiveFrom),
+        Date.parse(secondStart.body.trackingSession.effectiveFrom),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
     const sharedId = randomUUID();
-    const sharedMeasuredAt = new Date(
-        Math.max(
-            Date.now(),
-            Date.parse(firstTrip.session.effectiveFrom),
-            Date.parse(secondStart.body.trackingSession.effectiveFrom),
-        ),
-    ).toISOString();
+    const sharedMeasuredAt = new Date(latestStartMs).toISOString();
 
     await post(
         `/api/bus-trips/${firstTrip.trip.id}/gps-positions`,
@@ -703,9 +705,7 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
             measurementId: sharedId,
             trackingSessionId: secondStart.body.trackingSession.id,
             sourceDeviceKey: "drv-cross-2",
-            measuredAt: new Date(
-                Date.parse(sharedMeasuredAt) + 500,
-            ).toISOString(),
+            measuredAt: new Date(latestStartMs + 5).toISOString(),
             latitude: 10.78,
             longitude: 106.69,
         },
@@ -715,11 +715,6 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
 
     // Concurrent competing cross-trip uses of the same measurementId with different measuredAt serialize so only one succeeds
     const racedId = randomUUID();
-    const raceBase = Math.max(
-        Date.now(),
-        Date.parse(firstTrip.session.effectiveFrom),
-        Date.parse(secondStart.body.trackingSession.effectiveFrom),
-    );
     const [raceA, raceB] = await Promise.all([
         post(
             `/api/bus-trips/${firstTrip.trip.id}/gps-positions`,
@@ -727,7 +722,7 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
                 measurementId: racedId,
                 trackingSessionId: firstTrip.session.id,
                 sourceDeviceKey: "drv-cross-1",
-                measuredAt: new Date(raceBase + 100).toISOString(),
+                measuredAt: new Date(latestStartMs + 10).toISOString(),
                 latitude: 10.781,
                 longitude: 106.691,
             },
@@ -739,7 +734,7 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
                 measurementId: racedId,
                 trackingSessionId: secondStart.body.trackingSession.id,
                 sourceDeviceKey: "drv-cross-2",
-                measuredAt: new Date(raceBase + 250).toISOString(),
+                measuredAt: new Date(latestStartMs + 15).toISOString(),
                 latitude: 10.782,
                 longitude: 106.692,
             },
@@ -756,6 +751,30 @@ it("rejects cross-trip reuse of the same (measuredAt, measurementId) key without
             },
         }),
     ).toBe(1);
+
+    // Completing secondTrip must not disclose whether a foreign measurementId exists elsewhere
+    await post(
+        `/api/bus-trips/${secondTrip.id}/complete`,
+        {
+            expectedDataVersion: secondStart.body.trip.dataVersion,
+            expectedAssignmentId: secondStart.body.assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(200);
+    const closedWithKnownKey = await post(
+        `/api/bus-trips/${secondTrip.id}/gps-positions`,
+        {
+            measurementId: sharedId,
+            trackingSessionId: secondStart.body.trackingSession.id,
+            sourceDeviceKey: "drv-cross-2",
+            measuredAt: sharedMeasuredAt,
+            latitude: 10.78,
+            longitude: 106.69,
+        },
+        driver,
+    ).expect(409);
+    expect(closedWithKnownKey.body.code).toBe("TRIP_NOT_OPEN");
 });
 
 it("excludes accuracy-less GPS reports from public landing-proof metrics while counting accuracy-bearing ACCEPTED reports", async () => {
@@ -806,4 +825,62 @@ it("excludes accuracy-less GPS reports from public landing-proof metrics while c
         .expect(200);
     expect(afterAccurate.body.metrics.trackingLogsLast24Hours).toBe(1);
     expect(afterAccurate.body.metrics.latestTrackingAt).toBe(measuredAccurate);
+});
+
+it("rejects future-dated measurements by default and excludes post-session-end measurements from public landing-proof even with skew override", async () => {
+    const { trip, assignment, session, deviceKey } =
+        await startOpenTrip("drv-skew-1");
+
+    // Default skew = 0ms -> future measuredAt rejected with 409 GPS_TIME_INVALID
+    const futureDefault = await post(
+        `/api/bus-trips/${trip.id}/gps-positions`,
+        {
+            measurementId: randomUUID(),
+            trackingSessionId: session.id,
+            sourceDeviceKey: deviceKey,
+            measuredAt: new Date(Date.now() + 5_000).toISOString(),
+            latitude: 10.78,
+            longitude: 106.69,
+            accuracyMetres: 10,
+        },
+        driver,
+    ).expect(409);
+    expect(futureDefault.body.code).toBe("GPS_TIME_INVALID");
+
+    // With explicit skew override, a future-dated measurement that outlives session closure
+    // must still be excluded from /api/public/landing-proof once its timestamp arrives
+    process.env.GPS_MAX_FUTURE_SKEW_MS = "5000";
+    const skewedMeasuredAt = new Date(Date.now() + 300).toISOString();
+    await post(
+        `/api/bus-trips/${trip.id}/gps-positions`,
+        {
+            measurementId: randomUUID(),
+            trackingSessionId: session.id,
+            sourceDeviceKey: deviceKey,
+            measuredAt: skewedMeasuredAt,
+            latitude: 10.785,
+            longitude: 106.695,
+            accuracyMetres: 8,
+        },
+        driver,
+    ).expect(201);
+
+    await post(
+        `/api/bus-trips/${trip.id}/complete`,
+        {
+            expectedDataVersion: trip.dataVersion,
+            expectedAssignmentId: assignment.id,
+            vehicleCheckConfirmed: true,
+        },
+        driver,
+    ).expect(200);
+
+    // Wait past skewedMeasuredAt so measuredAt <= now, yet measuredAt > session.endedAt
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    const landing = await request(app)
+        .get("/api/public/landing-proof")
+        .expect(200);
+    expect(landing.body.metrics.trackingLogsLast24Hours).toBe(0);
+    expect(landing.body.metrics.latestTrackingAt).toBeNull();
 });
