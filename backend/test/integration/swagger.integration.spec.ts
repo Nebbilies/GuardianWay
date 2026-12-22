@@ -97,6 +97,37 @@ it("publishes mounted operations and groups transport fixtures by module", async
         gpsIngest.responses["200"].content["application/json"].schema
             .properties,
     ).toHaveProperty("replayed");
+    expect(mounted).toContain("get /api/trip-tracking");
+    expect(mounted).toContain("get /api/trip-tracking/{tripId}");
+    const trackingList = spec.paths["/api/trip-tracking"].get;
+    expect(trackingList.description).toContain(
+        "Access: SCHOOL_ADMIN or PARENT.",
+    );
+    expect(
+        trackingList.parameters.map((item: { name: string }) => item.name),
+    ).toEqual(
+        expect.arrayContaining([
+            "page",
+            "limit",
+            "serviceDate",
+            "direction",
+            "status",
+            "tripId",
+            "studentId",
+        ]),
+    );
+    const trackingDetail = spec.paths["/api/trip-tracking/{tripId}"].get;
+    expect(trackingDetail.description).toContain(
+        "Access: SCHOOL_ADMIN or PARENT.",
+    );
+    expect(
+        trackingDetail.responses["200"].content["application/json"].schema
+            .properties,
+    ).toHaveProperty("plannedStops");
+    expect(
+        trackingDetail.responses["200"].content["application/json"].schema
+            .properties,
+    ).toHaveProperty("freshness");
     expect(spec.paths["/api/bus-trips/{id}/start"].post.description).toContain(
         "Access: assigned DRIVER.",
     );
