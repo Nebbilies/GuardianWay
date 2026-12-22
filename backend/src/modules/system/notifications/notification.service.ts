@@ -159,6 +159,66 @@ export async function publishAbsenceNotification(
     );
 }
 
+const stopChangeNotificationCopy = {
+    PENDING: {
+        title: "Stop-change request submitted",
+        body: "A stop-change request is awaiting coordinator review. The current trip stop is unchanged.",
+        eventKind: "STOP_CHANGE_SUBMITTED",
+    },
+    APPROVED: {
+        title: "Stop-change request approved",
+        body: "The school approved the stop-change request and updated the trip passenger list.",
+        eventKind: "STOP_CHANGE_APPROVED",
+    },
+    REJECTED: {
+        title: "Stop-change request declined",
+        body: "The school declined the stop-change request and kept the current trip stop unchanged.",
+        eventKind: "STOP_CHANGE_REJECTED",
+    },
+} as const;
+
+export async function publishStopChangeNotification(
+    db: Database,
+    event: {
+        schoolId: string;
+        requestId: string;
+        tripId: string | null;
+        studentId: string;
+        actorId: string;
+        at: Date;
+        status: "PENDING" | "APPROVED" | "REJECTED";
+        occurrenceKeySuffix?: string;
+        accountIds: string[];
+    },
+) {
+    const copy = stopChangeNotificationCopy[event.status];
+    const occurrenceKey = event.occurrenceKeySuffix
+        ? `stop-change:${event.requestId}:${event.status}:${event.occurrenceKeySuffix}`
+        : `stop-change:${event.requestId}:${event.status}`;
+    return repository.publish(
+        db,
+        {
+            schoolId: event.schoolId,
+            title: copy.title,
+            body: copy.body,
+            navigationKind: "STOP_CHANGE_REQUEST",
+            eventKind: copy.eventKind,
+            occurredAt: event.at,
+            actorId: event.actorId,
+            contextTripId: event.tripId,
+            contextStudentId: event.studentId,
+            occurrenceKey,
+            actionSnapshot: {
+                requestId: event.requestId,
+                tripId: event.tripId,
+                status: event.status,
+            },
+            originStopChangeRequestId: event.requestId,
+        },
+        event.accountIds,
+    );
+}
+
 export const notificationService = {
     async inbox(actor: Principal, query: unknown) {
         const scoped = requireSchoolRoles(actor, roles),
@@ -188,7 +248,9 @@ export const notificationService = {
                     title: row.notificationIdRef.title,
                     body: row.notificationIdRef.body,
                     eventKind: row.notificationIdRef.eventKind,
-                    requestId: row.notificationIdRef.originAbsenceRequestId,
+                    requestId:
+                        row.notificationIdRef.originAbsenceRequestId ??
+                        row.notificationIdRef.originStopChangeRequestId,
                     tripId: row.notificationIdRef.contextTripId,
                     createdAt: row.createdAt,
                     readAt: row.readAt,

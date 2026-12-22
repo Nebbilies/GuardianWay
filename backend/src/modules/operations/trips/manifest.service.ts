@@ -25,6 +25,7 @@ import {
     stopSnapshotSchema,
 } from "../../planning/route-plans";
 import { requireVehicle } from "../../records/vehicles";
+import { requireStudent } from "../../records/students";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { manifestRegenerationBody } from "./manifest.contracts";
 import { manifestRepository as repository } from "./manifest.repository";
@@ -126,11 +127,11 @@ export function manifestChangeInstant(
 export async function requireNoManifestOperationalChanges(
     db: Database,
     trip: Trip,
-    allowAppliedAbsences = false,
+    allowPreTripOverlays = false,
 ) {
     if (
-        allowAppliedAbsences &&
-        (await repository.onlyAppliedAbsences(db, trip.schoolId, trip.id))
+        allowPreTripOverlays &&
+        (await repository.onlyPreTripOverlays(db, trip.schoolId, trip.id))
     ) {
         return;
     }
@@ -206,7 +207,12 @@ export async function requireManifestCapacity(
 }
 
 async function readSaved(db: Database, trip: Trip) {
-    const passengers = await repository.passengers(db, trip.schoolId, trip.id);
+    const passengers = await repository.passengers(
+        db,
+        trip.schoolId,
+        trip.id,
+        trip.cancelledAt,
+    );
     const events = await attendanceRepository.history(
         db,
         trip.schoolId,
@@ -291,10 +297,10 @@ export async function prepareTripManifest(
     const trip = await lockManifestTrip(db, schoolId, tripId);
     requirePlannedTrip(trip, options.expectedDataVersion);
     await authorizeTripDriver(db, actor, trip);
-    const preserveAbsences =
+    const preserveOverlays =
         (options.allowAppliedAbsences || options.preserveAppliedAbsences) &&
-        (await repository.onlyAppliedAbsences(db, schoolId, tripId));
-    if (!preserveAbsences) {
+        (await repository.onlyPreTripOverlays(db, schoolId, tripId));
+    if (!preserveOverlays) {
         await requireNoManifestOperationalChanges(db, trip);
     }
     const { schedule } = await tripBasis(db, trip);
@@ -307,7 +313,93 @@ export async function prepareTripManifest(
         },
         db,
     );
-    const targets = assignments.map((assignment) => {
+    const history = await repository.history(db, schoolId, trip.id);
+    const current = history.filter((row) => !row.effectiveTo);
+    const movedOut = await repository.movedOutRegistrationDayIds(
+        db,
+        schoolId,
+        trip.id,
+        assignments.map((a) => a.registrationDayId),
+    );
+    const activeByDay = new Map(
+        current.map((row) => [row.registrationDayId, row]),
+    );
+    const resolveActiveStop = (tripStopId: string) => {
+        const direct = trip.stops.find((stop) => stop.id === tripStopId);
+        if (direct) {
+            return direct;
+        }
+        const historical = trip.stopHistory.find(
+            (stop) => stop.id === tripStopId,
+        );
+        return historical
+            ? trip.stops.find(
+                  (stop) => stop.logicalStopKey === historical.logicalStopKey,
+              )
+            : undefined;
+    };
+    const targets: {
+        studentId: string;
+        registrationDayId: string;
+        plannedPassengerId: string | null;
+        tripStopId: string;
+        stopChangeRequestId: string | null;
+    }[] = [];
+    for (const assignment of assignments) {
+        if (movedOut.has(assignment.registrationDayId)) {
+            continue;
+        }
+        const existingOverlay = preserveOverlays
+            ? activeByDay.get(assignment.registrationDayId)
+            : undefined;
+        if (
+            existingOverlay &&
+            existingOverlay.stopChangeRequestId &&
+            trip.stops.some((stop) => stop.id === existingOverlay.tripStopId)
+        ) {
+            targets.push({
+                studentId: assignment.studentId,
+                registrationDayId: assignment.registrationDayId,
+                plannedPassengerId:
+                    existingOverlay.plannedPassengerId === null
+                        ? null
+                        : assignment.plannedPassengerId,
+                tripStopId: existingOverlay.tripStopId,
+                stopChangeRequestId: existingOverlay.stopChangeRequestId,
+            });
+            continue;
+        }
+        // If this student had an approved same-trip stop change on this trip before
+        // moving to another trip that was later cancelled, restore that stop and
+        // its stop-change binding instead of falling back to the original stop.
+        const closedOverlay =
+            !existingOverlay && preserveOverlays
+                ? history.find(
+                      (row) =>
+                          row.effectiveTo !== null &&
+                          row.studentId === assignment.studentId &&
+                          row.registrationDayId ===
+                              assignment.registrationDayId &&
+                          row.stopChangeRequestId !== null &&
+                          row.disposition === "EXPECTED",
+                  )
+                : undefined;
+        const closedOverlayStop = closedOverlay
+            ? resolveActiveStop(closedOverlay.tripStopId)
+            : undefined;
+        if (closedOverlay && closedOverlayStop) {
+            targets.push({
+                studentId: assignment.studentId,
+                registrationDayId: assignment.registrationDayId,
+                plannedPassengerId:
+                    closedOverlay.plannedPassengerId === null
+                        ? null
+                        : assignment.plannedPassengerId,
+                tripStopId: closedOverlayStop.id,
+                stopChangeRequestId: closedOverlay.stopChangeRequestId,
+            });
+            continue;
+        }
         const stops = trip.stops.filter(
             (stop) =>
                 stop.plannedStopId === assignment.plannedStopId &&
@@ -319,18 +411,132 @@ export async function prepareTripManifest(
                 "MANIFEST_STOP_MISMATCH",
             );
         }
-        return { ...assignment, tripStopId: stops[0]!.id };
-    });
+        targets.push({
+            studentId: assignment.studentId,
+            registrationDayId: assignment.registrationDayId,
+            plannedPassengerId: assignment.plannedPassengerId,
+            tripStopId: stops[0]!.id,
+            stopChangeRequestId: null,
+        });
+    }
+    if (preserveOverlays) {
+        const requireActiveOverlayStudent = async (studentId: string) => {
+            const student = await requireStudent(schoolId, studentId, db).catch(
+                (error: unknown) => {
+                    if (error instanceof NotFoundError) {
+                        return null;
+                    }
+                    throw error;
+                },
+            );
+            if (!student || student.status !== "ACTIVE") {
+                throw new ConflictError(
+                    "Student is no longer active for stop-change passenger",
+                    "MANIFEST_SOURCE_INVALID",
+                );
+            }
+        };
+        for (const row of current) {
+            if (
+                row.plannedPassengerId === null &&
+                row.stopChangeRequestId !== null &&
+                !targets.some(
+                    (target) =>
+                        target.registrationDayId === row.registrationDayId,
+                )
+            ) {
+                if (!trip.stops.some((stop) => stop.id === row.tripStopId)) {
+                    throw new ConflictError(
+                        "Stop-change passenger references an inactive trip stop",
+                        "MANIFEST_STOP_MISMATCH",
+                    );
+                }
+                await requireActiveOverlayStudent(row.studentId);
+                targets.push({
+                    studentId: row.studentId,
+                    registrationDayId: row.registrationDayId,
+                    plannedPassengerId: null,
+                    tripStopId: row.tripStopId,
+                    stopChangeRequestId: row.stopChangeRequestId,
+                });
+            }
+        }
+        // Chained cross-trip move recovery (T1 -> T2 -> T3, then T3 cancelled):
+        // if T2 has a closed non-planned overlay row whose receiving trip was
+        // cancelled and no other non-cancelled trip currently holds that day,
+        // allow T2 to restore the closed overlay without duplicating across trips.
+        const latestClosedByDay = new Map<string, TripPassenger>();
+        for (const row of history) {
+            if (
+                row.effectiveTo !== null &&
+                row.plannedPassengerId === null &&
+                row.stopChangeRequestId !== null &&
+                row.disposition === "EXPECTED" &&
+                !activeByDay.has(row.registrationDayId) &&
+                !targets.some(
+                    (target) =>
+                        target.registrationDayId === row.registrationDayId,
+                ) &&
+                !latestClosedByDay.has(row.registrationDayId)
+            ) {
+                latestClosedByDay.set(row.registrationDayId, row);
+            }
+        }
+        if (latestClosedByDay.size > 0) {
+            const candidateDayIds = [...latestClosedByDay.keys()];
+            const [activeElsewhere, cancelledElsewhere, supersededElsewhere] =
+                await Promise.all([
+                    repository.activeRegistrationDayIdsOnOtherTrips(
+                        db,
+                        schoolId,
+                        trip.id,
+                        candidateDayIds,
+                    ),
+                    repository.cancelledMoveOutRegistrationDayIds(
+                        db,
+                        schoolId,
+                        trip.id,
+                        candidateDayIds,
+                    ),
+                    repository.supersededCancelledRecoveryDayIds(
+                        db,
+                        schoolId,
+                        trip.id,
+                        candidateDayIds,
+                    ),
+                ]);
+            for (const [dayId, closedRow] of latestClosedByDay) {
+                if (
+                    activeElsewhere.has(dayId) ||
+                    !cancelledElsewhere.has(dayId) ||
+                    supersededElsewhere.has(dayId)
+                ) {
+                    continue;
+                }
+                const activeStop = resolveActiveStop(closedRow.tripStopId);
+                if (!activeStop) {
+                    continue;
+                }
+                await requireActiveOverlayStudent(closedRow.studentId);
+                targets.push({
+                    studentId: closedRow.studentId,
+                    registrationDayId: closedRow.registrationDayId,
+                    plannedPassengerId: null,
+                    tripStopId: activeStop.id,
+                    stopChangeRequestId: closedRow.stopChangeRequestId,
+                });
+            }
+        }
+    }
     await requireManifestCapacity(db, trip, targets.length);
-    const history = await repository.history(db, schoolId, trip.id);
-    const current = history.filter((row) => !row.effectiveTo);
     const same = (row: TripPassenger, target: (typeof targets)[number]) =>
         row.studentId === target.studentId &&
         row.registrationDayId === target.registrationDayId &&
         row.plannedPassengerId === target.plannedPassengerId &&
         row.tripStopId === target.tripStopId &&
+        row.stopChangeRequestId === target.stopChangeRequestId &&
         (row.disposition === "EXPECTED" ||
-            (preserveAbsences &&
+            (preserveOverlays &&
                 row.disposition === "ABSENT_APPROVED" &&
                 !!row.absenceRequestId));
     const removed = current.filter(
@@ -339,13 +545,32 @@ export async function prepareTripManifest(
     const added = targets.filter(
         (target) => !current.some((row) => same(row, target)),
     );
+    const cancelledMoveOuts = added.length
+        ? await repository.cancelledMoveOutRegistrationDayIds(
+              db,
+              schoolId,
+              trip.id,
+              added.map((target) => target.registrationDayId),
+          )
+        : new Set<string>();
+    const isCancelledMoveRestore = (target: (typeof targets)[number]) =>
+        cancelledMoveOuts.has(target.registrationDayId) &&
+        history.some(
+            (row) =>
+                row.studentId === target.studentId &&
+                row.registrationDayId === target.registrationDayId &&
+                row.effectiveTo !== null,
+        );
+    const unexpectedAdded = added.filter(
+        (target) => !isCancelledMoveRestore(target),
+    );
     if (
-        preserveAbsences &&
+        preserveOverlays &&
         !options.preserveAppliedAbsences &&
-        (removed.length || added.length)
+        (removed.length || unexpectedAdded.length)
     ) {
         throw new ConflictError(
-            "Assignments changed after an absence was applied",
+            "Assignments changed after an operational overlay was applied",
             "MANIFEST_HAS_OPERATIONAL_CHANGES",
         );
     }
@@ -361,7 +586,7 @@ export async function prepareTripManifest(
         const previous = history.find(
             (row) => row.studentId === target.studentId,
         );
-        const absence = preserveAbsences
+        const absence = preserveOverlays
             ? history.find(
                   (row) =>
                       row.studentId === target.studentId &&
@@ -371,7 +596,7 @@ export async function prepareTripManifest(
               )
             : undefined;
         if (
-            preserveAbsences &&
+            preserveOverlays &&
             !absence &&
             history.some(
                 (row) =>
@@ -394,9 +619,13 @@ export async function prepareTripManifest(
             previousPassengerId: previous?.id,
             disposition: absence ? "ABSENT_APPROVED" : "EXPECTED",
             absenceRequestId: absence?.absenceRequestId,
+            stopChangeRequestId: target.stopChangeRequestId,
             effectiveFrom: at,
             changedById: actor.accountId,
-            changeReason: options.reason,
+            changeReason: isCancelledMoveRestore(target)
+                ? (options.reason ??
+                  "Restored after receiving trip cancellation")
+                : options.reason,
         });
         addedIds.push(row.id);
     }

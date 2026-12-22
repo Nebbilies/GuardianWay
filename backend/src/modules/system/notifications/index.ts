@@ -1,5 +1,6 @@
 export {
     publishAbsenceNotification,
+    publishStopChangeNotification,
     inboxQuery,
     inboxRow,
     pushEndpointBody,
