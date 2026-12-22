@@ -153,38 +153,67 @@ export async function latestPositionsByTrip(
         return [];
     }
     return db.$queryRaw<LatestPositionRow[]>`
-        SELECT DISTINCT ON (ta.trip_id)
-          ta.trip_id AS "tripId",
-          g.id,
-          g.measured_at AS "measuredAt",
-          g.received_at AS "receivedAt",
-          g.latitude,
-          g.longitude,
-          g.accuracy_metres AS "accuracyMetres",
-          g.quality_status AS "qualityStatus",
-          g.quality_reason AS "qualityReason",
-          ta.id AS "assignmentId",
-          ta.vehicle_id AS "vehicleId",
-          v.code AS "vehicleCode"
-        FROM trip_assignment ta
-        JOIN tracking_session ts
-          ON ts.school_id = ta.school_id
-         AND ts.assignment_id = ta.id
-        JOIN gps_position g
-          ON g.school_id = ts.school_id
-         AND g.tracking_session_id = ts.id
-        LEFT JOIN vehicle v
-          ON v.school_id = ta.school_id
-         AND v.id = ta.vehicle_id
-        WHERE ta.school_id = ${schoolId}::uuid
-          AND ta.trip_id = ANY(${tripIds}::uuid[])
-          AND g.measured_at >= ta.effective_from
-          AND (ta.effective_to IS NULL OR g.measured_at <= ta.effective_to)
-          AND g.measured_at >= ts.effective_from
-          AND (ts.effective_to IS NULL OR g.measured_at <= ts.effective_to)
-          AND (ts.ended_at IS NULL OR g.measured_at <= ts.ended_at)
-          AND g.measured_at <= ${evaluatedAt}
-        ORDER BY ta.trip_id, g.measured_at DESC, g.id DESC`;
+        SELECT DISTINCT ON (s.trip_id)
+          s.trip_id AS "tripId",
+          s.id,
+          s.measured_at AS "measuredAt",
+          s.received_at AS "receivedAt",
+          s.latitude,
+          s.longitude,
+          s.accuracy_metres AS "accuracyMetres",
+          s.quality_status AS "qualityStatus",
+          s.quality_reason AS "qualityReason",
+          s.assignment_id AS "assignmentId",
+          s.vehicle_id AS "vehicleId",
+          s.vehicle_code AS "vehicleCode"
+        FROM (
+          SELECT
+            ta.trip_id,
+            g.id,
+            g.measured_at,
+            g.received_at,
+            g.latitude,
+            g.longitude,
+            g.accuracy_metres,
+            g.quality_status,
+            g.quality_reason,
+            ta.id AS assignment_id,
+            ta.vehicle_id,
+            v.code AS vehicle_code
+          FROM trip_assignment ta
+          JOIN tracking_session ts
+            ON ts.school_id = ta.school_id
+           AND ts.assignment_id = ta.id
+          LEFT JOIN vehicle v
+            ON v.school_id = ta.school_id
+           AND v.id = ta.vehicle_id
+          CROSS JOIN LATERAL (
+            SELECT
+              g.id,
+              g.measured_at,
+              g.received_at,
+              g.latitude,
+              g.longitude,
+              g.accuracy_metres,
+              g.quality_status,
+              g.quality_reason
+            FROM gps_position g
+            WHERE g.school_id = ts.school_id
+              AND g.tracking_session_id = ts.id
+              AND g.measured_at >= GREATEST(ta.effective_from, ts.effective_from)
+              AND g.measured_at <= LEAST(
+                ${evaluatedAt}::timestamptz,
+                COALESCE(ta.effective_to, 'infinity'::timestamptz),
+                COALESCE(ts.effective_to, 'infinity'::timestamptz),
+                COALESCE(ts.ended_at, 'infinity'::timestamptz)
+              )
+            ORDER BY g.measured_at DESC, g.id DESC
+            LIMIT 1
+          ) g
+          WHERE ta.school_id = ${schoolId}::uuid
+            AND ta.trip_id = ANY(${tripIds}::uuid[])
+        ) s
+        ORDER BY s.trip_id, s.measured_at DESC, s.id DESC`;
 }
 
 export async function parentTripStudents(

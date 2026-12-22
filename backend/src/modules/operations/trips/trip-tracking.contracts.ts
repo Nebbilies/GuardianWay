@@ -36,7 +36,18 @@ export const tripTrackingQuery = listQuerySchema
         tripId: id.toLowerCase().optional(),
         studentId: id.toLowerCase().optional(),
     })
-    .strict();
+    .strict()
+    .refine(
+        (q) =>
+            !q.status ||
+            q.status === "OPEN" ||
+            Boolean(q.serviceDate || q.tripId),
+        {
+            message:
+                "Supply serviceDate or tripId when filtering by a non-OPEN status",
+            path: ["serviceDate"],
+        },
+    );
 
 export const tripTrackingDetailQuery = z
     .object({

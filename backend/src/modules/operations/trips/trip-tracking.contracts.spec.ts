@@ -43,12 +43,28 @@ describe("trip-tracking contracts", () => {
             { direction: "pickup" },
             { direction: "ROUND_TRIP" },
             { status: "ACTIVE" },
+            { status: "COMPLETED" },
+            { status: "PLANNED" },
+            { status: "CANCELLED" },
             { tripId: "not-a-uuid" },
             { studentId: "not-a-uuid" },
             { schoolId: randomUUID() },
         ]) {
             expect(() => tripTrackingQuery.parse(bad)).toThrow();
         }
+
+        expect(
+            tripTrackingQuery.parse({
+                status: "COMPLETED",
+                serviceDate: "2026-09-08",
+            }),
+        ).toMatchObject({ status: "COMPLETED", serviceDate: "2026-09-08" });
+        expect(
+            tripTrackingQuery.parse({
+                status: "CANCELLED",
+                tripId: randomUUID(),
+            }).status,
+        ).toBe("CANCELLED");
 
         expect(() =>
             tripTrackingDetailQuery.parse({ studentId: "bad" }),
