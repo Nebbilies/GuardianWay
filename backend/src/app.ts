@@ -25,6 +25,7 @@ import {
 } from "./modules/operations/trips/trip.routes";
 import { publicRouter } from "./modules/public-reporting/public.routes";
 import { tripResultsRouter } from "./modules/operations/trips/trip-results.routes";
+import { tripTrackingRouter } from "./modules/operations/trips/trip-tracking.routes";
 import healthRoutes from "./routes/health.routes";
 import { authenticate } from "./middlewares/auth.middleware";
 import { authorize } from "./middlewares/authorize.middleware";
@@ -164,6 +165,12 @@ app.use(
     authenticate,
     authorize(["SCHOOL_ADMIN", "PARENT"]),
     tripResultsRouter,
+);
+app.use(
+    "/api/trip-tracking",
+    authenticate,
+    authorize(["SCHOOL_ADMIN", "PARENT"]),
+    tripTrackingRouter,
 );
 app.use("/api/absence-requests", authenticate, absenceRouter);
 app.use("/api/notifications", authenticate, notificationRouter);
