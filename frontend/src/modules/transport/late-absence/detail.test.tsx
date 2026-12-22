@@ -70,9 +70,7 @@ function show(refreshed: LateAbsence) {
 }
 
 async function open(action: string) {
-    fireEvent.click(
-        await screen.findByRole("button", { name: action }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: action }));
     const dialog = within(screen.getByRole("dialog"));
     fireEvent.change(dialog.getByRole("textbox", { name: /căn cứ xử lý/i }), {
         target: { value: note },
