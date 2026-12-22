@@ -116,15 +116,45 @@ describe("GPS storage contract", () => {
     });
 
     it("provides non-unique indexes on id and source_message_key for global key lookups", async () => {
-        const result = await db.query<{ indexname: string }>(
-            `SELECT indexname FROM pg_indexes
-             WHERE schemaname = 'public' AND tablename = 'gps_position'
-               AND indexname IN ('ix_gps_position_id', 'ix_gps_position_source_message_key')
-             ORDER BY indexname`,
+        const result = await db.query<{
+            name: string;
+            is_unique: boolean;
+            is_partial: boolean;
+            columns: string[];
+        }>(
+            `SELECT
+                idx.relname AS name,
+                i.indisunique AS is_unique,
+                i.indpred IS NOT NULL AS is_partial,
+                ARRAY(
+                    SELECT a.attname::text
+                    FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+                    JOIN pg_attribute a
+                      ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                    ORDER BY k.ord
+                ) AS columns
+             FROM pg_index i
+             JOIN pg_class tbl ON tbl.oid = i.indrelid
+             JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+             JOIN pg_class idx ON idx.oid = i.indexrelid
+             WHERE ns.nspname = 'public'
+               AND tbl.relname = 'gps_position'
+               AND idx.relname IN ('ix_gps_position_id', 'ix_gps_position_source_message_key')
+             ORDER BY idx.relname`,
         );
-        expect(result.rows.map((r) => r.indexname)).toEqual([
-            "ix_gps_position_id",
-            "ix_gps_position_source_message_key",
+        expect(result.rows).toEqual([
+            {
+                name: "ix_gps_position_id",
+                is_unique: false,
+                is_partial: false,
+                columns: ["id"],
+            },
+            {
+                name: "ix_gps_position_source_message_key",
+                is_unique: false,
+                is_partial: false,
+                columns: ["source_message_key"],
+            },
         ]);
     });
 });
