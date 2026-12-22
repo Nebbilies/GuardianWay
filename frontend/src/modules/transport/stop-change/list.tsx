@@ -21,6 +21,9 @@ import {
     statusLabels,
 } from "./presentation";
 
+const queueColumns =
+    "lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_1rem]";
+
 export function StopChangeList() {
     const router = useRouter();
     const search = useSearchParams();
@@ -73,7 +76,7 @@ export function StopChangeList() {
                 </Button>
             }
         >
-            <div className="flex flex-wrap gap-x-4 gap-y-2 border-b pb-4">
+            <div className="gw-filters">
                 <label className="grid gap-1 text-sm font-medium">
                     Trạng thái
                     <select
@@ -122,124 +125,147 @@ export function StopChangeList() {
                     </select>
                 </label>
             </div>
-            {query.error ? <ErrorNotice error={query.error} /> : null}
-            {query.isLoading && (
-                <p className="py-4 text-muted-foreground" role="status">
-                    Đang tải yêu cầu…
-                </p>
-            )}
-            {!query.error && query.data?.data.length === 0 && (
-                <p className="py-4" role="status">
-                    Không có yêu cầu phù hợp với bộ lọc.
-                </p>
-            )}
-            {!!query.data?.data.length && (
-                <div className="space-y-3">
-                    <div
-                        className="hidden grid-cols-[1.2fr_1fr_2fr_1fr_auto] gap-4 border-b pb-2 text-sm text-muted-foreground lg:grid"
-                        aria-hidden="true"
-                    >
-                        <span>Học sinh</span>
-                        <span>Ngày và chiều</span>
-                        <span>Điểm lúc gửi và điểm xin đổi</span>
-                        <span>Trạng thái</span>
-                        <span className="w-6" />
+            <div className="gw-table-panel">
+                {query.error && (
+                    <div className="px-4 py-3">
+                        <ErrorNotice error={query.error} />
                     </div>
-                    <ul className="divide-y">
-                        {query.data.data.map((row) => (
-                            <li key={row.id}>
-                                <Link
-                                    href={
-                                        queuePath + "/" + row.id + filterSuffix
-                                    }
-                                    className="grid min-w-0 gap-x-4 gap-y-2 rounded-sm px-1 py-3 break-words hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring lg:grid-cols-[1.2fr_1fr_2fr_1fr_auto] lg:items-start"
-                                >
-                                    <span className="min-w-0">
-                                        <span className="block font-semibold">
-                                            {row.student.name}
-                                        </span>
-                                        <span className="text-sm text-muted-foreground">
-                                            {row.student.code}
-                                        </span>
-                                    </span>
-                                    <span className="min-w-0 text-sm">
-                                        <span className="block">
-                                            {formatServiceDate(row.serviceDate)}
-                                        </span>
-                                        {directionLabels[row.direction]}
-                                    </span>
-                                    <span className="min-w-0 space-y-1 text-sm">
-                                        <span className="block text-muted-foreground">
-                                            <span className="sr-only">
-                                                Điểm lúc gửi{" "}
+                )}
+                {query.isLoading && (
+                    <p
+                        className="px-4 py-3 text-sm text-muted-foreground"
+                        role="status"
+                    >
+                        Đang tải yêu cầu…
+                    </p>
+                )}
+                {!query.error && query.data?.data.length === 0 && (
+                    <p
+                        className="px-4 py-3 text-sm text-muted-foreground"
+                        role="status"
+                    >
+                        Không có yêu cầu phù hợp với bộ lọc.
+                    </p>
+                )}
+                {!!query.data?.data.length && (
+                    <>
+                        <div
+                            className={`hidden gap-4 border-b bg-muted px-4 py-3 text-sm font-semibold text-foreground lg:grid ${queueColumns}`}
+                            aria-hidden="true"
+                        >
+                            <span>Học sinh</span>
+                            <span>Ngày và chiều</span>
+                            <span>Điểm lúc gửi và điểm xin đổi</span>
+                            <span>Trạng thái</span>
+                            <span />
+                        </div>
+                        <ul className="divide-y" role="list">
+                            {query.data.data.map((row) => (
+                                <li key={row.id}>
+                                    <Link
+                                        href={
+                                            queuePath +
+                                            "/" +
+                                            row.id +
+                                            filterSuffix
+                                        }
+                                        className={`grid min-w-0 gap-x-4 gap-y-2 px-4 py-3 wrap-anywhere hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:items-start ${queueColumns}`}
+                                    >
+                                        <span className="min-w-0">
+                                            <span className="block font-semibold">
+                                                {row.student.name}
                                             </span>
-                                            {row.fromStop.name}
-                                        </span>
-                                        <span className="flex gap-2 font-medium">
-                                            <ArrowRight
-                                                aria-hidden="true"
-                                                className="mt-0.5 size-4 shrink-0"
-                                            />
-                                            <span>
-                                                <span className="sr-only">
-                                                    Điểm xin đổi{" "}
-                                                </span>
-                                                {row.requestedStop.name}
+                                            <span className="text-sm text-muted-foreground">
+                                                {row.student.code}
                                             </span>
                                         </span>
-                                    </span>
-                                    <span className="min-w-0">
-                                        <DecisionStatus status={row.status} />
-                                        {school.data && (
-                                            <span className="mt-1 block text-xs text-muted-foreground">
-                                                {formatInstant(
-                                                    row.submittedAt,
-                                                    school.data.timezone,
+                                        <span className="min-w-0 text-sm">
+                                            <span className="block">
+                                                {formatServiceDate(
+                                                    row.serviceDate,
                                                 )}
                                             </span>
-                                        )}
-                                    </span>
-                                    <ArrowRight
-                                        className="hidden size-4 text-muted-foreground lg:block"
-                                        aria-hidden="true"
-                                    />
-                                </Link>
-                            </li>
-                        ))}
-                    </ul>
-                    {metadata && metadata.pageCount > 1 && (
-                        <nav
-                            className="flex flex-wrap items-center justify-end gap-2"
-                            aria-label="Trang yêu cầu"
-                        >
-                            <Button
-                                variant="outline"
-                                disabled={metadata.previousPage === null}
-                                onClick={() =>
-                                    setFilter(
-                                        "page",
-                                        String(metadata.previousPage),
-                                    )
-                                }
+                                            {directionLabels[row.direction]}
+                                        </span>
+                                        <span className="min-w-0 space-y-1 text-sm">
+                                            <span className="block text-muted-foreground">
+                                                <span className="sr-only">
+                                                    Điểm lúc gửi{" "}
+                                                </span>
+                                                {row.fromStop.name}
+                                            </span>
+                                            <span className="flex gap-2 font-medium">
+                                                <ArrowRight
+                                                    aria-hidden="true"
+                                                    className="mt-0.5 size-4 shrink-0"
+                                                />
+                                                <span>
+                                                    <span className="sr-only">
+                                                        Điểm xin đổi{" "}
+                                                    </span>
+                                                    {row.requestedStop.name}
+                                                </span>
+                                            </span>
+                                        </span>
+                                        <span className="min-w-0">
+                                            <DecisionStatus
+                                                status={row.status}
+                                            />
+                                            {school.data && (
+                                                <span className="mt-1 block text-xs text-muted-foreground">
+                                                    {formatInstant(
+                                                        row.submittedAt,
+                                                        school.data.timezone,
+                                                    )}
+                                                </span>
+                                            )}
+                                        </span>
+                                        <ArrowRight
+                                            className="hidden size-4 text-muted-foreground lg:block"
+                                            aria-hidden="true"
+                                        />
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                        {metadata && metadata.pageCount > 1 && (
+                            <nav
+                                className="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3"
+                                aria-label="Trang yêu cầu"
                             >
-                                Trang trước
-                            </Button>
-                            <span className="text-sm tabular-nums">
-                                {metadata.currentPage} / {metadata.pageCount}
-                            </span>
-                            <Button
-                                variant="outline"
-                                disabled={metadata.nextPage === null}
-                                onClick={() =>
-                                    setFilter("page", String(metadata.nextPage))
-                                }
-                            >
-                                Trang sau
-                            </Button>
-                        </nav>
-                    )}
-                </div>
-            )}
+                                <Button
+                                    variant="outline"
+                                    disabled={metadata.previousPage === null}
+                                    onClick={() =>
+                                        setFilter(
+                                            "page",
+                                            String(metadata.previousPage),
+                                        )
+                                    }
+                                >
+                                    Trang trước
+                                </Button>
+                                <span className="text-sm tabular-nums">
+                                    {metadata.currentPage} /{" "}
+                                    {metadata.pageCount}
+                                </span>
+                                <Button
+                                    variant="outline"
+                                    disabled={metadata.nextPage === null}
+                                    onClick={() =>
+                                        setFilter(
+                                            "page",
+                                            String(metadata.nextPage),
+                                        )
+                                    }
+                                >
+                                    Trang sau
+                                </Button>
+                            </nav>
+                        )}
+                    </>
+                )}
+            </div>
         </ListPage>
     );
 }

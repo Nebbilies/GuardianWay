@@ -205,7 +205,7 @@ export function StopChangeDetail({
             {query.isLoading && <p role="status">Đang tải yêu cầu…</p>}
             {row && context && (
                 <>
-                    <section className="space-y-4 border-b pb-5">
+                    <section className="space-y-4 rounded-lg border bg-card p-4 text-card-foreground sm:p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
                                 <h2 className="text-2xl font-semibold">
@@ -237,7 +237,7 @@ export function StopChangeDetail({
                                 )}
                             </Field>
                         </dl>
-                        <dl className="grid gap-4 border-t pt-4 sm:grid-cols-2">
+                        <dl className="grid gap-4 rounded-md border bg-muted/60 p-3 sm:grid-cols-2 sm:p-4">
                             <Point
                                 label="Điểm đang áp dụng trên chuyến"
                                 point={context.currentStop}
@@ -311,7 +311,7 @@ export function StopChangeDetail({
                     {pending && (
                         <form
                             onSubmit={submit}
-                            className="max-w-3xl space-y-4 rounded-md border p-4 sm:p-5"
+                            className="space-y-4 rounded-lg border bg-card p-4 text-card-foreground sm:p-5"
                         >
                             <h2 className="text-lg font-semibold">
                                 Quyết định
