@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef, useState } from 'react';
 
 import { AppText } from '@/components/app-text';
@@ -20,6 +21,7 @@ import {
   stopChangeInput,
   submissionUncertain,
   type StopChange,
+  type StopChangeSubmission,
 } from './api';
 import { loadPoints, loadStudents, stopChangeApi } from './client';
 import {
@@ -32,7 +34,6 @@ import {
 type Choice = 'student' | 'date' | 'direction' | 'point';
 const blank: AbsenceDraft = { studentId: '', serviceDate: '', direction: '' };
 type Preview = Awaited<ReturnType<typeof stopChangeApi.context>>;
-type Input = NonNullable<ReturnType<typeof stopChangeInput>>;
 
 export function StopChangeForm() {
   const [catalog, setCatalog] = useState<{
@@ -49,7 +50,7 @@ export function StopChangeForm() {
   const [previewError, setPreviewError] = useState('');
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [error, setError] = useState('');
-  const [retryInput, setRetryInput] = useState<Input>();
+  const [retryInput, setRetryInput] = useState<StopChangeSubmission>();
   const [receipt, setReceipt] = useState<StopChange>();
   const [busy, setBusy] = useState(false);
   const submitting = useRef<AbortController | null>(null);
@@ -120,12 +121,13 @@ export function StopChangeForm() {
 
   async function send() {
     if (!input || submitting.current) return;
+    const submission = retryInput ?? { ...input, requestId: randomUUID() };
     const controller = new AbortController();
     submitting.current = controller;
     setBusy(true);
     setError('');
     try {
-      const result = await stopChangeApi.submit(input, controller.signal);
+      const result = await stopChangeApi.submit(submission, controller.signal);
       if (!controller.signal.aborted) {
         setReceipt(result);
         setRetryInput(undefined);
@@ -133,7 +135,7 @@ export function StopChangeForm() {
     } catch (cause) {
       if (!controller.signal.aborted) {
         const uncertain = submissionUncertain(cause);
-        setRetryInput(uncertain ? input : undefined);
+        setRetryInput(uncertain ? submission : undefined);
         setError(
           uncertain
             ? 'Chưa rõ yêu cầu đã được lưu. Gửi lại cùng thông tin để kiểm tra.'

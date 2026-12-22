@@ -5,6 +5,7 @@ import {
 } from '../absences/contracts';
 import { parseCivilDate } from '../registrations/draft';
 import type { Direction } from '../registrations/contracts';
+import { withTripRequestTimeout } from '../trips/request-timeout';
 
 type Transport = (path: string, init?: RequestInit) => Promise<Response>;
 type Status = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -12,6 +13,22 @@ type StopChangeInput = AbsenceInput & {
   requestedStopId: string;
   reason?: string;
 };
+export type StopChangeSubmission = StopChangeInput & { requestId: string };
+
+export async function withDeadline<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal | null,
+) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    return await withTripRequestTimeout(run, controller);
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+}
 
 export function stopChangeInput(
   draft: AbsenceDraft,
@@ -116,6 +133,8 @@ const messages: Record<string, string> = {
     'Học sinh không còn trong danh sách dự kiến đi chuyến này.',
   STOP_CHANGE_ALREADY_PENDING:
     'Đã có yêu cầu chờ duyệt cho lượt này. Mở lịch sử để xem.',
+  STOP_CHANGE_REQUEST_ID_CONFLICT:
+    'Không thể khôi phục yêu cầu này. Mở lịch sử để kiểm tra.',
   STOP_CHANGE_SAME_STOP: 'Đây là điểm đang áp dụng. Hãy chọn điểm khác.',
   400: 'Kiểm tra lại ngày, chiều và điểm đã chọn.',
   401: 'Phiên đã hết hạn. Đăng nhập lại để tiếp tục.',
@@ -157,26 +176,28 @@ export function createStopChangeApi(transport: Transport) {
     decode: (value: unknown) => T,
     init?: RequestInit,
   ) {
-    const response = await transport(
-      '/api/stop-change-requests' + suffix,
-      init,
-    );
-    const body: unknown = await response.json().catch(() => undefined);
-    if (!response.ok) {
-      const code =
-        body &&
-        typeof body === 'object' &&
-        'code' in body &&
-        typeof body.code === 'string'
-          ? body.code
-          : undefined;
-      throw new StopChangeError(response.status, code);
-    }
-    try {
-      return decode(body);
-    } catch {
-      throw new StopChangeError(502);
-    }
+    return withDeadline(async (signal) => {
+      const response = await transport('/api/stop-change-requests' + suffix, {
+        ...init,
+        signal,
+      });
+      const body: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        const code =
+          body &&
+          typeof body === 'object' &&
+          'code' in body &&
+          typeof body.code === 'string'
+            ? body.code
+            : undefined;
+        throw new StopChangeError(response.status, code);
+      }
+      try {
+        return decode(body);
+      } catch {
+        throw new StopChangeError(502);
+      }
+    }, init?.signal);
   }
   return {
     context: (query: AbsenceInput, signal?: AbortSignal) =>
@@ -189,7 +210,7 @@ export function createStopChangeApi(transport: Transport) {
       request('?page=' + page + '&limit=10', decodeStopChangePage, { signal }),
     get: (id: string, signal?: AbortSignal) =>
       request('/' + encodeURIComponent(id), decodeStopChange, { signal }),
-    submit: (input: StopChangeInput, signal?: AbortSignal) =>
+    submit: (input: StopChangeSubmission, signal?: AbortSignal) =>
       request('', decodeStopChange, {
         method: 'POST',
         signal,

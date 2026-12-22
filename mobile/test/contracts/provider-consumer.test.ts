@@ -126,7 +126,10 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
             String(body.requestedStopId),
             String(body.reason),
           );
-          result = await api.submit(input!);
+          result = await api.submit({
+            ...input!,
+            requestId: String(body.requestId),
+          });
           expected = decodeStopChange(record.response.body);
         }
         break;

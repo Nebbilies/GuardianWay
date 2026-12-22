@@ -27,6 +27,7 @@ export const stopChangeContextQuery = z
     .strict();
 
 export const stopChangeBody = stopChangeContextQuery.extend({
+    requestId: stopChangeId.optional(),
     requestedStopId: stopChangeId,
     reason: dbText.optional(),
 });
@@ -57,13 +58,23 @@ export const stopChangeApproveBody = z
         reviewNote: dbText,
         expectedTripDataVersion: z.number().int().positive().optional(),
         targetTripId: stopChangeId.optional(),
+        expectedTargetTripDataVersion: z.number().int().positive().optional(),
         newTripStop: newTripStopInput.optional(),
     })
     .strict()
     .refine((value) => !(value.targetTripId && value.newTripStop), {
         message: "targetTripId and newTripStop cannot be combined",
         path: ["targetTripId"],
-    });
+    })
+    .refine(
+        (value) =>
+            value.expectedTargetTripDataVersion === undefined ||
+            value.targetTripId !== undefined,
+        {
+            message: "expectedTargetTripDataVersion requires targetTripId",
+            path: ["expectedTargetTripDataVersion"],
+        },
+    );
 export type StopChangeApproveBody = z.infer<typeof stopChangeApproveBody>;
 
 export const stopChangeRejectBody = z

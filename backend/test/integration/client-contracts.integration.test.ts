@@ -1122,6 +1122,7 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
     expect(context.body.currentStop.id).toBe(stopFixture.stopA.id);
     const stopInput = {
         ...selection,
+        requestId: randomUUID(),
         requestedStopId: newPoint.body.id,
         reason: "Điểm đón gần nhà",
     };
@@ -1143,12 +1144,17 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         200,
         stopParent,
     );
+    expect(submittedStop.body.id).toBe(stopInput.requestId);
     expect(stopReplay.body.id).toBe(submittedStop.body.id);
     const stopDetailPath = stopPath + "/" + submittedStop.body.id;
     const second = await request(app)
         .post(stopPath)
         .set("Cookie", stopParent)
-        .send({ ...stopInput, studentId: prepared.demands[1]!.studentId })
+        .send({
+            ...stopInput,
+            requestId: randomUUID(),
+            studentId: prepared.demands[1]!.studentId,
+        })
         .expect(201);
     await capture(
         "stop-changes.web.queue",

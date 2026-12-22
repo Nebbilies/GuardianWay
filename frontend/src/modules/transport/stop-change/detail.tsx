@@ -160,6 +160,7 @@ export function StopChangeDetail({
                               timezone ?? "",
                               choice,
                               time,
+                              target?.dataVersion,
                           ),
                       );
             await query.mutate(result, { revalidate: false });

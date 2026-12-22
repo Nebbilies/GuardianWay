@@ -53,6 +53,10 @@ export function StopChangeList() {
             }),
     );
     const metadata = query.data?.metadata;
+    const previousPage =
+        metadata?.previousPage == null
+            ? null
+            : Math.min(metadata.previousPage, Math.max(1, metadata.pageCount));
     const filterSuffix = search.size ? "?" + search.toString() : "";
     function setFilter(key: string, value: string) {
         const next = new URLSearchParams(search.toString());
@@ -144,7 +148,9 @@ export function StopChangeList() {
                         className="px-4 py-3 text-sm text-muted-foreground"
                         role="status"
                     >
-                        Không có yêu cầu phù hợp với bộ lọc.
+                        {metadata?.totalCount
+                            ? "Trang này không còn yêu cầu."
+                            : "Không có yêu cầu phù hợp với bộ lọc."}
                     </p>
                 )}
                 {!!query.data?.data.length && (
@@ -228,43 +234,39 @@ export function StopChangeList() {
                                 </li>
                             ))}
                         </ul>
-                        {metadata && metadata.pageCount > 1 && (
-                            <nav
-                                className="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3"
-                                aria-label="Trang yêu cầu"
-                            >
-                                <Button
-                                    variant="outline"
-                                    disabled={metadata.previousPage === null}
-                                    onClick={() =>
-                                        setFilter(
-                                            "page",
-                                            String(metadata.previousPage),
-                                        )
-                                    }
-                                >
-                                    Trang trước
-                                </Button>
-                                <span className="text-sm tabular-nums">
-                                    {metadata.currentPage} /{" "}
-                                    {metadata.pageCount}
-                                </span>
-                                <Button
-                                    variant="outline"
-                                    disabled={metadata.nextPage === null}
-                                    onClick={() =>
-                                        setFilter(
-                                            "page",
-                                            String(metadata.nextPage),
-                                        )
-                                    }
-                                >
-                                    Trang sau
-                                </Button>
-                            </nav>
-                        )}
                     </>
                 )}
+                {metadata &&
+                    (previousPage !== null || metadata.nextPage !== null) && (
+                        <nav
+                            className="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3"
+                            aria-label="Trang yêu cầu"
+                        >
+                            <Button
+                                variant="outline"
+                                disabled={previousPage === null}
+                                onClick={() =>
+                                    setFilter("page", String(previousPage))
+                                }
+                            >
+                                Trang trước
+                            </Button>
+                            <span className="text-sm tabular-nums">
+                                {metadata.currentPage <= metadata.pageCount
+                                    ? `${metadata.currentPage} / ${metadata.pageCount}`
+                                    : `Trang ${metadata.currentPage}`}
+                            </span>
+                            <Button
+                                variant="outline"
+                                disabled={metadata.nextPage === null}
+                                onClick={() =>
+                                    setFilter("page", String(metadata.nextPage))
+                                }
+                            >
+                                Trang sau
+                            </Button>
+                        </nav>
+                    )}
             </div>
         </ListPage>
     );

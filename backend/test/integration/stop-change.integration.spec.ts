@@ -779,7 +779,7 @@ it("approves Path B (inserting an ad-hoc TripStop), enforces policy/ordering, pr
     ).toBe(stopC.id);
 });
 
-async function approveCrossTripMove() {
+async function approveCrossTripMove(rescheduleBeforeApproval = false) {
     await prisma.schoolPolicyVersion.update({
         where: { id: fx.resourcesA.policy.id },
         data: { dropoffDepartureTime: new Date("1970-01-01T15:00Z") },
@@ -1016,9 +1016,48 @@ async function approveCrossTripMove() {
         data: { capacitySnapshot: 10 },
     });
 
+    const approval = {
+        reviewNote: "Moved to Route 2",
+        targetTripId: trip2.id,
+        expectedTripDataVersion: trip1.dataVersion,
+        expectedTargetTripDataVersion: trip2.dataVersion,
+    };
+    if (rescheduleBeforeApproval) {
+        const shifted = await request(app)
+            .patch(`/api/bus-trips/${trip2.id}`)
+            .set("Cookie", admin)
+            .send({
+                expectedDataVersion: trip2.dataVersion,
+                plannedStartTime: "06:40",
+            })
+            .expect(200);
+        const blocked = await post(
+            `/api/stop-change-requests/${created.body.id}/approve`,
+            approval,
+            admin,
+        ).expect(409);
+        expect(blocked.body.code).toBe("TRIP_VERSION_CONFLICT");
+        const refreshed = await get(
+            `/api/stop-change-requests/${created.body.id}`,
+            admin,
+        ).expect(200);
+        expect(refreshed.body.status).toBe("PENDING");
+        expect(refreshed.body.tripId).toBe(trip1.id);
+        expect(refreshed.body.coordinator.trip.dataVersion).toBe(
+            trip1.dataVersion,
+        );
+        expect(refreshed.body.coordinator.candidateTrips[0]).toMatchObject({
+            id: trip2.id,
+            dataVersion: shifted.body.dataVersion,
+        });
+        expect(refreshed.body.coordinator.candidateTrips[0].plannedAt).not.toBe(
+            detailFull.body.coordinator.candidateTrips[0].plannedAt,
+        );
+        approval.expectedTargetTripDataVersion = shifted.body.dataVersion;
+    }
     const approved = await post(
         `/api/stop-change-requests/${created.body.id}/approve`,
-        { reviewNote: "Moved to Route 2", targetTripId: trip2.id },
+        approval,
         admin,
     ).expect(200);
     expect(approved.body.tripId).toBe(trip2.id);
@@ -1033,6 +1072,10 @@ async function approveCrossTripMove() {
         requestId: created.body.id,
     };
 }
+
+it("requires renewed review when the receiving trip schedule changes", async () => {
+    await approveCrossTripMove(true);
+});
 
 it("approves Path C (cross-trip move via targetTripId), enforces capacity, preserves move on both trip starts, and notifies both drivers", async () => {
     const { trip1, trip2, stopB, driver2 } = await approveCrossTripMove();
@@ -3163,4 +3206,53 @@ it("normalizes an equivalent stop ID on retries and fails closed on invalid cuto
         },
         admin,
     ).expect(200);
+});
+
+it("returns the original reviewed request when the parent retries the same submission ID", async () => {
+    const { stopB } = await buildTwoStopTrip();
+    const body = {
+        requestId: randomUUID(),
+        studentId: fx.studentA.id,
+        serviceDate,
+        direction: "PICKUP",
+        requestedStopId: stopB.id,
+    };
+    const url = "/api/stop-change-requests";
+    const submitted = await post(url, body, parent).expect(201);
+    expect(submitted.body.id).toBe(body.requestId);
+    const rejected = await post(
+        `${url}/${body.requestId}/reject`,
+        { reviewNote: "Keep the current stop" },
+        admin,
+    ).expect(200);
+    const notificationCount = await prisma.notification.count();
+
+    const replay = await post(url, body, parent).expect(200);
+    expect(replay.body).toMatchObject({
+        id: body.requestId,
+        status: "REJECTED",
+        reviewNote: rejected.body.reviewNote,
+    });
+    const conflict = await post(
+        url,
+        { ...body, reason: "Changed input" },
+        parent,
+    ).expect(409);
+    expect(conflict.body.code).toBe("STOP_CHANGE_REQUEST_ID_CONFLICT");
+    expect(await prisma.stopChangeRequest.count()).toBe(1);
+    expect(await prisma.notification.count()).toBe(notificationCount);
+
+    const next = { ...body, requestId: randomUUID() };
+    const concurrent = await Promise.all([
+        post(url, next, parent),
+        post(url, next, parent),
+    ]);
+    expect(concurrent.map((response) => response.status).sort()).toEqual([
+        200, 201,
+    ]);
+    expect(concurrent.map((response) => response.body.id)).toEqual([
+        next.requestId,
+        next.requestId,
+    ]);
+    expect(await prisma.stopChangeRequest.count()).toBe(2);
 });

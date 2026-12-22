@@ -9,9 +9,12 @@ describe("stop-change decisions", () => {
 
     it("sends precisely the fields for each approved path", () => {
         expect(approvalInput("existing", base, date, zone)).toEqual(base);
-        expect(approvalInput("transfer", base, date, zone, target)).toEqual({
+        expect(
+            approvalInput("transfer", base, date, zone, target, "", 4),
+        ).toEqual({
             ...base,
             targetTripId: target,
+            expectedTargetTripDataVersion: 4,
         });
         expect(approvalInput("insert", base, date, zone, "2", "07:05")).toEqual(
             {
@@ -26,6 +29,9 @@ describe("stop-change decisions", () => {
 
     it("requires a destination or valid insertion details", () => {
         expect(() => approvalInput("transfer", base, date, zone)).toThrow();
+        expect(() =>
+            approvalInput("transfer", base, date, zone, target),
+        ).toThrow();
         expect(() =>
             approvalInput("insert", base, date, zone, "2", ""),
         ).toThrow();

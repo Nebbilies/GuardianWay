@@ -35,6 +35,7 @@ import {
 import {
     stopChangeRepository as repository,
     StopChangePendingCollision,
+    StopChangeRequestIdCollision,
     type StopChangeDetailRow,
 } from "./stop-change.repository";
 import { requireTripReader } from "./trip-access.service";
@@ -297,6 +298,39 @@ export async function submitStopChange(
     const data = stopChangeBody.parse(input);
     const date = new Date(data.serviceDate + "T00:00:00Z");
 
+    function requestIdConflict() {
+        return new ConflictError(
+            "Stop-change request ID is already in use",
+            "STOP_CHANGE_REQUEST_ID_CONFLICT",
+        );
+    }
+
+    async function replaySubmission(db: Database) {
+        if (!data.requestId) {
+            return;
+        }
+        const saved = await repository.detail(
+            db,
+            parent.schoolId,
+            data.requestId,
+        );
+        if (!saved) {
+            return;
+        }
+        const day = saved.registrationDayIdRef;
+        if (
+            saved.submittedById !== parent.accountId ||
+            day.registrationIdRef.studentId !== data.studentId ||
+            dateText(day.serviceDate) !== data.serviceDate ||
+            day.direction !== data.direction ||
+            saved.requestedStopId !== data.requestedStopId ||
+            saved.reason !== (data.reason ?? null)
+        ) {
+            throw requestIdConflict();
+        }
+        return { created: false, data: presentBase(saved) };
+    }
+
     const run = () =>
         manifestTransaction(async (db) => {
             await requireTripReader(db, parent);
@@ -308,6 +342,10 @@ export async function submitStopChange(
                 { requireRequestPermission: true },
                 db,
             );
+            const replay = await replaySubmission(db);
+            if (replay) {
+                return replay;
+            }
             // Resolve an identical pending request before new-request eligibility checks so
             // retries still recover even if the trip later starts or passes cutoff.
             const earlyPending =
@@ -320,6 +358,7 @@ export async function submitStopChange(
                 );
             if (earlyPending) {
                 if (
+                    !data.requestId &&
                     earlyPending.requestedStopId === data.requestedStopId &&
                     (earlyPending.reason ?? null) === (data.reason ?? null)
                 ) {
@@ -396,6 +435,7 @@ export async function submitStopChange(
             );
             if (existing) {
                 if (
+                    !data.requestId &&
                     existing.requestedStopId === data.requestedStopId &&
                     existing.tripId === trip.id &&
                     (existing.reason ?? null) === (data.reason ?? null)
@@ -414,6 +454,7 @@ export async function submitStopChange(
             }
 
             const created = await repository.create(db, {
+                ...(data.requestId ? { id: data.requestId } : {}),
                 schoolId: parent.schoolId,
                 registrationDayId: passenger.registrationDayId,
                 tripId: trip.id,
@@ -472,7 +513,8 @@ export async function submitStopChange(
     try {
         return await run();
     } catch (error) {
-        if (!(error instanceof StopChangePendingCollision)) {
+        const idCollision = error instanceof StopChangeRequestIdCollision;
+        if (!idCollision && !(error instanceof StopChangePendingCollision)) {
             throw error;
         }
         return transaction(async (db) => {
@@ -484,6 +526,13 @@ export async function submitStopChange(
                 { requireRequestPermission: true },
                 db,
             );
+            const replay = await replaySubmission(db);
+            if (replay) {
+                return replay;
+            }
+            if (idCollision) {
+                throw requestIdConflict();
+            }
             const matches = await repository.candidates(
                 db,
                 parent.schoolId,
@@ -499,6 +548,7 @@ export async function submitStopChange(
                     registrationDayId,
                 );
                 if (
+                    !data.requestId &&
                     existing &&
                     existing.requestedStopId === data.requestedStopId &&
                     (existing.reason ?? null) === (data.reason ?? null)
@@ -730,6 +780,15 @@ export async function approveStopChange(
         if (crossTrip) {
             // Path C: cross-trip reassignment to another PLANNED same-school/date/direction trip
             const targetTrip = lockedTrips.get(data.targetTripId!)!;
+            if (
+                data.expectedTargetTripDataVersion !== undefined &&
+                targetTrip.dataVersion !== data.expectedTargetTripDataVersion
+            ) {
+                throw new ConflictError(
+                    "Receiving trip changed; reload before reviewing",
+                    "TRIP_VERSION_CONFLICT",
+                );
+            }
             if (
                 dateText(targetTrip.serviceDate) !==
                     dateText(day.serviceDate) ||

@@ -18,13 +18,22 @@ export function approvalInput(
     timezone: string,
     choice = "",
     time = "",
+    targetTripDataVersion?: number,
 ) {
     const input = {
         ...base,
         reviewNote: reviewNoteSchema.parse(base.reviewNote),
     };
     if (mode === "transfer")
-        return { ...input, targetTripId: z.uuid().parse(choice) };
+        return {
+            ...input,
+            targetTripId: z.uuid().parse(choice),
+            expectedTargetTripDataVersion: z
+                .number()
+                .int()
+                .positive()
+                .parse(targetTripDataVersion),
+        };
     if (mode === "insert")
         return {
             ...input,
