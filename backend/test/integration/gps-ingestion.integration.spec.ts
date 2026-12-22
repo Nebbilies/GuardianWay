@@ -352,6 +352,61 @@ it("blocks non-OPEN trips, closed/mismatched tracking sources, and expired assig
     expect(expiredSessionRes.body.code).toBe("GPS_TRACKING_SOURCE_INVALID");
 });
 
+it("accepts GPS only within the current bounded assignment", async () => {
+    const { trip, assignment, session, deviceKey } = await startOpenTrip();
+    const now = Date.now();
+    const end = now + 1_000;
+    await prisma.tripAssignment.update({
+        where: { id: assignment.id },
+        data: { effectiveTo: new Date(end) },
+    });
+    process.env.GPS_MAX_FUTURE_SKEW_MS = "5000";
+    const url = `/api/bus-trips/${trip.id}/gps-positions`;
+    const sample = {
+        measurementId: randomUUID(),
+        trackingSessionId: session.id,
+        sourceDeviceKey: deviceKey,
+        measuredAt: new Date(end - 1).toISOString(),
+        latitude: 10.78,
+        longitude: 106.69,
+        accuracyMetres: 10,
+    };
+    try {
+        vi.setSystemTime(end - 1);
+        const created = await post(url, sample, driver).expect(201);
+        expect(created.body.position.assignmentId).toBe(assignment.id);
+        const retry = await post(url, sample, driver).expect(200);
+        expect(retry.body).toEqual({ ...created.body, replayed: true });
+
+        for (const measuredAt of [end, end + 1]) {
+            const rejected = await post(
+                url,
+                {
+                    ...sample,
+                    measurementId: randomUUID(),
+                    measuredAt: new Date(measuredAt).toISOString(),
+                },
+                driver,
+            ).expect(409);
+            expect(rejected.body.code).toBe("GPS_TIME_INVALID");
+        }
+
+        vi.setSystemTime(end);
+        await post(
+            url,
+            { ...sample, measurementId: randomUUID() },
+            driver,
+        ).expect(403);
+        expect(
+            await prisma.gpsPosition.count({
+                where: { trackingSessionId: session.id },
+            }),
+        ).toBe(1);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
 it("enforces time bounds, preserves out-of-order delayed samples, and classifies qualityStatus", async () => {
     process.env.GPS_MAX_FUTURE_SKEW_MS = "5000";
     process.env.GPS_MAX_ACCURACY_METRES = "50";
@@ -830,57 +885,62 @@ it("excludes accuracy-less GPS reports from public landing-proof metrics while c
 it("rejects future-dated measurements by default and excludes post-session-end measurements from public landing-proof even with skew override", async () => {
     const { trip, assignment, session, deviceKey } =
         await startOpenTrip("drv-skew-1");
+    const now = Date.now();
+    const url = `/api/bus-trips/${trip.id}/gps-positions`;
+    const inSessionMeasuredAt = new Date(now).toISOString();
+    const skewedMeasuredAt = new Date(now + 2_000).toISOString();
+    const sample = {
+        measurementId: randomUUID(),
+        trackingSessionId: session.id,
+        sourceDeviceKey: deviceKey,
+        measuredAt: skewedMeasuredAt,
+        latitude: 10.78,
+        longitude: 106.69,
+        accuracyMetres: 10,
+    };
+    try {
+        vi.setSystemTime(now);
+        // Default skew = 0ms -> future measuredAt rejected with 409 GPS_TIME_INVALID
+        const futureDefault = await post(url, sample, driver).expect(409);
+        expect(futureDefault.body.code).toBe("GPS_TIME_INVALID");
+        await post(
+            url,
+            {
+                ...sample,
+                measurementId: randomUUID(),
+                measuredAt: inSessionMeasuredAt,
+            },
+            driver,
+        ).expect(201);
 
-    // Default skew = 0ms -> future measuredAt rejected with 409 GPS_TIME_INVALID
-    const futureDefault = await post(
-        `/api/bus-trips/${trip.id}/gps-positions`,
-        {
-            measurementId: randomUUID(),
-            trackingSessionId: session.id,
-            sourceDeviceKey: deviceKey,
-            measuredAt: new Date(Date.now() + 5_000).toISOString(),
-            latitude: 10.78,
-            longitude: 106.69,
-            accuracyMetres: 10,
-        },
-        driver,
-    ).expect(409);
-    expect(futureDefault.body.code).toBe("GPS_TIME_INVALID");
+        // With explicit skew override, a future-dated measurement that outlives session closure
+        // must still be excluded from /api/public/landing-proof once its timestamp arrives
+        process.env.GPS_MAX_FUTURE_SKEW_MS = "5000";
+        await post(url, sample, driver).expect(201);
 
-    // With explicit skew override, a future-dated measurement that outlives session closure
-    // must still be excluded from /api/public/landing-proof once its timestamp arrives
-    process.env.GPS_MAX_FUTURE_SKEW_MS = "5000";
-    const skewedMeasuredAt = new Date(Date.now() + 300).toISOString();
-    await post(
-        `/api/bus-trips/${trip.id}/gps-positions`,
-        {
-            measurementId: randomUUID(),
-            trackingSessionId: session.id,
-            sourceDeviceKey: deviceKey,
-            measuredAt: skewedMeasuredAt,
-            latitude: 10.785,
-            longitude: 106.695,
-            accuracyMetres: 8,
-        },
-        driver,
-    ).expect(201);
+        vi.setSystemTime(now + 1_000);
+        await post(
+            `/api/bus-trips/${trip.id}/complete`,
+            {
+                expectedDataVersion: trip.dataVersion,
+                expectedAssignmentId: assignment.id,
+                vehicleCheckConfirmed: true,
+            },
+            driver,
+        ).expect(200);
+        const closedSession = await prisma.trackingSession.findUniqueOrThrow({
+            where: { id: session.id },
+            select: { endedAt: true },
+        });
+        expect(closedSession.endedAt).toEqual(new Date(now + 1_000));
 
-    await post(
-        `/api/bus-trips/${trip.id}/complete`,
-        {
-            expectedDataVersion: trip.dataVersion,
-            expectedAssignmentId: assignment.id,
-            vehicleCheckConfirmed: true,
-        },
-        driver,
-    ).expect(200);
-
-    // Wait past skewedMeasuredAt so measuredAt <= now, yet measuredAt > session.endedAt
-    await new Promise((resolve) => setTimeout(resolve, 400));
-
-    const landing = await request(app)
-        .get("/api/public/landing-proof")
-        .expect(200);
-    expect(landing.body.metrics.trackingLogsLast24Hours).toBe(0);
-    expect(landing.body.metrics.latestTrackingAt).toBeNull();
+        vi.setSystemTime(now + 3_000);
+        const landing = await request(app)
+            .get("/api/public/landing-proof")
+            .expect(200);
+        expect(landing.body.metrics.trackingLogsLast24Hours).toBe(1);
+        expect(landing.body.metrics.latestTrackingAt).toBe(inSessionMeasuredAt);
+    } finally {
+        vi.useRealTimers();
+    }
 });
