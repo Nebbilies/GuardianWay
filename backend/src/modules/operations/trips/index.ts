@@ -19,6 +19,8 @@ export {
     stopChangeRejectBody,
     stopChangeBaseResponse,
     stopChangeDetailResponse,
+    stopChangeContextQuery,
+    stopChangeContextResponse,
 } from "./stop-change.contracts";
 export { tripSchema, tripDetailSchema } from "./trip.responses";
 export {

@@ -18,15 +18,19 @@ export type StopChangeStatus = z.infer<typeof stopChangeStatus>;
 
 export const stopChangeDirection = z.enum(["PICKUP", "DROPOFF"]);
 
-export const stopChangeBody = z
+export const stopChangeContextQuery = z
     .object({
         studentId: stopChangeId,
         serviceDate: localDate,
         direction: stopChangeDirection,
-        requestedStopId: stopChangeId,
-        reason: dbText.optional(),
     })
     .strict();
+
+export const stopChangeBody = stopChangeContextQuery.extend({
+    requestId: stopChangeId.optional(),
+    requestedStopId: stopChangeId,
+    reason: dbText.optional(),
+});
 export type StopChangeBody = z.infer<typeof stopChangeBody>;
 
 export const stopChangeListQuery = z
@@ -54,13 +58,23 @@ export const stopChangeApproveBody = z
         reviewNote: dbText,
         expectedTripDataVersion: z.number().int().positive().optional(),
         targetTripId: stopChangeId.optional(),
+        expectedTargetTripDataVersion: z.number().int().positive().optional(),
         newTripStop: newTripStopInput.optional(),
     })
     .strict()
     .refine((value) => !(value.targetTripId && value.newTripStop), {
         message: "targetTripId and newTripStop cannot be combined",
         path: ["targetTripId"],
-    });
+    })
+    .refine(
+        (value) =>
+            value.expectedTargetTripDataVersion === undefined ||
+            value.targetTripId !== undefined,
+        {
+            message: "expectedTargetTripDataVersion requires targetTripId",
+            path: ["expectedTargetTripDataVersion"],
+        },
+    );
 export type StopChangeApproveBody = z.infer<typeof stopChangeApproveBody>;
 
 export const stopChangeRejectBody = z
@@ -75,6 +89,12 @@ export const stopChangeStopRef = z.object({
     code: z.string(),
     name: z.string(),
     address: z.string(),
+});
+
+export const stopChangeContextResponse = z.object({
+    tripId: stopChangeId,
+    plannedStartAt: instant,
+    currentStop: stopChangeStopRef,
 });
 
 export const stopChangeStudentRef = z.object({

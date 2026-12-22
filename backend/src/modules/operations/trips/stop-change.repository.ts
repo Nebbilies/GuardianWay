@@ -4,6 +4,7 @@ import type { SchoolPrincipal } from "../../../http/principal";
 import type { StopChangeListQuery } from "./stop-change.contracts";
 
 export class StopChangePendingCollision extends Error {}
+export class StopChangeRequestIdCollision extends Error {}
 
 export function isStopChangePendingCollision(error: unknown) {
     if (
@@ -163,6 +164,13 @@ export const stopChangeRepository = {
         } catch (error) {
             if (isStopChangePendingCollision(error)) {
                 throw new StopChangePendingCollision();
+            }
+            if (
+                data.id &&
+                error instanceof Prisma.PrismaClientKnownRequestError &&
+                error.code === "P2002"
+            ) {
+                throw new StopChangeRequestIdCollision();
             }
             throw error;
         }

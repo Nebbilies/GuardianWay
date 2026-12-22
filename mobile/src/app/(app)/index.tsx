@@ -62,6 +62,18 @@ function ParentHome() {
             Lịch sử chuyến
           </Button>
         </Link>
+        <Link href="/stop-changes" asChild>
+          <Button
+            variant="secondary"
+            fullWidth
+            style={styles.absenceLink}
+            leftIcon={
+              <MaterialIcon name="location_on" color={colors.primary} />
+            }
+          >
+            Đổi điểm đón/trả
+          </Button>
+        </Link>
       </Screen>
     </View>
   );

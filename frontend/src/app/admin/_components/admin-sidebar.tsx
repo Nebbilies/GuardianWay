@@ -17,6 +17,7 @@ import {
     MapPin,
     Navigation,
     Route,
+    MapPinCheck,
     ScrollText,
     Users,
 } from "lucide-react";
@@ -58,6 +59,11 @@ const sections = [
                 href: "/admin/late-absences",
                 label: "Báo nghỉ muộn",
                 icon: ClipboardCheck,
+            },
+            {
+                href: "/admin/stop-changes",
+                label: "Đổi điểm đón/trả",
+                icon: MapPinCheck,
             },
         ],
     },

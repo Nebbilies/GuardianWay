@@ -157,12 +157,14 @@ export function SelectField({
   value,
   placeholder,
   error,
+  disabled = false,
   onPress,
 }: {
   label: string;
   value?: string;
   placeholder: string;
   error?: string;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   const [focused, setFocused] = useState(false);
@@ -176,11 +178,15 @@ export function SelectField({
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityValue={{ text: value || placeholder }}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        hitSlop={2}
         onPress={onPress}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         style={({ pressed }) => [
           styles.control,
+          disabled && { backgroundColor: colors.surfaceMuted },
           pressed && styles.controlPressed,
           error && styles.controlError,
           focused && styles.focused,
