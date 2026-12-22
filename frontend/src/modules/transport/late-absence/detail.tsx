@@ -73,7 +73,10 @@ export function LateAbsenceDetail({ id }: { id: string }) {
     const query = useSWR(["late-absence-detail", id], () =>
         lateAbsenceApi.get(id),
     );
-    const [dialog, setDialog] = useState<DialogKind | null>(null);
+    const [dialog, setDialog] = useState<{
+        kind: DialogKind;
+        reviewedVersion: string;
+    } | null>(null);
     const [actionError, setActionError] = useState<unknown>(null);
     const [busy, setBusy] = useState(false);
     const inFlight = useRef(false);
@@ -82,9 +85,30 @@ export function LateAbsenceDetail({ id }: { id: string }) {
     const canDecide =
         request?.status === "PENDING_COORDINATOR" ||
         request?.status === "NEEDS_CLARIFICATION";
+    const reviewedVersion = JSON.stringify([
+        request?.id,
+        request?.status,
+        request?.processedAt,
+        context?.trip?.id,
+        context?.trip?.dataVersion,
+        context?.requiredServiceMilestone,
+        context?.blockingReason,
+    ]);
+    const stale = dialog !== null && dialog.reviewedVersion !== reviewedVersion;
+    const canApprove = Boolean(
+        canDecide &&
+        context?.canApprove &&
+        context.trip &&
+        context.requiredServiceMilestone,
+    );
+
+    function openDialog(kind: DialogKind) {
+        setActionError(null);
+        setDialog({ kind, reviewedVersion });
+    }
 
     async function mutateDecision(kind: "reject" | "clarify", note: string) {
-        if (!request || inFlight.current) return;
+        if (!request || !canDecide || stale || inFlight.current) return;
         inFlight.current = true;
         setBusy(true);
         setActionError(null);
@@ -101,7 +125,7 @@ export function LateAbsenceDetail({ id }: { id: string }) {
             setDialog(null);
         } catch (error) {
             setActionError(error);
-            void query.mutate();
+            await query.mutate();
         } finally {
             inFlight.current = false;
             setBusy(false);
@@ -109,7 +133,13 @@ export function LateAbsenceDetail({ id }: { id: string }) {
     }
 
     async function approve(note: string) {
-        if (!request || !context?.trip || !context.requiredServiceMilestone)
+        if (
+            !request ||
+            !canApprove ||
+            stale ||
+            !context?.trip ||
+            !context.requiredServiceMilestone
+        )
             return;
         if (inFlight.current) return;
         inFlight.current = true;
@@ -129,7 +159,7 @@ export function LateAbsenceDetail({ id }: { id: string }) {
             setDialog(null);
         } catch (error) {
             setActionError(error);
-            void query.mutate();
+            await query.mutate();
         } finally {
             inFlight.current = false;
             setBusy(false);
@@ -316,6 +346,15 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                     </dl>
                 </Section>
 
+                <dl className="rounded-md bg-muted px-3 py-2">
+                    <Field label="Lý do phụ huynh gửi">
+                        <span className="whitespace-pre-wrap">
+                            {request.reason?.trim() ||
+                                "Không có lý do kèm theo."}
+                        </span>
+                    </Field>
+                </dl>
+
                 {request.resolutionNote && (
                     <p className="rounded-md bg-muted px-3 py-2 text-sm">
                         <span className="font-semibold">Căn cứ đã lưu</span>{" "}
@@ -327,11 +366,8 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                     <div className="flex flex-wrap gap-2 border-t pt-4">
                         <Button
                             type="button"
-                            disabled={!context?.canApprove || busy}
-                            onClick={() => {
-                                setActionError(null);
-                                setDialog("approve");
-                            }}
+                            disabled={!canApprove || busy}
+                            onClick={() => openDialog("approve")}
                         >
                             <ClipboardCheck aria-hidden="true" />
                             Duyệt
@@ -340,10 +376,7 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                             type="button"
                             variant="destructive"
                             disabled={busy}
-                            onClick={() => {
-                                setActionError(null);
-                                setDialog("reject");
-                            }}
+                            onClick={() => openDialog("reject")}
                         >
                             Từ chối
                         </Button>
@@ -351,14 +384,11 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                             type="button"
                             variant="outline"
                             disabled={busy}
-                            onClick={() => {
-                                setActionError(null);
-                                setDialog("clarify");
-                            }}
+                            onClick={() => openDialog("clarify")}
                         >
                             Cần làm rõ
                         </Button>
-                        {!context?.canApprove && (
+                        {!canApprove && (
                             <p className="flex items-center gap-2 text-sm text-muted-foreground">
                                 <AlertTriangle
                                     aria-hidden="true"
@@ -377,10 +407,12 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                 ) : null}
             </div>
 
-            {dialog === "approve" && (
+            {dialog?.kind === "approve" && (
                 <ApproveLateAbsenceDialog
                     request={request}
                     busy={busy}
+                    stale={stale}
+                    canApprove={canApprove}
                     error={
                         actionError ? <ErrorNotice error={actionError} /> : null
                     }
@@ -388,10 +420,11 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                     onClose={() => !busy && setDialog(null)}
                 />
             )}
-            {dialog === "reject" && (
+            {dialog?.kind === "reject" && (
                 <RejectLateAbsenceDialog
                     request={request}
                     busy={busy}
+                    stale={stale}
                     error={
                         actionError ? <ErrorNotice error={actionError} /> : null
                     }
@@ -399,10 +432,11 @@ export function LateAbsenceDetail({ id }: { id: string }) {
                     onClose={() => !busy && setDialog(null)}
                 />
             )}
-            {dialog === "clarify" && (
+            {dialog?.kind === "clarify" && (
                 <ClarifyLateAbsenceDialog
                     request={request}
                     busy={busy}
+                    stale={stale}
                     error={
                         actionError ? <ErrorNotice error={actionError} /> : null
                     }

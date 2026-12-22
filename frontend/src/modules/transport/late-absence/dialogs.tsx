@@ -8,7 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { LateAbsence } from "./contracts";
-import { ServiceMilestoneLabel } from "./presentation";
+import { BlockingReason, ServiceMilestoneLabel } from "./presentation";
+
+function StaleDecisionNotice() {
+    return (
+        <p role="alert" className="rounded-md bg-muted px-3 py-2 text-sm">
+            Dữ liệu xử lý đã thay đổi. Đóng hộp thoại và xem lại yêu cầu trước
+            khi quyết định.
+        </p>
+    );
+}
 
 function Actions({
     children,
@@ -37,12 +46,16 @@ function Actions({
 export function ApproveLateAbsenceDialog({
     request,
     busy,
+    stale,
+    canApprove,
     error,
     onConfirm,
     onClose,
 }: {
     request: LateAbsence;
     busy: boolean;
+    stale: boolean;
+    canApprove: boolean;
     error: ReactNode;
     onConfirm: (note: string) => void;
     onClose: () => void;
@@ -50,6 +63,8 @@ export function ApproveLateAbsenceDialog({
     const [note, setNote] = useState("");
     const [confirmed, setConfirmed] = useState(false);
     const milestone = request.context?.requiredServiceMilestone;
+    const canConfirm = canApprove && !stale;
+    const canSubmit = !busy && canConfirm && confirmed && Boolean(note.trim());
     return (
         <FormDialog
             isOpen
@@ -63,7 +78,7 @@ export function ApproveLateAbsenceDialog({
                 className="gw-form"
                 onSubmit={(event) => {
                     event.preventDefault();
-                    if (!busy && confirmed && note.trim()) onConfirm(note);
+                    if (canSubmit) onConfirm(note);
                 }}
             >
                 <div className="gw-form-fields">
@@ -77,11 +92,11 @@ export function ApproveLateAbsenceDialog({
                     </div>
                     <label className="flex items-start gap-2 text-sm">
                         <CheckField
-                            checked={confirmed}
+                            checked={canConfirm && confirmed}
                             onCheckedChange={(value) =>
                                 setConfirmed(value === true)
                             }
-                            disabled={busy}
+                            disabled={busy || !canConfirm}
                             aria-label="Xác nhận học sinh chưa lên xe"
                         />
                         <span>
@@ -115,13 +130,19 @@ export function ApproveLateAbsenceDialog({
                             placeholder="Ghi căn cứ đã đối chiếu với phụ huynh hoặc tài xế"
                         />
                     </div>
+                    {stale && <StaleDecisionNotice />}
+                    {!canApprove && (
+                        <BlockingReason
+                            reason={
+                                request.context?.blockingReason ??
+                                "APPROVAL_UNAVAILABLE"
+                            }
+                        />
+                    )}
                     {error}
                 </div>
                 <Actions onClose={onClose} busy={busy}>
-                    <Button
-                        type="submit"
-                        disabled={busy || !confirmed || !note.trim()}
-                    >
+                    <Button type="submit" disabled={!canSubmit}>
                         <CheckCircle2 aria-hidden="true" />
                         {busy ? "Đang lưu…" : "Xác nhận duyệt"}
                     </Button>
@@ -139,6 +160,7 @@ function DecisionDialog({
     icon,
     variant,
     busy,
+    stale,
     error,
     onConfirm,
     onClose,
@@ -150,11 +172,13 @@ function DecisionDialog({
     icon: ReactNode;
     variant: "default" | "destructive";
     busy: boolean;
+    stale: boolean;
     error: ReactNode;
     onConfirm: (note: string) => void;
     onClose: () => void;
 }) {
     const [note, setNote] = useState("");
+    const canSubmit = !busy && !stale && Boolean(note.trim());
     return (
         <FormDialog
             isOpen
@@ -168,7 +192,7 @@ function DecisionDialog({
                 className="gw-form"
                 onSubmit={(event) => {
                     event.preventDefault();
-                    if (!busy && note.trim()) onConfirm(note);
+                    if (canSubmit) onConfirm(note);
                 }}
             >
                 <div className="gw-form-fields">
@@ -200,13 +224,14 @@ function DecisionDialog({
                             disabled={busy}
                         />
                     </div>
+                    {stale && <StaleDecisionNotice />}
                     {error}
                 </div>
                 <Actions onClose={onClose} busy={busy}>
                     <Button
                         type="submit"
                         variant={variant}
-                        disabled={busy || !note.trim()}
+                        disabled={!canSubmit}
                     >
                         {icon}
                         {busy ? "Đang lưu…" : buttonLabel}
