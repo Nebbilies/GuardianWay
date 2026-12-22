@@ -7,7 +7,7 @@ export type GpsThresholds = {
     maxDelayMs: number;
 };
 
-const DEFAULT_MAX_FUTURE_SKEW_MS = 60_000;
+const DEFAULT_MAX_FUTURE_SKEW_MS = 0;
 const DEFAULT_MAX_ACCURACY_METRES = 100;
 const DEFAULT_MAX_DELAY_SECONDS = 120;
 

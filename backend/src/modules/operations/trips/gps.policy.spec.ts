@@ -74,7 +74,7 @@ describe("gps.policy", () => {
     it("classifies ACCEPTED, LOW_ACCURACY, and DELAYED deterministically", () => {
         const thresholds = resolveGpsThresholds({});
         expect(thresholds).toEqual({
-            maxFutureSkewMs: 60_000,
+            maxFutureSkewMs: 0,
             maxAccuracyMetres: 100,
             maxDelayMs: 120_000,
         });
@@ -136,7 +136,7 @@ describe("gps.policy", () => {
                 GPS_MAX_DELAY_SECONDS: "abc",
             }),
         ).toEqual({
-            maxFutureSkewMs: 60_000,
+            maxFutureSkewMs: 0,
             maxAccuracyMetres: 100,
             maxDelayMs: 120_000,
         });

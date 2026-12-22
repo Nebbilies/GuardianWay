@@ -310,7 +310,7 @@ export function buildOpenApi() {
         "Read landing page statistics",
         landingProofSchema,
         {
-            note: "trackingLogsLast24Hours and latestTrackingAt aggregate driver-reported ACCEPTED GPS observations with reported fix accuracy (accuracyMetres present) from active schools within the last 24 hours; they reflect submitted driver reports rather than hardware-attested telemetry.",
+            note: "trackingLogsLast24Hours and latestTrackingAt aggregate driver-reported ACCEPTED GPS observations with reported fix accuracy (accuracyMetres present) measured within each tracking session's active window from active schools within the last 24 hours; they reflect submitted driver reports rather than hardware-attested telemetry.",
         },
     );
     const schools = group("Schools", "/api/schools", platform);
