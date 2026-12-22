@@ -19,10 +19,37 @@ import {
     approveAbsence,
     rejectAbsence,
     clarifyAbsence,
+    createStopChange,
+    getStopChanges,
+    getStopChangeDetail,
+    approveStopChangeRequest,
+    rejectStopChangeRequest,
 } from "./trip.controller";
 import { authorize } from "../../../middlewares/authorize.middleware";
 export const tripRouter = Router();
 export const absenceRouter = Router();
+export const stopChangeRouter = Router();
+stopChangeRouter.post("/", authorize(["PARENT"]), createStopChange);
+stopChangeRouter.get(
+    "/",
+    authorize(["SCHOOL_ADMIN", "PARENT"]),
+    getStopChanges,
+);
+stopChangeRouter.get(
+    "/:id",
+    authorize(["SCHOOL_ADMIN", "PARENT"]),
+    getStopChangeDetail,
+);
+stopChangeRouter.post(
+    "/:id/approve",
+    authorize(["SCHOOL_ADMIN"]),
+    approveStopChangeRequest,
+);
+stopChangeRouter.post(
+    "/:id/reject",
+    authorize(["SCHOOL_ADMIN"]),
+    rejectStopChangeRequest,
+);
 absenceRouter.post("/", authorize(["PARENT"]), absence);
 absenceRouter.get("/", authorize(["PARENT"]), listParentAbsences);
 absenceRouter.get("/pending", authorize(["SCHOOL_ADMIN"]), pendingAbsences);

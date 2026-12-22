@@ -12,6 +12,7 @@ import {
 import {
     Bus,
     ClipboardList,
+    ClipboardCheck,
     GraduationCap,
     MapPin,
     Navigation,
@@ -52,6 +53,11 @@ const sections = [
                 href: "/admin/trip-results",
                 label: "Kết quả chuyến",
                 icon: ClipboardList,
+            },
+            {
+                href: "/admin/late-absences",
+                label: "Báo nghỉ muộn",
+                icon: ClipboardCheck,
             },
         ],
     },

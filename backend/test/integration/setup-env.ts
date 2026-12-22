@@ -15,3 +15,4 @@ process.env.TRUST_PROXY_HOPS = "0";
 process.env.NODE_ENV = "test";
 process.env.ABSENCE_SUBMISSIONS_ENABLED = "true";
 process.env.ABSENCE_DECISIONS_ENABLED = "true";
+process.env.STOP_CHANGE_APPROVALS_ENABLED = "true";

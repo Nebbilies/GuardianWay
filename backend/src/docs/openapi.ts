@@ -90,6 +90,12 @@ import {
     absencePageQuery,
     absenceQueueQuery,
     parentAbsenceRowResponse,
+    stopChangeBody,
+    stopChangeListQuery,
+    stopChangeApproveBody,
+    stopChangeRejectBody,
+    stopChangeBaseResponse,
+    stopChangeDetailResponse,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -135,7 +141,7 @@ type Options = {
     body?: z.ZodType;
     query?: z.ZodType;
     status?: number;
-    statuses?: number[];
+    extraStatuses?: number[];
     optionalBody?: boolean;
     note?: string;
     media?: string;
@@ -238,10 +244,12 @@ export function buildOpenApi() {
                     },
                 }),
                 responses: {
+                    [options.status ?? 200]: success,
                     ...Object.fromEntries(
-                        (options.statuses ?? [options.status ?? 200]).map(
-                            (code) => [String(code), success],
-                        ),
+                        (options.extraStatuses ?? []).map((code) => [
+                            code,
+                            success,
+                        ]),
                     ),
                     ...(path === "/readyz" && {
                         "503": {
@@ -594,7 +602,8 @@ export function buildOpenApi() {
         gpsPositionReceiptSchema,
         {
             body: gpsPositionBody,
-            statuses: [200, 201],
+            status: 201,
+            extraStatuses: [200],
             note: "Online single-sample ingestion only (no offline backfill). Requires the assigned driver's active TrackingSession ID and sourceDeviceKey from trip start/detail, a globally unique phone-generated UUID measurementId, finite coordinates, optional non-negative accuracyMetres, and ISO measuredAt with at most millisecond precision. Returns 201 on first persistence and 200 (replayed=true) on exact retry with the same measurementId and payload within the authorized trip. Reusing measurementId with a different payload (including a different measuredAt) or across trips/schools returns 409 GPS_MEASUREMENT_CONFLICT without exposing foreign receipts. Non-OPEN trips return 409 TRIP_NOT_OPEN; closed, expired, or mismatched tracking sources return 409 GPS_TRACKING_SOURCE_INVALID; timestamps outside the active session window or future skew return 409 GPS_TIME_INVALID. Does not increment trip dataVersion.",
         },
     );
@@ -630,6 +639,7 @@ export function buildOpenApi() {
     });
     trips("post", "/{id}/cancel", "Cancel trip", tripDetailSchema, {
         body: cancelBody,
+        note: "For a trip carrying students moved by BL-012, cancellation restores each student to an eligible prepared trip in the same transaction. Returns 409 STOP_CHANGE_RECOVERY_UNAVAILABLE if any student cannot be restored within capacity.",
     });
     const registrations = group(
         "Service registrations",
@@ -707,6 +717,67 @@ export function buildOpenApi() {
         {
             body: absenceClarifyBody,
             note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for initial clarification or the current processedAt timestamp to replace an existing clarification). While the request remains open for coordinator processing, a stale expectedProcessedAt returns 409 ABSENCE_VERSION_CONFLICT without overwriting a newer clarification or duplicating notifications. Once a coordinator has approved or rejected the request, clarify returns 409 ABSENCE_ALREADY_DECIDED without overwriting the terminal decision. In either 409 case, reload GET /api/absence-requests/{id} to inspect the saved outcome.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", ["PARENT"])(
+        "post",
+        "",
+        "Submit a stop-change request",
+        stopChangeBaseResponse,
+        {
+            body: stopChangeBody,
+            status: 201,
+            extraStatuses: [200],
+            note: "Requires an active guardian link with request permission and an active direction-compatible SERVICE_POINT stop on a prepared PLANNED trip (not yet started and not absent). Stores PENDING without mutating TripPassenger or TripStop until coordinator approval. Exact retries while PENDING return 200 idempotently even if the trip later starts or passes cutoff; conflicting pending requests return 409 STOP_CHANGE_ALREADY_PENDING. Active service points can be listed via GET /api/service-registrations/service-points.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ])(
+        "get",
+        "",
+        "List stop-change requests",
+        pageResponseSchema(stopChangeDetailResponse),
+        {
+            query: stopChangeListQuery,
+            note: "Parents see requests only for students they remain actively linked to (without coordinator internals). School coordinators see the school-wide queue with live serviceability hints and candidate planned trips serving the requested stop.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+        "PARENT",
+    ])(
+        "get",
+        "/{id}",
+        "Read stop-change request detail",
+        stopChangeDetailResponse,
+        {
+            note: "Cache-Control: no-store. Parents must retain an active guardian link and do not receive internal coordinator serviceability fields. Coordinators receive live trip context, current stop, stopAlreadyOnTrip, canApprove, blockingReason, and candidateTrips.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+    ])(
+        "post",
+        "/{id}/approve",
+        "Approve and apply a stop-change request",
+        stopChangeDetailResponse,
+        {
+            body: stopChangeApproveBody,
+            note: "Requires STOP_CHANGE_APPROVALS_ENABLED=true after every backend instance serving trip start, manifest regeneration, cancellation, and absence traffic is running BL-012 or later (disabled approvals return 503). Atomically applies a PENDING stop-change request on a prepared PLANNED trip (never mutating other dates, directions, students, or PlannedPassenger rows). Rebinds TripPassenger directly when the requested stop is already an active TripStop on the trip; otherwise requires either targetTripId (moving the student to another PLANNED same-date/direction trip with capacity validation) or newTripStop (inserting an ad-hoc TripStop subject to school endpoint ordering, operating policy, and vehicle/driver availability). Cancelling a receiving trip releases its takeover so the source trip can recover the student via regeneration or start. Do not route either source or receiving trips to pre-BL-012 handlers after an approval has committed. Rejects already-reviewed requests with 409 STOP_CHANGE_ALREADY_REVIEWED.",
+        },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", [
+        "SCHOOL_ADMIN",
+    ])(
+        "post",
+        "/{id}/reject",
+        "Reject a stop-change request",
+        stopChangeDetailResponse,
+        {
+            body: stopChangeRejectBody,
+            note: "Declines a PENDING stop-change request with a required reviewNote while preserving the student's existing stop, trip stops, and trip dataVersion unchanged. Allowed even if the trip has since started, completed, or been cancelled so coordinators can clear stale pending items.",
         },
     );
     const notifications = group("Notifications", "/api/notifications", [
