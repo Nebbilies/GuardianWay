@@ -44,26 +44,33 @@ export const publicRepository = {
                     schoolIdRef: school,
                 },
             }),
-            prisma.gpsPosition.aggregate({
-                where: {
-                    qualityStatus: "ACCEPTED",
-                    measuredAt: {
-                        gte: new Date(now.getTime() - 86400000),
-                        lte: now,
-                    },
-                    schoolIdRef: school,
-                },
-                _count: { id: true },
-                _max: { measuredAt: true },
-            }),
+            prisma.$queryRaw<{ count: bigint; latest: Date | null }[]>`
+                SELECT
+                    count(g.id)::bigint AS count,
+                    max(g.measured_at) AS latest
+                FROM gps_position g
+                JOIN school s ON s.id = g.school_id
+                JOIN tracking_session ts
+                  ON ts.school_id = g.school_id
+                 AND ts.id = g.tracking_session_id
+                WHERE s.status = 'ACTIVE'
+                  AND s.deleted_at IS NULL
+                  AND g.quality_status = 'ACCEPTED'
+                  AND g.accuracy_metres IS NOT NULL
+                  AND g.measured_at >= ${new Date(now.getTime() - 86400000)}
+                  AND g.measured_at <= ${now}
+                  AND g.measured_at >= ts.effective_from
+                  AND (ts.effective_to IS NULL OR g.measured_at <= ts.effective_to)
+                  AND (ts.ended_at IS NULL OR g.measured_at <= ts.ended_at)
+            `,
         ]);
         return {
             activeRoutes: Number(routes[0]?.count ?? 0),
             activeBuses,
             schoolStops,
             completedTripsLast30Days,
-            trackingLogsLast24Hours: gps._count.id,
-            latestTrackingAt: gps._max.measuredAt?.toISOString() ?? null,
+            trackingLogsLast24Hours: Number(gps[0]?.count ?? 0),
+            latestTrackingAt: gps[0]?.latest?.toISOString() ?? null,
         };
     },
 };

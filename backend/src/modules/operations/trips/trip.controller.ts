@@ -8,6 +8,7 @@ import { tripService } from "./trip.service";
 import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
 import { attendanceService } from "./attendance.service";
+import { gpsService } from "./gps.service";
 import { reconciliationService } from "./reconciliation.service";
 import {
     submitAbsence,
@@ -166,6 +167,17 @@ export async function manualAttendance(req: Request, res: Response) {
             requestMetadata(req),
         ),
     );
+}
+
+export async function recordGpsPosition(req: Request, res: Response) {
+    const result = await gpsService.recordPosition(
+        authenticatedActor(req),
+        idParams.parse(req.params).id,
+        req.body,
+    );
+    res.set("Cache-Control", "no-store")
+        .status(result.status)
+        .json(result.body);
 }
 
 export async function start(req: Request, res: Response) {

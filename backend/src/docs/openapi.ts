@@ -118,6 +118,8 @@ import {
     driverTripSchema,
     driverTripDetailSchema,
     tripStartResponseSchema,
+    gpsPositionBody,
+    gpsPositionReceiptSchema,
 } from "../modules/operations/trips";
 import { z } from "zod";
 import {
@@ -315,6 +317,9 @@ export function buildOpenApi() {
         "/landing-proof",
         "Read landing page statistics",
         landingProofSchema,
+        {
+            note: "trackingLogsLast24Hours and latestTrackingAt aggregate driver-reported ACCEPTED GPS observations with reported fix accuracy (accuracyMetres present) measured within each tracking session's active window from active schools within the last 24 hours; they reflect submitted driver reports rather than hardware-attested telemetry.",
+        },
     );
     const schools = group("Schools", "/api/schools", platform);
     schools("get", "", "List schools", pageResponseSchema(schoolViewSchema), {
@@ -588,6 +593,18 @@ export function buildOpenApi() {
         {
             body: manualAttendanceBody,
             note: "On an OPEN trip, use the current passenger row, expected assignment, explicit BOARD or ALIGHT, reason and observation time (offset required, millisecond precision or coarser). Optional tripStopId identifies the confirmed trip stop. Generate one UUID operationKey per action. Repeat the identical request after a lost response to recover the original event and current status. Reuse with different inputs returns ATTENDANCE_OPERATION_CONFLICT. A new event advances the trip version once.",
+        },
+    );
+    group("Trips", "/api/bus-trips", ["assigned DRIVER"])(
+        "post",
+        "/{id}/gps-positions",
+        "Ingest an online GPS position sample for an open trip",
+        gpsPositionReceiptSchema,
+        {
+            body: gpsPositionBody,
+            status: 201,
+            extraStatuses: [200],
+            note: "Online single-sample ingestion only (no offline backfill). Requires the assigned driver's active TrackingSession ID and sourceDeviceKey from trip start/detail, a globally unique phone-generated UUID measurementId, finite coordinates, optional non-negative accuracyMetres, and ISO measuredAt with at most millisecond precision. Returns 201 on first persistence and 200 (replayed=true) on exact retry with the same measurementId and payload within the authorized trip. Reusing measurementId with a different payload (including a different measuredAt) or across trips/schools returns 409 GPS_MEASUREMENT_CONFLICT without exposing foreign receipts. Non-OPEN trips return 409 TRIP_NOT_OPEN; closed, expired, or mismatched tracking sources return 409 GPS_TRACKING_SOURCE_INVALID; timestamps outside the active session window or future skew return 409 GPS_TIME_INVALID. Does not increment trip dataVersion.",
         },
     );
     tripReads(

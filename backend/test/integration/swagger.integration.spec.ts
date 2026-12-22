@@ -75,6 +75,28 @@ it("publishes mounted operations and groups transport fixtures by module", async
     expect(
         manual.responses["200"].content["application/json"].schema.properties,
     ).toHaveProperty("attendanceStatus");
+    const gpsIngest = spec.paths["/api/bus-trips/{id}/gps-positions"].post;
+    expect(gpsIngest.description).toContain("Access: assigned DRIVER.");
+    expect(
+        gpsIngest.requestBody.content["application/json"].schema.required,
+    ).toEqual(
+        expect.arrayContaining([
+            "measurementId",
+            "trackingSessionId",
+            "sourceDeviceKey",
+            "measuredAt",
+            "latitude",
+            "longitude",
+        ]),
+    );
+    expect(
+        gpsIngest.responses["201"].content["application/json"].schema
+            .properties,
+    ).toHaveProperty("position");
+    expect(
+        gpsIngest.responses["200"].content["application/json"].schema
+            .properties,
+    ).toHaveProperty("replayed");
     expect(spec.paths["/api/bus-trips/{id}/start"].post.description).toContain(
         "Access: assigned DRIVER.",
     );
