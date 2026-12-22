@@ -3,7 +3,7 @@ import { z } from "zod";
 import { authenticatedActor } from "../../../middlewares/auth.middleware";
 import { listTripTracking, readTripTracking } from "./trip-tracking.service";
 
-const tripParams = z.object({ tripId: z.uuid() });
+const tripParams = z.object({ tripId: z.uuid().toLowerCase() });
 
 export const tripTrackingRouter = Router();
 
