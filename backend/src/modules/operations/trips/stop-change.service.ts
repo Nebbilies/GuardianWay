@@ -28,6 +28,7 @@ import {
 import {
     stopChangeApproveBody,
     stopChangeBody,
+    stopChangeContextQuery,
     stopChangeListQuery,
     stopChangeRejectBody,
 } from "./stop-change.contracts";
@@ -211,6 +212,82 @@ async function presentCoordinator(
     };
 }
 
+type StopChangeCandidate = Awaited<
+    ReturnType<typeof repository.candidates>
+>[number];
+
+function noEligibleTrip() {
+    return new ConflictError(
+        "No unique prepared trip exists for this student, date and direction",
+        "STOP_CHANGE_NO_ELIGIBLE_TRIP",
+    );
+}
+
+function requireStopChangeEligibility(
+    trip: StopChangeCandidate["tripIdRef"],
+    passenger: StopChangeCandidate,
+    at: Date,
+) {
+    if (!trip.passengerManifestPreparedAt) {
+        throw noEligibleTrip();
+    }
+    if (
+        trip.status !== "PLANNED" ||
+        trip.startedAt !== null ||
+        isPastCutoff(trip.plannedStartAt, at)
+    ) {
+        throw new ConflictError(
+            "Stop changes can only be submitted before the planned trip starts",
+            "STOP_CHANGE_TRIP_NOT_PLANNED",
+        );
+    }
+    if (
+        passenger.disposition !== "EXPECTED" ||
+        passenger.absenceRequestId !== null
+    ) {
+        throw new ConflictError(
+            "Student is not expected on this trip",
+            "STOP_CHANGE_STUDENT_ABSENT",
+        );
+    }
+}
+
+export async function readStopChangeContext(actor: Principal, input: unknown) {
+    const parent = requireSchoolRoles(actor, ["PARENT"]);
+    const { studentId, serviceDate, direction } =
+        stopChangeContextQuery.parse(input);
+    return transaction(async (db) => {
+        await requireTripReader(db, parent);
+        await requireGuardianAccess(
+            parent.schoolId,
+            studentId,
+            parent.accountId,
+            {
+                requireRequestPermission: true,
+            },
+            db,
+        );
+        const matches = await repository.candidates(
+            db,
+            parent.schoolId,
+            studentId,
+            new Date(serviceDate + "T00:00:00Z"),
+            direction,
+        );
+        if (matches.length !== 1) {
+            throw noEligibleTrip();
+        }
+        const passenger = matches[0]!;
+        const trip = passenger.tripIdRef;
+        requireStopChangeEligibility(trip, passenger, new Date());
+        return {
+            tripId: trip.id,
+            plannedStartAt: trip.plannedStartAt,
+            currentStop: passenger.tripStopIdRef.stopIdRef,
+        };
+    }, "RepeatableRead");
+}
+
 export async function submitStopChange(
     actor: Principal,
     input: unknown,
@@ -275,10 +352,7 @@ export async function submitStopChange(
                 data.direction,
             );
             if (matches.length !== 1) {
-                throw new ConflictError(
-                    "No unique prepared trip exists for this student, date and direction",
-                    "STOP_CHANGE_NO_ELIGIBLE_TRIP",
-                );
+                throw noEligibleTrip();
             }
             const trip = await lockManifestTrip(
                 db,
@@ -301,33 +375,12 @@ export async function submitStopChange(
                     data.direction,
                 )
             ).filter((row) => row.tripId === trip.id);
-            if (current.length !== 1 || !trip.passengerManifestPreparedAt) {
-                throw new ConflictError(
-                    "No unique prepared trip exists for this student, date and direction",
-                    "STOP_CHANGE_NO_ELIGIBLE_TRIP",
-                );
+            if (current.length !== 1) {
+                throw noEligibleTrip();
             }
             const passenger = current[0]!;
             const now = new Date();
-            if (
-                trip.status !== "PLANNED" ||
-                trip.startedAt !== null ||
-                isPastCutoff(trip.plannedStartAt, now)
-            ) {
-                throw new ConflictError(
-                    "Stop changes can only be submitted before the planned trip starts",
-                    "STOP_CHANGE_TRIP_NOT_PLANNED",
-                );
-            }
-            if (
-                passenger.disposition !== "EXPECTED" ||
-                passenger.absenceRequestId !== null
-            ) {
-                throw new ConflictError(
-                    "Student is not expected on this trip",
-                    "STOP_CHANGE_STUDENT_ABSENT",
-                );
-            }
+            requireStopChangeEligibility(trip, passenger, now);
             const fromStopId = passenger.tripStopIdRef.stopId;
             if (fromStopId === data.requestedStopId) {
                 throw new ConflictError(

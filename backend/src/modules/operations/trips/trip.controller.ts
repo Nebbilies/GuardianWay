@@ -22,6 +22,7 @@ import {
     submitStopChange,
     listStopChanges,
     readStopChange,
+    readStopChangeContext,
     approveStopChange,
     rejectStopChange,
 } from "./stop-change.service";
@@ -38,6 +39,12 @@ export async function createStopChange(req: Request, res: Response) {
 export async function getStopChanges(req: Request, res: Response) {
     res.set("Cache-Control", "no-store").json(
         await listStopChanges(authenticatedActor(req), req.query),
+    );
+}
+
+export async function getStopChangeContext(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await readStopChangeContext(authenticatedActor(req), req.query),
     );
 }
 

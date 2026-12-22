@@ -96,6 +96,8 @@ import {
     stopChangeRejectBody,
     stopChangeBaseResponse,
     stopChangeDetailResponse,
+    stopChangeContextQuery,
+    stopChangeContextResponse,
     tripPatch,
     cancelBody,
     driverTripQuery,
@@ -701,6 +703,13 @@ export function buildOpenApi() {
             body: absenceClarifyBody,
             note: "Requires ABSENCE_DECISIONS_ENABLED=true (disabled decisions return 503) and expectedProcessedAt (null for initial clarification or the current processedAt timestamp to replace an existing clarification). While the request remains open for coordinator processing, a stale expectedProcessedAt returns 409 ABSENCE_VERSION_CONFLICT without overwriting a newer clarification or duplicating notifications. Once a coordinator has approved or rejected the request, clarify returns 409 ABSENCE_ALREADY_DECIDED without overwriting the terminal decision. In either 409 case, reload GET /api/absence-requests/{id} to inspect the saved outcome.",
         },
+    );
+    group("Stop-change requests", "/api/stop-change-requests", ["PARENT"])(
+        "get",
+        "/context",
+        "Read the current stop before requesting a stop change",
+        stopChangeContextResponse,
+        { query: stopChangeContextQuery },
     );
     group("Stop-change requests", "/api/stop-change-requests", ["PARENT"])(
         "post",

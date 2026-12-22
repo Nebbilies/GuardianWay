@@ -51,6 +51,11 @@ import {
 } from "../../src/modules/planning/route-plans";
 import { scheduleSchema } from "../../src/modules/planning/schedules/schedule.responses";
 import { tripDetailSchema } from "../../src/modules/operations/trips/trip.responses";
+import {
+    stopChangeBaseResponse,
+    stopChangeContextResponse,
+    stopChangeDetailResponse,
+} from "../../src/modules/operations/trips/stop-change.contracts";
 import { auditSchema } from "../../src/modules/system/audit/audit.responses";
 import { landingProofSchema } from "../../src/modules/public-reporting/public.contracts";
 import {
@@ -1072,6 +1077,150 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         pending.body.id,
         applied.body.id,
     ]);
+
+    const stopFixture = await resetAndSeed();
+    await redisClient.flushDb();
+    const stopAdmin = await loginAs(app, stopFixture.adminA.email);
+    const stopParent = await loginAs(app, stopFixture.parentA.email);
+    const prepared = await buildDriverTrip(
+        app,
+        stopFixture,
+        stopAdmin,
+        stopParent,
+        { count: 2 },
+    );
+    const newPoint = await request(app)
+        .post("/api/bus-stops")
+        .set("Cookie", stopAdmin)
+        .send({
+            code: "STOP-CONTRACT",
+            name: "Điểm thử nghiệm",
+            address: "Địa chỉ mẫu",
+            latitude: 10.8,
+            longitude: 106.7,
+            kind: "SERVICE_POINT",
+            allowsPickup: true,
+            allowsDropoff: true,
+            status: "ACTIVE",
+        })
+        .expect(201);
+    const stopPath = "/api/stop-change-requests";
+    const selection = {
+        studentId: prepared.demands[0]!.studentId,
+        serviceDate: "2026-09-08",
+        direction: "PICKUP",
+    };
+    const context = await capture(
+        "stop-changes.parent.context",
+        "get",
+        stopPath + "/context?" + new URLSearchParams(selection),
+        undefined,
+        stopChangeContextResponse,
+        200,
+        stopParent,
+    );
+    expect(context.body.currentStop.id).toBe(stopFixture.stopA.id);
+    const stopInput = {
+        ...selection,
+        requestedStopId: newPoint.body.id,
+        reason: "Điểm đón gần nhà",
+    };
+    const submittedStop = await capture(
+        "stop-changes.parent.submit",
+        "post",
+        stopPath,
+        stopInput,
+        stopChangeBaseResponse,
+        201,
+        stopParent,
+    );
+    const stopReplay = await capture(
+        "stop-changes.parent.replay",
+        "post",
+        stopPath,
+        stopInput,
+        stopChangeBaseResponse,
+        200,
+        stopParent,
+    );
+    expect(stopReplay.body.id).toBe(submittedStop.body.id);
+    const stopDetailPath = stopPath + "/" + submittedStop.body.id;
+    const second = await request(app)
+        .post(stopPath)
+        .set("Cookie", stopParent)
+        .send({ ...stopInput, studentId: prepared.demands[1]!.studentId })
+        .expect(201);
+    await capture(
+        "stop-changes.web.queue",
+        "get",
+        stopPath + "?page=1&limit=10&status=PENDING",
+        undefined,
+        pageResponseSchema(stopChangeDetailResponse),
+        200,
+        stopAdmin,
+    );
+    await capture(
+        "stop-changes.web.detail",
+        "get",
+        stopDetailPath,
+        undefined,
+        stopChangeDetailResponse,
+        200,
+        stopAdmin,
+    );
+    const priorApprovals = process.env.STOP_CHANGE_APPROVALS_ENABLED;
+    process.env.STOP_CHANGE_APPROVALS_ENABLED = "true";
+    try {
+        await capture(
+            "stop-changes.web.approve",
+            "post",
+            stopDetailPath + "/approve",
+            {
+                reviewNote: "Đã kiểm tra chuyến",
+                expectedTripDataVersion: prepared.trip.dataVersion,
+                newTripStop: {
+                    sequenceNo: 2,
+                    plannedAt: "2026-09-08T00:15:00.000Z",
+                },
+            },
+            stopChangeDetailResponse,
+            200,
+            stopAdmin,
+        );
+    } finally {
+        if (priorApprovals === undefined) {
+            delete process.env.STOP_CHANGE_APPROVALS_ENABLED;
+        } else {
+            process.env.STOP_CHANGE_APPROVALS_ENABLED = priorApprovals;
+        }
+    }
+    await capture(
+        "stop-changes.web.reject",
+        "post",
+        stopPath + "/" + second.body.id + "/reject",
+        { reviewNote: "Giữ điểm cũ cho lượt này" },
+        stopChangeDetailResponse,
+        200,
+        stopAdmin,
+    );
+    await capture(
+        "stop-changes.parent.history",
+        "get",
+        stopPath + "?page=1&limit=10",
+        undefined,
+        pageResponseSchema(stopChangeBaseResponse),
+        200,
+        stopParent,
+    );
+    await capture(
+        "stop-changes.parent.detail",
+        "get",
+        stopDetailPath,
+        undefined,
+        stopChangeBaseResponse,
+        200,
+        stopParent,
+    );
 
     expect(new Set(cases.map((item) => item.id))).toEqual(
         new Set(requiredCases),

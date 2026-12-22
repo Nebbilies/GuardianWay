@@ -233,6 +233,68 @@ async function buildTwoStopTrip() {
     return { trip, stopB, terminal, student2 };
 }
 
+it("previews the live passenger stop without changing the trip or creating a request", async () => {
+    const { trip, stopB } = await buildTwoStopTrip();
+    const url = "/api/stop-change-requests/context";
+    const query = {
+        studentId: fx.studentA.id,
+        serviceDate,
+        direction: "PICKUP",
+    };
+    const manifestUrl = `/api/bus-trips/${trip.id}/passengers`;
+    const manifest = (await get(manifestUrl, driver).expect(200)).body;
+    const auditCount = await prisma.auditLog.count();
+    const requestCount = await prisma.stopChangeRequest.count();
+
+    const context = await get(url, parent).query(query).expect(200);
+    expect(context.headers["cache-control"]).toBe("no-store");
+    expect(context.body).toMatchObject({
+        tripId: trip.id,
+        plannedStartAt: trip.plannedStartAt,
+        currentStop: { id: fx.stopA.id },
+    });
+    expect((await get(manifestUrl, driver).expect(200)).body).toEqual(manifest);
+    expect(await prisma.auditLog.count()).toBe(auditCount);
+    expect(await prisma.stopChangeRequest.count()).toBe(requestCount);
+    await get(url, parent)
+        .query({ ...query, serviceDate: "2026-02-30" })
+        .expect(400);
+    await get(url, parent)
+        .query({ ...query, direction: "DROPOFF" })
+        .expect(409);
+    await get(url, admin).query(query).expect(403);
+
+    const created = await post(
+        "/api/stop-change-requests",
+        { ...query, requestedStopId: stopB.id },
+        parent,
+    ).expect(201);
+    await post(
+        `/api/stop-change-requests/${created.body.id}/approve`,
+        {
+            reviewNote: "Applies to the pickup trip",
+            expectedTripDataVersion: 1,
+        },
+        admin,
+    ).expect(200);
+    expect(
+        (await get(url, parent).query(query).expect(200)).body.currentStop.id,
+    ).toBe(stopB.id);
+
+    process.env.STOP_CHANGE_CUTOFF_MINUTES = "15";
+    await get(url, parent)
+        .query(query)
+        .expect(409)
+        .expect(({ body }) => {
+            expect(body.code).toBe("STOP_CHANGE_TRIP_NOT_PLANNED");
+        });
+    await prisma.guardianLink.updateMany({
+        where: { studentId: fx.studentA.id, guardianAccountId: fx.parentA.id },
+        data: { canRequest: false },
+    });
+    await get(url, parent).query(query).expect(403);
+});
+
 it("submits PENDING stop-change without mutating manifest, handles retries/conflicts/reject, and enforces scoping", async () => {
     const { trip, stopB, terminal } = await buildTwoStopTrip();
     const stopC = await createStop("STOP_C", { name: "Stop C" });

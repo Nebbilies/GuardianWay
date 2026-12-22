@@ -18,15 +18,18 @@ export type StopChangeStatus = z.infer<typeof stopChangeStatus>;
 
 export const stopChangeDirection = z.enum(["PICKUP", "DROPOFF"]);
 
-export const stopChangeBody = z
+export const stopChangeContextQuery = z
     .object({
         studentId: stopChangeId,
         serviceDate: localDate,
         direction: stopChangeDirection,
-        requestedStopId: stopChangeId,
-        reason: dbText.optional(),
     })
     .strict();
+
+export const stopChangeBody = stopChangeContextQuery.extend({
+    requestedStopId: stopChangeId,
+    reason: dbText.optional(),
+});
 export type StopChangeBody = z.infer<typeof stopChangeBody>;
 
 export const stopChangeListQuery = z
@@ -75,6 +78,12 @@ export const stopChangeStopRef = z.object({
     code: z.string(),
     name: z.string(),
     address: z.string(),
+});
+
+export const stopChangeContextResponse = z.object({
+    tripId: stopChangeId,
+    plannedStartAt: instant,
+    currentStop: stopChangeStopRef,
 });
 
 export const stopChangeStudentRef = z.object({

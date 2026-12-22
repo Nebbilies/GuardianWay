@@ -4,6 +4,13 @@ import { authApi } from '../../src/auth/auth-api';
 import { createRegistrationApi } from '../../src/transport/registrations/api';
 import { createAbsenceApi } from '../../src/transport/absences/api';
 import {
+  createStopChangeApi,
+  decodeContext,
+  decodeStopChange,
+  decodeStopChangePage,
+  stopChangeInput,
+} from '../../src/transport/stop-changes/api';
+import {
   decodeAbsenceDetail,
   decodeAbsencePage,
   decodeAbsenceReceipt,
@@ -85,6 +92,45 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
       globalThis.fetch('http://provider.test' + path, init),
     );
     switch (record.id) {
+      case 'stop-changes.parent.context':
+      case 'stop-changes.parent.submit':
+      case 'stop-changes.parent.replay':
+      case 'stop-changes.parent.detail':
+      case 'stop-changes.parent.history': {
+        const api = createStopChangeApi((path, init) =>
+          globalThis.fetch('http://provider.test' + path, init),
+        );
+        const params = new URL(record.request.path, 'http://provider.test')
+          .searchParams;
+        if (record.id === 'stop-changes.parent.context') {
+          result = await api.context({
+            studentId: params.get('studentId')!,
+            serviceDate: params.get('serviceDate')!,
+            direction: 'PICKUP',
+          });
+          expected = decodeContext(record.response.body);
+        } else if (record.id === 'stop-changes.parent.history') {
+          result = await api.list(1);
+          expected = decodeStopChangePage(record.response.body);
+        } else if (record.id === 'stop-changes.parent.detail') {
+          result = await api.get(record.request.path.split('/')[3]!);
+          expected = decodeStopChange(record.response.body);
+        } else {
+          const body = record.request.body!;
+          const input = stopChangeInput(
+            {
+              studentId: String(body.studentId),
+              serviceDate: String(body.serviceDate),
+              direction: 'PICKUP',
+            },
+            String(body.requestedStopId),
+            String(body.reason),
+          );
+          result = await api.submit(input!);
+          expected = decodeStopChange(record.response.body);
+        }
+        break;
+      }
       case 'trip-results.parent.list':
       case 'trip-results.parent.empty':
       case 'trip-results.parent.detail':

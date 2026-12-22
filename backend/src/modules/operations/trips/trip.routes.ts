@@ -20,6 +20,7 @@ import {
     clarifyAbsence,
     createStopChange,
     getStopChanges,
+    getStopChangeContext,
     getStopChangeDetail,
     approveStopChangeRequest,
     rejectStopChangeRequest,
@@ -29,6 +30,7 @@ export const tripRouter = Router();
 export const absenceRouter = Router();
 export const stopChangeRouter = Router();
 stopChangeRouter.post("/", authorize(["PARENT"]), createStopChange);
+stopChangeRouter.get("/context", authorize(["PARENT"]), getStopChangeContext);
 stopChangeRouter.get(
     "/",
     authorize(["SCHOOL_ADMIN", "PARENT"]),
