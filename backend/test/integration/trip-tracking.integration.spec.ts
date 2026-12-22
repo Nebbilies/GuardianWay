@@ -135,6 +135,9 @@ it("enforces authentication, roles, strict query validation, and Cache-Control: 
         { serviceDate: "2026-02-30" },
         { direction: "BOTH" },
         { status: "RUNNING" },
+        { status: "COMPLETED" },
+        { status: "PLANNED" },
+        { status: "CANCELLED" },
         { tripId: "not-a-uuid" },
         { studentId: "not-a-uuid" },
         { schoolId: fx.schoolB.id },
@@ -144,6 +147,12 @@ it("enforces authentication, roles, strict query validation, and Cache-Control: 
 
     await getDetail(admin, "not-a-uuid").expect(400);
     await getDetail(admin, fx.tripA.id, { direction: "PICKUP" }).expect(400);
+
+    // Uppercase UUID path param resolves identically to lowercase
+    const upperDetail = tripTrackingDetailSchema.parse(
+        (await getDetail(admin, fx.tripA.id.toUpperCase()).expect(200)).body,
+    );
+    expect(upperDetail.trip.id).toBe(fx.tripA.id);
 
     const listRes = await getList(admin, { serviceDate: "2026-09-01" })
         .expect(200)
@@ -352,9 +361,11 @@ it("tracks lifecycle from PLANNED to OPEN, preserves newer position over out-of-
         driver,
     ).expect(200);
 
-    // Inject a post-closure skewed GPS row directly in DB -> MUST be excluded by ended_at bound
+    // Inject a post-closure GPS row that falls strictly AFTER the closed assignment/session
+    // windows yet strictly BEFORE evaluatedAt, proving the session/assignment upper bound
+    // (not the evaluatedAt future-time filter) keeps the original fix selected.
     const endedAt = new Date(completed.body.trip.completedAt as string);
-    const postClosureAt = new Date(endedAt.getTime() + 60_000);
+    const postClosureAt = new Date(endedAt.getTime() + 20);
     await prisma.gpsPosition.create({
         data: {
             id: randomUUID(),
@@ -370,9 +381,13 @@ it("tracks lifecycle from PLANNED to OPEN, preserves newer position over out-of-
             sourceMessageKey: randomUUID(),
         },
     });
+    await new Promise((resolve) => setTimeout(resolve, 80));
 
     const endedDetail = tripTrackingDetailSchema.parse(
         (await getDetail(admin, tripId).expect(200)).body,
+    );
+    expect(Date.parse(endedDetail.freshness.evaluatedAt)).toBeGreaterThan(
+        postClosureAt.getTime(),
     );
     expect(endedDetail.trip.status).toBe("COMPLETED");
     expect(endedDetail.trip.trackingActive).toBe(false);
