@@ -409,7 +409,7 @@ it("tracks lifecycle from PLANNED to OPEN, preserves newer position over out-of-
     expect(endedDetail.latestPosition?.id).toBe(first.measurementId);
 });
 
-it("shows a cancelled trip's plan without a live signal and paginates the filtered list", async () => {
+it("shows a cancelled trip as ended without GPS and paginates the filtered list", async () => {
     const built = await buildTrackableTrip(1);
     const trip = built.trip!;
     await post(
@@ -425,7 +425,10 @@ it("shows a cancelled trip's plan without a live signal and paginates the filter
         });
         expect(summary.vehicle?.id).toBe(fx.busA.id);
         expect(summary.latestPosition).toBeNull();
-        expect(summary.freshness.status).toBe("NO_SIGNAL");
+        expect(summary.freshness).toMatchObject({
+            status: "ENDED",
+            ageSeconds: null,
+        });
     }
     const query = {
         serviceDate: summaries[0]!.trip.serviceDate,

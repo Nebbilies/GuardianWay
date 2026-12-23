@@ -554,7 +554,7 @@ export function buildOpenApi() {
         "PARENT",
     ]);
     const trackingPositionContext =
-        "For OPEN trips, vehicle and driver come from the assignment effective at evaluatedAt and are null when none is effective. The latest position identifies the vehicle that recorded it and can remain from an earlier assignment until a new valid fix arrives. Assignment and tracking-session ends are exclusive.";
+        "For OPEN trips, vehicle and driver come from the assignment effective at evaluatedAt and are null when none is effective. The latest position identifies the vehicle that recorded it and can remain from an earlier assignment until a new valid fix arrives. Assignment and tracking-session ends are exclusive. COMPLETED and CANCELLED trips report ENDED. When a trip has no eligible fix, latestPosition and ageSeconds are null, and PLANNED and OPEN trips report NO_SIGNAL.";
     tracking(
         "get",
         "",

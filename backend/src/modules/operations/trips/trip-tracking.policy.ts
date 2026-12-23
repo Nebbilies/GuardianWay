@@ -59,8 +59,9 @@ export function evaluateFreshness(params: {
 } {
     const { tripStatus, latestMeasuredAt, evaluatedAt, threshold } = params;
     if (!latestMeasuredAt) {
+        const ended = tripStatus === "COMPLETED" || tripStatus === "CANCELLED";
         return {
-            status: "NO_SIGNAL",
+            status: ended ? "ENDED" : "NO_SIGNAL",
             evaluatedAt: evaluatedAt.toISOString(),
             ageSeconds: null,
             staleThresholdSeconds: threshold.staleThresholdSeconds,

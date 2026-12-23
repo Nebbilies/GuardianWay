@@ -38,27 +38,37 @@ describe("trip-tracking policy", () => {
         });
     });
 
-    it("classifies NO_SIGNAL, FRESH, STALE, and ENDED accurately around threshold boundaries", () => {
-        const threshold = {
-            staleThresholdSeconds: 60,
-            thresholdSource: "SCHOOL_POLICY" as const,
-        };
-        const evaluatedAt = new Date("2026-09-08T01:10:00.000Z");
+    it.each([
+        ["PLANNED", "NO_SIGNAL"],
+        ["OPEN", "NO_SIGNAL"],
+        ["COMPLETED", "ENDED"],
+        ["CANCELLED", "ENDED"],
+    ] as const)(
+        "classifies %s without a GPS fix as %s",
+        (tripStatus, status) => {
+            const threshold = resolveStaleThreshold(60);
+            const evaluatedAt = new Date("2026-09-08T01:10:00.000Z");
 
-        expect(
-            evaluateFreshness({
-                tripStatus: "OPEN",
-                latestMeasuredAt: null,
-                evaluatedAt,
-                threshold,
-            }),
-        ).toEqual({
-            status: "NO_SIGNAL",
-            evaluatedAt: evaluatedAt.toISOString(),
-            ageSeconds: null,
-            staleThresholdSeconds: 60,
-            thresholdSource: "SCHOOL_POLICY",
-        });
+            expect(
+                evaluateFreshness({
+                    tripStatus,
+                    latestMeasuredAt: null,
+                    evaluatedAt,
+                    threshold,
+                }),
+            ).toEqual({
+                status,
+                evaluatedAt: evaluatedAt.toISOString(),
+                ageSeconds: null,
+                staleThresholdSeconds: 60,
+                thresholdSource: "SCHOOL_POLICY",
+            });
+        },
+    );
+
+    it("classifies FRESH, STALE, and ENDED for saved positions", () => {
+        const threshold = resolveStaleThreshold(60);
+        const evaluatedAt = new Date("2026-09-08T01:10:00.000Z");
 
         // Exact boundary: ageSeconds === staleThresholdSeconds -> still FRESH
         expect(
