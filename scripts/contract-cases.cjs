@@ -8,6 +8,7 @@ requiredCases.push(...["registrations.parent.students","registrations.parent.poi
 requiredCases.push("assignments.list", "assignments.save");
 requiredCases.push("manifests.populated", "manifests.empty", "manifests.noop", "manifests.changed", "problem.manifests.version", "problem.manifests.started", "problem.manifests.forbidden");
 requiredCases.push("driver-trips.attendance.record", "driver-trips.attendance.replay", "driver-trips.attendance.manifest");
+requiredCases.push("driver-trips.gps.record", "driver-trips.gps.replay");
 requiredCases.push("absences.applied", "absences.pending", "absences.detail", "absences.history");
 requiredCases.push("stop-changes.parent.context", "stop-changes.parent.submit", "stop-changes.parent.replay",
     "stop-changes.parent.history", "stop-changes.parent.detail", "stop-changes.web.queue", "stop-changes.web.detail",

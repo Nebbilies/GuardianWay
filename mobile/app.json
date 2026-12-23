@@ -35,7 +35,13 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "GuardianWay dùng vị trí của điện thoại để cập nhật chuyến xe khi bạn đang sử dụng ứng dụng."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

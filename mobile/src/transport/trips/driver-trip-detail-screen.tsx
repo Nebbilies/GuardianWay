@@ -29,12 +29,15 @@ import type {
 } from './contracts';
 import {
   submitAttendance,
+  tripCompletionSession,
   tripDirection,
   tripStates,
   useDriverApi,
   useSchoolContext,
   useTripAttendance,
 } from './driver-context';
+import { useDriverGps } from './gps-runtime';
+import { GpsStatus } from './gps-status';
 import { getInstallationKey } from './installation-key';
 import { withTripRequestTimeout } from './request-timeout';
 import { displayDay, displayHour } from './trip-schedule';
@@ -71,6 +74,7 @@ function BackButton() {
 
 export default function DriverTripDetailScreen({ id }: { id: string }) {
   const api = useDriverApi();
+  const gps = useDriverGps();
   const school = useSchoolContext(api);
   const signOut = useAuthStore((state) => state.signOut);
   const [trip, setTrip] = useState<DriverTripDetail | null>(null);
@@ -122,12 +126,13 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   const deny = useCallback(
     (status: number) => {
       invalidate();
+      gps.closeTrip(id);
       setLoadingTrip(false);
       setTrip(null);
       setManifest(null);
       setDetailError(status);
     },
-    [invalidate],
+    [gps, id, invalidate],
   );
 
   const reportError = useCallback(
@@ -223,6 +228,14 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
   }, [api, deny, id, reload]);
 
   const checkedDevice = device && device !== 'error' ? device.key : null;
+  useEffect(() => {
+    if (trip?.id !== id || !checkedDevice) return;
+    if (tripCompletionSession.store.getState()[id]?.kind === 'completed') {
+      gps.closeTrip(id);
+      return;
+    }
+    gps.observe(trip, checkedDevice);
+  }, [checkedDevice, gps, id, trip]);
   const deviceAlert =
     trip?.status === 'OPEN' && checkedDevice && trip.trackingSession
       ? trip.trackingSession.sourceDeviceKey === checkedDevice
@@ -540,15 +553,7 @@ export default function DriverTripDetailScreen({ id }: { id: string }) {
                 </Alert>
               )}
               {deviceAlert === 'same' && (
-                <View
-                  style={styles.deviceConfirmed}
-                  accessibilityLiveRegion="polite"
-                >
-                  <MaterialIcon name="smartphone" color={colors.success} />
-                  <AppText variant="compact" tone="success">
-                    Đã gắn với điện thoại này.
-                  </AppText>
-                </View>
+                <GpsStatus tripId={id} timezone={timezone} />
               )}
               {outcome?.kind === 'ready' && trip.status === 'PLANNED' && (
                 <Alert severity="info" title="Chuyến vẫn đang chuẩn bị">
@@ -739,14 +744,4 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
   },
   iconLabel: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  deviceConfirmed: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderRadius: radius.md,
-    borderCurve: 'continuous',
-    backgroundColor: colors.successSurface,
-  },
 });

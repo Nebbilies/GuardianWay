@@ -27,6 +27,8 @@ import {
   decodeDriverTripDetail,
   decodeDriverTripPage,
   decodeDriverManifest,
+  decodeGpsReceipt,
+  type GpsSample,
   decodeManualAttendanceReceipt,
   type ManualAttendanceInput,
   decodeSchoolContext,
@@ -194,6 +196,24 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
         result = await trips.passengers(record.request.path.split('/')[3]!);
         expected = decodeDriverManifest(record.response.body);
         break;
+      case 'driver-trips.gps.record':
+      case 'driver-trips.gps.replay': {
+        const receipt = decodeGpsReceipt(record.response.body);
+        const sample = record.request.body as GpsSample;
+        expect(receipt.replayed).toBe(record.id.endsWith('.replay'));
+        result = await trips.gps(
+          {
+            tripId: record.request.path.split('/')[3]!,
+            assignmentId: receipt.position.assignmentId,
+            vehicleId: receipt.position.vehicleId,
+            trackingSessionId: sample.trackingSessionId,
+            sourceDeviceKey: sample.sourceDeviceKey,
+          },
+          sample,
+        );
+        expected = receipt;
+        break;
+      }
       case 'driver-trips.attendance.record':
       case 'driver-trips.attendance.replay': {
         const receipt = decodeManualAttendanceReceipt(record.response.body);
