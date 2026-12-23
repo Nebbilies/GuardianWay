@@ -201,8 +201,8 @@ export async function latestPositionsByTrip(
             WHERE g.school_id = ts.school_id
               AND g.tracking_session_id = ts.id
               AND g.measured_at >= GREATEST(ta.effective_from, ts.effective_from)
-              AND g.measured_at <= LEAST(
-                ${evaluatedAt}::timestamptz,
+              AND g.measured_at <= ${evaluatedAt}::timestamptz
+              AND g.measured_at < LEAST(
                 COALESCE(ta.effective_to, 'infinity'::timestamptz),
                 COALESCE(ts.effective_to, 'infinity'::timestamptz),
                 COALESCE(ts.ended_at, 'infinity'::timestamptz)

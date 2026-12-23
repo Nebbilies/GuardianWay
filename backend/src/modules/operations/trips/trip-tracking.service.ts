@@ -77,11 +77,28 @@ function readSnapshotFields(snapshot: Prisma.JsonValue | null | undefined) {
     };
 }
 
-function pickEffectiveAssignment(assignments: TrackingAssignmentRecord[]) {
-    if (!assignments.length) {
+function pickEffectiveAssignment(
+    trip: TrackingTripRecord,
+    assignments: TrackingAssignmentRecord[],
+    evaluatedAt: Date,
+) {
+    if (!trip.startedAt) {
         return null;
     }
-    return assignments.find((a) => a.effectiveTo === null) ?? assignments[0]!;
+    if (trip.status === "OPEN") {
+        return (
+            assignments.find(
+                ({ effectiveFrom, effectiveTo }) =>
+                    effectiveFrom <= evaluatedAt &&
+                    (!effectiveTo || effectiveTo > evaluatedAt),
+            ) ?? null
+        );
+    }
+    const closedAt = trip.completedAt ?? trip.cancelledAt;
+    return closedAt
+        ? (assignments.find(({ effectiveFrom }) => effectiveFrom < closedAt) ??
+              null)
+        : null;
 }
 
 function projectSummary(params: {
@@ -101,11 +118,17 @@ function projectSummary(params: {
         evaluatedAt,
     } = params;
     const status = tripTrackingStatus.parse(trip.status);
-    const effectiveAssignment = pickEffectiveAssignment(assignments);
+    const effectiveAssignment = pickEffectiveAssignment(
+        trip,
+        assignments,
+        evaluatedAt,
+    );
     const vehicle =
-        effectiveAssignment?.vehicleIdRef ?? trip.initialVehicleIdRef ?? null;
+        effectiveAssignment?.vehicleIdRef ??
+        (status === "OPEN" ? null : trip.initialVehicleIdRef);
     const driver = includeCoordinatorFields
-        ? (effectiveAssignment?.driverIdRef ?? trip.initialDriverIdRef ?? null)
+        ? (effectiveAssignment?.driverIdRef ??
+          (status === "OPEN" ? null : trip.initialDriverIdRef))
         : null;
     const threshold = resolveStaleThreshold(
         trip.operatingPolicyIdRef?.gpsStaleSeconds,

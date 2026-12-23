@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcrypt";
 import type { Express } from "express";
 import request from "supertest";
-import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import prisma from "../../src/config/prisma";
 import redis from "../../src/config/redis";
 import {
@@ -10,7 +10,7 @@ import {
     tripTrackingListResponse,
 } from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
-import { buildDriverTrip } from "./helpers/driver-trip";
+import { buildDriverTrip, replacementDriver } from "./helpers/driver-trip";
 import { loadApp, loginAs } from "./helpers/login";
 
 let app: Express,
@@ -82,6 +82,7 @@ async function ingestGps(
         longitude: number;
         accuracyMetres?: number | null;
     },
+    cookies = driver,
 ) {
     const measurementId = randomUUID();
     const res = await post(
@@ -97,9 +98,20 @@ async function ingestGps(
                 ? { accuracyMetres: sample.accuracyMetres }
                 : {}),
         },
-        driver,
+        cookies,
     ).expect(201);
     return { measurementId, position: res.body.position };
+}
+
+async function readTrackingSummaries(tripId: string, cookies = admin) {
+    const detail = tripTrackingDetailSchema.parse(
+        (await getDetail(cookies, tripId).expect(200)).body,
+    );
+    const list = tripTrackingListResponse.parse(
+        (await getList(cookies, { tripId }).expect(200)).body,
+    );
+    expect(list.data).toHaveLength(1);
+    return [detail, list.data[0]!];
 }
 
 beforeAll(async () => {
@@ -118,6 +130,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+    vi.useRealTimers();
     delete process.env.GPS_STALE_SECONDS;
 });
 
@@ -361,27 +374,26 @@ it("tracks lifecycle from PLANNED to OPEN, preserves newer position over out-of-
         driver,
     ).expect(200);
 
-    // Inject a post-closure GPS row that falls strictly AFTER the closed assignment/session
-    // windows yet strictly BEFORE evaluatedAt, proving the session/assignment upper bound
-    // (not the evaluatedAt future-time filter) keeps the original fix selected.
+    // Both samples are visible by evaluation time but outside the tracking window.
     const endedAt = new Date(completed.body.trip.completedAt as string);
     const postClosureAt = new Date(endedAt.getTime() + 20);
-    await prisma.gpsPosition.create({
-        data: {
+    await prisma.gpsPosition.createMany({
+        data: [endedAt, postClosureAt].map((measuredAt) => ({
             id: randomUUID(),
             schoolId: fx.schoolA.id,
             trackingSessionId: started.session.id,
-            measuredAt: postClosureAt,
-            receivedAt: postClosureAt,
+            measuredAt,
+            receivedAt: measuredAt,
             latitude: 10.9,
             longitude: 106.9,
             accuracyMetres: 5.0,
             qualityStatus: "ACCEPTED",
             qualityReason: null,
             sourceMessageKey: randomUUID(),
-        },
+        })),
     });
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(postClosureAt.getTime() + 1);
 
     const endedDetail = tripTrackingDetailSchema.parse(
         (await getDetail(admin, tripId).expect(200)).body,
@@ -392,7 +404,43 @@ it("tracks lifecycle from PLANNED to OPEN, preserves newer position over out-of-
     expect(endedDetail.trip.status).toBe("COMPLETED");
     expect(endedDetail.trip.trackingActive).toBe(false);
     expect(endedDetail.freshness.status).toBe("ENDED");
+    expect(endedDetail.vehicle?.id).toBe(started.assignment.vehicleId);
+    expect(endedDetail.driver?.id).toBe(fx.resourcesA.driver.id);
     expect(endedDetail.latestPosition?.id).toBe(first.measurementId);
+});
+
+it("shows a cancelled trip's plan without a live signal and paginates the filtered list", async () => {
+    const built = await buildTrackableTrip(1);
+    const trip = built.trip!;
+    await post(
+        `/api/bus-trips/${trip.id}/cancel`,
+        { expectedDataVersion: trip.dataVersion, reason: "School closed" },
+        admin,
+    ).expect(200);
+    const summaries = await readTrackingSummaries(trip.id);
+    for (const summary of summaries) {
+        expect(summary.trip).toMatchObject({
+            status: "CANCELLED",
+            trackingActive: false,
+        });
+        expect(summary.vehicle?.id).toBe(fx.busA.id);
+        expect(summary.latestPosition).toBeNull();
+        expect(summary.freshness.status).toBe("NO_SIGNAL");
+    }
+    const query = {
+        serviceDate: summaries[0]!.trip.serviceDate,
+        status: "CANCELLED",
+        limit: 1,
+    };
+    const firstPage = tripTrackingListResponse.parse(
+        (await getList(admin, query).expect(200)).body,
+    );
+    expect(firstPage.data.map((row) => row.trip.id)).toEqual([trip.id]);
+    const nextPage = tripTrackingListResponse.parse(
+        (await getList(admin, { ...query, page: 2 }).expect(200)).body,
+    );
+    expect(nextPage.data).toEqual([]);
+    expect(nextPage.metadata).toMatchObject({ currentPage: 2, totalCount: 1 });
 });
 
 it("enforces parent trackingGrant boundaries, redacts coordinator-only fields, and isolates across schools", async () => {
@@ -545,11 +593,13 @@ it("enforces parent trackingGrant boundaries, redacts coordinator-only fields, a
     ).toBe(0);
 });
 
-it("selects the latest GPS fix across multiple assignments/sessions while attributing each fix to its recording vehicle", async () => {
-    const built = await buildTrackableTrip(0);
-    const tripId = built.trip!.id;
-    const started = await startTrip(built.trip!);
-
+async function scheduleHandover(
+    started: Awaited<ReturnType<typeof startTrip>>,
+    handoverAt: Date,
+    previousEndsAt = handoverAt,
+) {
+    const tripId = started.trip.id;
+    const nextDriver = await replacementDriver(app, fx.schoolA.id);
     const vehicle2 = await prisma.vehicle.create({
         data: {
             schoolId: fx.schoolA.id,
@@ -560,36 +610,20 @@ it("selects the latest GPS fix across multiple assignments/sessions while attrib
         },
     });
 
-    const t1 = new Date(Date.parse(started.session.effectiveFrom));
-    const ping1 = await ingestGps(
-        tripId,
-        started.session.id,
-        started.deviceKey,
-        {
-            measuredAt: t1,
-            latitude: 10.771,
-            longitude: 106.701,
-            accuracyMetres: 10,
-        },
-    );
-
-    // Simulate a vehicle handover (assignment 1 closed, assignment 2 + session 2 opened)
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    const handoverAt = new Date();
     await prisma.tripAssignment.update({
         where: { id: started.assignment.id },
-        data: { effectiveTo: handoverAt },
+        data: { effectiveTo: previousEndsAt },
     });
     await prisma.trackingSession.update({
         where: { id: started.session.id },
-        data: { effectiveTo: handoverAt, endedAt: handoverAt },
+        data: { effectiveTo: previousEndsAt, endedAt: previousEndsAt },
     });
     const assignment2 = await prisma.tripAssignment.create({
         data: {
             schoolId: fx.schoolA.id,
             tripId,
             vehicleId: vehicle2.id,
-            driverId: fx.resourcesA.driver.id,
+            driverId: nextDriver.profile.id,
             previousAssignmentId: started.assignment.id,
             effectiveFrom: handoverAt,
             assignedById: fx.adminA.id,
@@ -599,48 +633,121 @@ it("selects the latest GPS fix across multiple assignments/sessions while attrib
         data: {
             schoolId: fx.schoolA.id,
             assignmentId: assignment2.id,
-            sourceAccountId: fx.driverA.id,
+            sourceAccountId: nextDriver.user.id,
             sourceDeviceKey: "driver-phone-track-2",
             effectiveFrom: handoverAt,
             startedAt: handoverAt,
         },
     });
 
-    // Before vehicle2 sends any ping, trip vehicle is vehicle2 while latestPosition remains ping1 from busA
-    const beforeSecondPing = tripTrackingDetailSchema.parse(
-        (await getDetail(admin, tripId).expect(200)).body,
-    );
-    expect(beforeSecondPing.vehicle).toMatchObject({
-        id: vehicle2.id,
-        code: "BUS-SWAP-2",
-    });
-    expect(beforeSecondPing.latestPosition).toMatchObject({
-        id: ping1.measurementId,
-        vehicleId: fx.busA.id,
-        vehicleCode: fx.busA.code,
-        assignmentId: started.assignment.id,
-    });
+    return { vehicle2, assignment2, session2, nextDriver };
+}
 
-    // After vehicle2 sends a newer ping, latestPosition advances to ping2 on vehicle2
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    const t2 = new Date();
-    const ping2 = await ingestGps(tripId, session2.id, "driver-phone-track-2", {
-        measuredAt: t2,
-        latitude: 10.785,
-        longitude: 106.715,
-        accuracyMetres: 150, // LOW_ACCURACY is still surfaced transparently
-    });
-
-    const afterSecondPing = tripTrackingDetailSchema.parse(
-        (await getDetail(admin, tripId).expect(200)).body,
+it("reports the actual vehicle and driver before, at, and after a scheduled handover", async () => {
+    const built = await buildTrackableTrip(1);
+    const started = await startTrip(built.trip!);
+    const tripId = started.trip.id;
+    const handoverAt = new Date(
+        Date.parse(started.session.effectiveFrom) + 1000,
     );
-    expect(afterSecondPing.latestPosition).toMatchObject({
-        id: ping2.measurementId,
-        vehicleId: vehicle2.id,
-        vehicleCode: "BUS-SWAP-2",
-        assignmentId: assignment2.id,
-        qualityStatus: "LOW_ACCURACY",
-        qualityReason: "ACCURACY_EXCEEDED",
+    const previousEndsAt = new Date(handoverAt.getTime() - 1);
+    const lastFix = await ingestGps(
+        tripId,
+        started.session.id,
+        started.deviceKey,
+        {
+            measuredAt: new Date(started.session.effectiveFrom),
+            latitude: 10.771,
+            longitude: 106.701,
+            accuracyMetres: 10,
+        },
+    );
+    const { vehicle2, nextDriver } = await scheduleHandover(
+        started,
+        handoverAt,
+        previousEndsAt,
+    );
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(previousEndsAt.getTime() - 1);
+    for (const summary of await readTrackingSummaries(tripId)) {
+        expect.soft(summary.vehicle?.id).toBe(started.assignment.vehicleId);
+        expect.soft(summary.driver?.id).toBe(fx.resourcesA.driver.id);
+    }
+    vi.setSystemTime(previousEndsAt);
+    for (const summary of await readTrackingSummaries(tripId)) {
+        expect(summary.vehicle).toBeNull();
+        expect(summary.driver).toBeNull();
+        expect(summary.latestPosition?.id).toBe(lastFix.measurementId);
+    }
+    for (const at of [handoverAt.getTime(), handoverAt.getTime() + 1]) {
+        vi.setSystemTime(at);
+        for (const summary of await readTrackingSummaries(tripId)) {
+            expect(summary.vehicle?.id).toBe(vehicle2.id);
+            expect(summary.driver?.id).toBe(nextDriver.profile.id);
+        }
+    }
+});
+
+it("keeps the last valid GPS fix at handover and accepts a fix at the next session start", async () => {
+    const built = await buildTrackableTrip(1);
+    const started = await startTrip(built.trip!);
+    const tripId = started.trip.id;
+    const t1 = new Date(started.session.effectiveFrom);
+    const handoverAt = new Date(t1.getTime() + 1000);
+    const sample = { latitude: 10.771, longitude: 106.701, accuracyMetres: 10 };
+    const ping1 = await ingestGps(
+        tripId,
+        started.session.id,
+        started.deviceKey,
+        {
+            ...sample,
+            measuredAt: t1,
+        },
+    );
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(handoverAt);
+    // The sample was persisted before the handover recorded its exclusive end.
+    await ingestGps(tripId, started.session.id, started.deviceKey, {
+        ...sample,
+        measuredAt: handoverAt,
     });
-    expect(afterSecondPing.freshness.status).toBe("FRESH");
+    vi.useRealTimers();
+    const { vehicle2, assignment2, session2, nextDriver } =
+        await scheduleHandover(started, handoverAt);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(handoverAt);
+    for (const summary of await readTrackingSummaries(tripId)) {
+        expect(summary.vehicle?.id).toBe(vehicle2.id);
+        expect.soft(summary.latestPosition).toMatchObject({
+            id: ping1.measurementId,
+            measuredAt: t1.toISOString(),
+            vehicleId: fx.busA.id,
+            assignmentId: started.assignment.id,
+        });
+    }
+
+    const ping2 = await ingestGps(
+        tripId,
+        session2.id,
+        session2.sourceDeviceKey,
+        { ...sample, measuredAt: handoverAt, accuracyMetres: 150 },
+        nextDriver.cookies,
+    );
+    for (const summary of await readTrackingSummaries(tripId)) {
+        expect(summary.latestPosition).toMatchObject({
+            id: ping2.measurementId,
+            vehicleId: vehicle2.id,
+            assignmentId: assignment2.id,
+            qualityStatus: "LOW_ACCURACY",
+            qualityReason: "ACCURACY_EXCEEDED",
+        });
+        expect(summary.freshness.status).toBe("FRESH");
+    }
+    vi.setSystemTime(handoverAt.getTime() + 1);
+    for (const summary of await readTrackingSummaries(tripId, parent)) {
+        expect(summary.students).toHaveLength(1);
+        expect(summary.latestPosition?.id).toBe(ping2.measurementId);
+    }
 });

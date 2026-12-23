@@ -553,6 +553,8 @@ export function buildOpenApi() {
         "SCHOOL_ADMIN",
         "PARENT",
     ]);
+    const trackingPositionContext =
+        "For OPEN trips, vehicle and driver come from the assignment effective at evaluatedAt and are null when none is effective. The latest position identifies the vehicle that recorded it and can remain from an earlier assignment until a new valid fix arrives. Assignment and tracking-session ends are exclusive.";
     tracking(
         "get",
         "",
@@ -560,7 +562,7 @@ export function buildOpenApi() {
         tripTrackingListResponse,
         {
             query: tripTrackingQuery,
-            note: "Returns visible trips with their latest received GPS position (ordered by measuredAt DESC so delayed older fixes never displace newer ones), update timestamps, and freshness status (FRESH, STALE, NO_SIGNAL, or ENDED). Uses the trip's pinned SchoolPolicyVersion.gpsStaleSeconds (thresholdSource=SCHOOL_POLICY) when set, falling back to GPS_STALE_SECONDS or 120s (thresholdSource=DEMO_DEFAULT). Defaults to OPEN trips when serviceDate and tripId are omitted; filtering by a non-OPEN status requires serviceDate or tripId to bound historical scans. Parents require an active can_track guardian link covering both trip planned start and read time, see only their linked children, and never receive driver identity or assignment IDs. Freshness measures time since measuredAt of the latest eligible GPS fix (not server receipt time) and is not proof that a student is on board. No ETA or proximity alerts are provided.",
+            note: `Returns visible trips with their latest received GPS position (ordered by measuredAt DESC so delayed older fixes never displace newer ones), update timestamps, and freshness status (FRESH, STALE, NO_SIGNAL, or ENDED). ${trackingPositionContext} Uses the trip's pinned SchoolPolicyVersion.gpsStaleSeconds (thresholdSource=SCHOOL_POLICY) when set, falling back to GPS_STALE_SECONDS or 120s (thresholdSource=DEMO_DEFAULT). Defaults to OPEN trips when serviceDate and tripId are omitted; filtering by a non-OPEN status requires serviceDate or tripId to bound historical scans. Parents require an active can_track guardian link covering both trip planned start and read time, see only their linked children, and never receive driver identity or assignment IDs. Freshness measures time since measuredAt of the latest eligible GPS fix (not server receipt time) and is not proof that a student is on board. No ETA or proximity alerts are provided.`,
         },
     );
     tracking(
@@ -570,7 +572,7 @@ export function buildOpenApi() {
         tripTrackingDetailSchema,
         {
             query: tripTrackingDetailQuery,
-            note: "Returns the latest valid GPS fix within the trip's tracking session windows, freshness classification, active or planned vehicle, ordered planned stops (without ETA), and role-scoped details (driver summary and assignmentId for SCHOOL_ADMIN; linked children and planned stop context for PARENT). Retains the last known position during signal loss without fabricating movement. Returns 404 when the trip or student is inaccessible, unlinked, or revoked.",
+            note: `Returns the latest valid GPS fix within the trip's tracking session windows, freshness classification, trip vehicle, ordered planned stops (without ETA), and role-scoped details (driver summary and assignmentId for SCHOOL_ADMIN; linked children and planned stop context for PARENT). ${trackingPositionContext} Retains the last known position during signal loss without fabricating movement. Returns 404 when the trip or student is inaccessible, unlinked, or revoked.`,
         },
     );
     const trips = group("Trips", "/api/bus-trips", school);
