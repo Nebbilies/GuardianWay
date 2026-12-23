@@ -52,3 +52,12 @@ export {
 } from "./driver-trip.responses";
 export { gpsPositionBody, gpsQualityStatus } from "./gps.contracts";
 export { gpsPositionSchema, gpsPositionReceiptSchema } from "./gps.responses";
+export {
+    tripTrackingQuery,
+    tripTrackingDetailQuery,
+    tripTrackingListResponse,
+    tripTrackingSummarySchema,
+    tripTrackingDetailSchema,
+    latestGpsPositionSchema,
+    trackingFreshnessSchema,
+} from "./trip-tracking.contracts";
