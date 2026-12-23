@@ -12,9 +12,16 @@ export type AlertProps = {
   title: string;
   children: ReactNode;
   action?: ReactNode;
+  accentBorder?: boolean;
 };
 
-export function Alert({ severity, title, children, action }: AlertProps) {
+export function Alert({
+  severity,
+  title,
+  children,
+  action,
+  accentBorder = true,
+}: AlertProps) {
   const { colors, radius, spacing } = useTheme();
   const backgroundColor = {
     neutral: colors.surface,
@@ -39,8 +46,10 @@ export function Alert({ severity, title, children, action }: AlertProps) {
       style={{
         backgroundColor,
         borderColor: colors.border,
-        borderLeftColor: accentColor,
-        borderLeftWidth: 4,
+        ...(accentBorder && {
+          borderLeftColor: accentColor,
+          borderLeftWidth: 4,
+        }),
         borderRadius: radius.md,
         borderWidth: 1,
         padding: spacing.lg,

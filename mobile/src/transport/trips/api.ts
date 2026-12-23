@@ -2,6 +2,7 @@ import { HttpError } from '../../auth/auth-api';
 import {
   decodeDriverManifest,
   decodeManualAttendanceReceipt,
+  decodeGpsReceipt,
   decodeDriverTripPage,
   decodeSchoolContext,
   decodeDriverTripDetail,
@@ -10,6 +11,8 @@ import {
   decodeTripStart,
   startTripRequest,
   type ManualAttendanceInput,
+  type GpsSample,
+  type GpsSource,
   type ReconciliationPreview,
   type StartTripInput,
 } from './contracts';
@@ -38,7 +41,7 @@ export function createDriverTripApi(
 ) {
   async function request<T>(
     path: string,
-    decode: (input: unknown) => T,
+    decode: (input: unknown, status: number) => T,
     init?: RequestInit,
   ): Promise<T> {
     let response: Response;
@@ -62,7 +65,7 @@ export function createDriverTripApi(
       throw new DriverTripApiError(response.status, code);
     }
     try {
-      return decode(body);
+      return decode(body, response.status);
     } catch {
       throw new DriverTripApiError(502, 'INVALID_RESPONSE');
     }
@@ -84,6 +87,36 @@ export function createDriverTripApi(
         tripsPath + '/' + encodeURIComponent(id),
         decodeDriverTripDetail,
         signal ? { signal } : undefined,
+      ),
+    gps: (source: GpsSource, sample: GpsSample, signal?: AbortSignal) =>
+      request(
+        tripsPath + '/' + encodeURIComponent(source.tripId) + '/gps-positions',
+        (value, status) => {
+          const receipt = decodeGpsReceipt(value);
+          const p = receipt.position;
+          if (
+            (status !== 200 && status !== 201) ||
+            receipt.replayed !== (status === 200) ||
+            p.id !== sample.measurementId ||
+            p.tripId !== source.tripId ||
+            p.assignmentId !== source.assignmentId ||
+            p.vehicleId !== source.vehicleId ||
+            p.trackingSessionId !== source.trackingSessionId ||
+            Date.parse(p.measuredAt) !== Date.parse(sample.measuredAt) ||
+            p.latitude !== sample.latitude ||
+            p.longitude !== sample.longitude ||
+            p.accuracyMetres !== sample.accuracyMetres
+          ) {
+            throw new Error('GPS receipt does not match the request');
+          }
+          return receipt;
+        },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sample),
+          signal,
+        },
       ),
     passengers: (id: string, signal?: AbortSignal) =>
       request(

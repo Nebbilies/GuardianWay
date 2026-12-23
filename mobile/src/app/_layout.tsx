@@ -20,6 +20,7 @@ import { Screen } from '@/components/screen';
 import { Stack as LayoutStack } from '@/components/stack';
 import { colors } from '@/constants/theme';
 import { useAuthStore } from '@/auth/auth-store';
+import { DriverGpsProvider } from '@/transport/trips/gps-runtime';
 import {
   RegistrationProvider,
   useRegistrationAccess,
@@ -103,28 +104,30 @@ export default function RootLayout() {
         </Screen>
       ) : (
         <RegistrationProvider>
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Protected guard={status === 'signedOut'}>
-              <Stack.Screen name="sign-in" />
-            </Stack.Protected>
-            <Stack.Protected guard={status === 'signedIn'}>
-              <Stack.Screen name="(app)" />
-            </Stack.Protected>
-            <Stack.Protected guard={status === 'signedIn' && isDriver}>
-              <Stack.Screen name="(driver-flow)" />
-            </Stack.Protected>
-            <Stack.Protected guard={status === 'signedIn' && isParent}>
-              <Stack.Screen name="(trip-results-flow)" />
-              <Stack.Screen name="(stop-change-flow)" />
-            </Stack.Protected>
-            <Stack.Protected guard={registrationsEnabled}>
-              <Stack.Screen name="(registration-flow)" />
-              <Stack.Screen name="(absence-flow)" />
-            </Stack.Protected>
-            <Stack.Protected guard={__DEV__}>
-              <Stack.Screen name="fixtures" />
-            </Stack.Protected>
-          </Stack>
+          <DriverGpsProvider>
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Protected guard={status === 'signedOut'}>
+                <Stack.Screen name="sign-in" />
+              </Stack.Protected>
+              <Stack.Protected guard={status === 'signedIn'}>
+                <Stack.Screen name="(app)" />
+              </Stack.Protected>
+              <Stack.Protected guard={status === 'signedIn' && isDriver}>
+                <Stack.Screen name="(driver-flow)" />
+              </Stack.Protected>
+              <Stack.Protected guard={status === 'signedIn' && isParent}>
+                <Stack.Screen name="(trip-results-flow)" />
+                <Stack.Screen name="(stop-change-flow)" />
+              </Stack.Protected>
+              <Stack.Protected guard={registrationsEnabled}>
+                <Stack.Screen name="(registration-flow)" />
+                <Stack.Screen name="(absence-flow)" />
+              </Stack.Protected>
+              <Stack.Protected guard={__DEV__}>
+                <Stack.Screen name="fixtures" />
+              </Stack.Protected>
+            </Stack>
+          </DriverGpsProvider>
         </RegistrationProvider>
       )}
     </ThemeProvider>

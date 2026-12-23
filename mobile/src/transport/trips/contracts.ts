@@ -36,6 +36,66 @@ function number(value: unknown, minimum = 1): number {
 function bool(value: unknown): boolean {
   return typeof value === 'boolean' ? value : invalid();
 }
+
+export type GpsSample = {
+  measurementId: string;
+  trackingSessionId: string;
+  sourceDeviceKey: string;
+  measuredAt: string;
+  latitude: number;
+  longitude: number;
+  accuracyMetres: number | null;
+};
+
+export type GpsSource = {
+  tripId: string;
+  assignmentId: string;
+  vehicleId: string;
+  trackingSessionId: string;
+  sourceDeviceKey: string;
+};
+
+export type GpsQuality = 'ACCEPTED' | 'LOW_ACCURACY' | 'DELAYED';
+
+function boundedNumber(value: unknown, min: number, max: number) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < min ||
+    value > max
+  ) {
+    return invalid();
+  }
+  return value;
+}
+
+export function decodeGpsReceipt(value: unknown) {
+  const receipt = object(value);
+  const p = object(receipt.position);
+  return {
+    position: {
+      id: id(p.id),
+      tripId: id(p.tripId),
+      assignmentId: id(p.assignmentId),
+      vehicleId: id(p.vehicleId),
+      trackingSessionId: id(p.trackingSessionId),
+      measuredAt: instant(p.measuredAt),
+      receivedAt: instant(p.receivedAt),
+      latitude: boundedNumber(p.latitude, -90, 90),
+      longitude: boundedNumber(p.longitude, -180, 180),
+      accuracyMetres: nullable(p.accuracyMetres, (x) =>
+        boundedNumber(x, 0, Infinity),
+      ),
+      qualityStatus: enumeration<GpsQuality>(p.qualityStatus, [
+        'ACCEPTED',
+        'LOW_ACCURACY',
+        'DELAYED',
+      ]),
+      qualityReason: nullable(p.qualityReason, text),
+    },
+    replayed: bool(receipt.replayed),
+  };
+}
 function nullable<T>(value: unknown, decode: (input: unknown) => T): T | null {
   return value === null ? null : decode(value);
 }

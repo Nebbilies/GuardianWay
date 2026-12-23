@@ -11,6 +11,7 @@ import {
     manifestSchema,
     driverTripSchema,
     driverTripDetailSchema,
+    gpsPositionReceiptSchema,
     manualAttendanceResponse,
     tripStartResponseSchema,
     absenceResponse,
@@ -719,6 +720,43 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         200,
         driverCookies,
     );
+    const gpsSample = {
+        measurementId: randomUUID(),
+        trackingSessionId: driverStarted.body.trackingSession.id,
+        sourceDeviceKey: startInput.sourceDeviceKey,
+        measuredAt: new Date().toISOString(),
+        latitude: 10.78,
+        longitude: 106.69,
+        accuracyMetres: 12,
+    };
+    const firstPosition = await capture(
+        "driver-trips.gps.record",
+        "post",
+        driverPath + "/gps-positions",
+        gpsSample,
+        gpsPositionReceiptSchema,
+        201,
+        driverCookies,
+    );
+    const replayedPosition = await capture(
+        "driver-trips.gps.replay",
+        "post",
+        driverPath + "/gps-positions",
+        gpsSample,
+        gpsPositionReceiptSchema,
+        200,
+        driverCookies,
+    );
+    expect(firstPosition.body.replayed).toBe(false);
+    expect(replayedPosition.body).toEqual({
+        ...firstPosition.body,
+        replayed: true,
+    });
+    expect(
+        await prisma.gpsPosition.count({
+            where: { id: gpsSample.measurementId },
+        }),
+    ).toBe(1);
     await capture(
         "driver-trips.open",
         "get",

@@ -1,0 +1,211 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { DriverTripApiError } from './api';
+import { createGpsTracking, type GpsTrip } from './gps-tracking';
+import type { GpsSample } from './contracts';
+
+const now = Date.parse('2026-12-16T03:00:00Z');
+const started = new Date(now - 1000).toISOString();
+const trip: GpsTrip = {
+  id: 'trip',
+  status: 'OPEN',
+  effectiveAssignment: {
+    id: 'assignment',
+    tripId: 'trip',
+    driverId: 'driver',
+    vehicleId: 'bus',
+    effectiveFrom: started,
+    effectiveTo: null,
+  },
+  trackingSession: {
+    id: 'session',
+    assignmentId: 'assignment',
+    sourceAccountId: 'driver',
+    sourceDeviceKey: 'phone',
+    startedAt: started,
+    effectiveFrom: started,
+    effectiveTo: null,
+    endedAt: null,
+  },
+};
+
+function fixture() {
+  vi.useFakeTimers({ now });
+  const watchers: { point: (fix: Fix) => void; remove: () => void }[] = [];
+  type Fix = {
+    timestamp: number;
+    latitude: number;
+    longitude: number;
+    accuracy: number | null;
+  };
+  const read = vi.fn(async (): Promise<GpsTrip> => trip);
+  const access = vi.fn(
+    async (): Promise<'granted' | 'permission' | 'services'> => 'granted',
+  );
+  const send = vi.fn(
+    async (_scope: unknown, sample: GpsSample, _signal: AbortSignal) => ({
+      position: {
+        id: sample.measurementId,
+        receivedAt: new Date().toISOString(),
+        qualityStatus: 'ACCEPTED' as const,
+      },
+      replayed: false,
+    }),
+  );
+  const tracking = createGpsTracking({
+    read,
+    access,
+    send,
+    uuid: () => 'sample-' + (send.mock.calls.length + 1),
+    wallTime: Date.now,
+    clock: Date.now,
+    watch: async (point) => {
+      const remove = vi.fn();
+      watchers.push({ point, remove });
+      return { remove };
+    },
+  });
+  const point = (timestamp = Date.now()) =>
+    watchers.at(-1)?.point({
+      timestamp,
+      latitude: 10.78,
+      longitude: 106.69,
+      accuracy: 12,
+    });
+  const start = async () => {
+    tracking.setForeground(true);
+    tracking.setOnline(true);
+    tracking.observe(trip, 'phone');
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  return { tracking, watchers, point, start, send, access, read };
+}
+
+afterEach(() => vi.useRealTimers());
+
+it('requires a running trip, the current phone, permission, foreground and network', async () => {
+  const { tracking, watchers, access } = fixture();
+  tracking.observe({ ...trip, status: 'PLANNED' }, 'phone');
+  tracking.observe(trip, 'other phone');
+  tracking.setForeground(true);
+  tracking.setOnline(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(watchers).toHaveLength(0);
+  access.mockResolvedValueOnce('permission');
+  tracking.observe(trip, 'phone');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(tracking.store.getState().status).toBe('permission');
+  expect(watchers).toHaveLength(0);
+  tracking.retryAccess();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(watchers).toHaveLength(1);
+});
+
+it('keeps one watch across repeated trip reads and sends new samples 10 seconds apart', async () => {
+  const { start, tracking, watchers, point, send } = fixture();
+  await start();
+  tracking.observe(trip, 'phone');
+  point();
+  point();
+  await vi.advanceTimersByTimeAsync(9999);
+  point();
+  expect(watchers).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  point();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(tracking.store.getState()).toMatchObject({
+    status: 'sent',
+    quality: 'ACCEPTED',
+  });
+});
+
+it('retries an uncertain submission once with identical data while online', async () => {
+  const { start, point, send, tracking } = fixture();
+  send.mockRejectedValueOnce(new DriverTripApiError(0, 'NETWORK_ERROR'));
+  await start();
+  point();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(tracking.store.getState().lastSentAt).toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1]).toBe(send.mock.calls[0][1]);
+  expect(tracking.store.getState().status).toBe('sent');
+});
+
+it('discards the pending sample on disconnect and revalidates before collecting a new fix', async () => {
+  const { start, point, send, tracking, watchers, read } = fixture();
+  send.mockRejectedValueOnce(new DriverTripApiError(0, 'NETWORK_ERROR'));
+  await start();
+  point();
+  await vi.advanceTimersByTimeAsync(1);
+  tracking.setOnline(false);
+  expect(watchers[0].remove).toHaveBeenCalled();
+  expect(tracking.store.getState().status).toBe('offline');
+  await vi.advanceTimersByTimeAsync(10_000);
+  tracking.setOnline(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(read).toHaveBeenCalledWith('trip', expect.any(AbortSignal));
+  watchers[0].point({
+    timestamp: now,
+    latitude: 1,
+    longitude: 1,
+    accuracy: null,
+  });
+  point(now);
+  expect(send).toHaveBeenCalledTimes(1);
+  point();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].measurementId).not.toEqual(
+    send.mock.calls[0][1].measurementId,
+  );
+});
+
+it('ignores a late receipt after leaving foreground and stops on completion', async () => {
+  const { start, point, send, tracking, watchers } = fixture();
+  let resolve!: (value: Awaited<ReturnType<typeof send>>) => void;
+  send.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  await start();
+  point();
+  tracking.setForeground(false);
+  expect(send.mock.calls[0][2].aborted).toBe(true);
+  resolve({
+    position: {
+      id: 'sample-1',
+      receivedAt: new Date(now).toISOString(),
+      qualityStatus: 'ACCEPTED',
+    },
+    replayed: false,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(tracking.store.getState().lastSentAt).toBeNull();
+  tracking.setForeground(true);
+  await vi.advanceTimersByTimeAsync(0);
+  tracking.closeTrip(trip.id);
+  expect(watchers.at(-1)?.remove).toHaveBeenCalled();
+  expect(tracking.store.getState().status).toBe('stopped');
+  point();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('stops collecting when the backend reports the session is no longer active', async () => {
+  const { start, point, send, tracking, watchers, read } = fixture();
+  send.mockRejectedValueOnce(
+    new DriverTripApiError(409, 'GPS_TRACKING_SOURCE_INVALID'),
+  );
+  await start();
+  read.mockResolvedValueOnce({ ...trip, trackingSession: null });
+  point();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(watchers[0].remove).toHaveBeenCalled();
+  expect(tracking.store.getState().status).toBe('unavailable');
+  point();
+  expect(send).toHaveBeenCalledTimes(1);
+});
