@@ -8,7 +8,7 @@ import type {
 } from './contracts';
 import { withTripRequestTimeout } from './request-timeout';
 
-type CompletionEntry =
+export type CompletionEntry =
   | { kind: 'sending' }
   | { kind: 'unconfirmed' | 'rejected'; error: DriverTripApiError }
   | { kind: 'completed'; receipt: TripCompletionReceipt };

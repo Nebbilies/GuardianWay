@@ -7,6 +7,7 @@ import type {
   GpsSource,
 } from './contracts';
 import { withTripRequestTimeout } from './request-timeout';
+import type { CompletionEntry } from './trip-completion-session';
 
 export type GpsTrip = Pick<
   DriverTripDetail,
@@ -39,6 +40,7 @@ type GpsState = {
 type Scope = GpsSource & { starts: number; ends: number };
 type Dependencies = {
   read: (id: string, signal: AbortSignal) => Promise<GpsTrip>;
+  completion: (id: string) => CompletionEntry['kind'] | undefined;
   send: (
     scope: GpsSource,
     sample: GpsSample,
@@ -99,6 +101,7 @@ function scopeOf(trip: GpsTrip, device: string, now: number): Scope | null {
 export function createGpsTracking(deps: Dependencies) {
   const store = createStore<GpsState>(() => inactive);
   let scope: Scope | null = null;
+  let completionPaused = false;
   let foreground = false,
     online = false,
     prompted = false;
@@ -108,7 +111,7 @@ export function createGpsTracking(deps: Dependencies) {
   let checking: AbortController | undefined;
   let busy = false;
   let lastStarted = -Infinity,
-    lastMeasured = -Infinity;
+    lastAcceptedMeasurement = -Infinity;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let cancelDelay: (() => void) | undefined;
 
@@ -127,8 +130,22 @@ export function createGpsTracking(deps: Dependencies) {
   function clear() {
     suspend('stopped');
     scope = null;
-    lastStarted = lastMeasured = -Infinity;
+    completionPaused = false;
+    lastStarted = lastAcceptedMeasurement = -Infinity;
     store.setState(inactive, true);
+  }
+
+  function syncCompletion() {
+    if (!scope) return;
+    const completion = deps.completion(scope.tripId);
+    if (completion === 'completed') {
+      clear();
+    } else if (completion) {
+      completionPaused = true;
+      suspend('paused');
+    } else if (completionPaused) {
+      void begin();
+    }
   }
 
   function current(run: number) {
@@ -146,6 +163,7 @@ export function createGpsTracking(deps: Dependencies) {
             pending,
           );
           if (current(run)) {
+            lastAcceptedMeasurement = Date.parse(sample.measuredAt);
             store.setState({
               status: 'sent',
               lastSentAt: position.receivedAt,
@@ -185,7 +203,8 @@ export function createGpsTracking(deps: Dependencies) {
   }
 
   async function begin(known?: Scope, requestAccess = false) {
-    if (!scope || !foreground || !online) return;
+    if (!scope || !foreground || !online || deps.completion(scope.tripId))
+      return;
     const last = scope;
     suspend('checking');
     const run = generation;
@@ -209,11 +228,17 @@ export function createGpsTracking(deps: Dependencies) {
       }
       if (
         next.trackingSessionId !== last.trackingSessionId ||
-        next.assignmentId !== last.assignmentId
+        next.assignmentId !== last.assignmentId ||
+        next.vehicleId !== last.vehicleId
       ) {
+        if (completionPaused) {
+          suspend('unavailable');
+          return;
+        }
         store.setState({ lastSentAt: null, quality: null });
-        lastMeasured = -Infinity;
+        lastAcceptedMeasurement = -Infinity;
       }
+      completionPaused = false;
       scope = next;
       const prompt = requestAccess || !prompted;
       prompted = true;
@@ -239,7 +264,7 @@ export function createGpsTracking(deps: Dependencies) {
             time - lastStarted < interval ||
             !Number.isFinite(timestamp.getTime()) ||
             fix.timestamp < started ||
-            fix.timestamp <= lastMeasured ||
+            fix.timestamp <= lastAcceptedMeasurement ||
             fix.timestamp >= next.ends ||
             !Number.isFinite(fix.latitude) ||
             Math.abs(fix.latitude) > 90 ||
@@ -248,7 +273,6 @@ export function createGpsTracking(deps: Dependencies) {
           )
             return;
           lastStarted = time;
-          lastMeasured = fix.timestamp;
           void submit(
             next,
             {
@@ -284,12 +308,15 @@ export function createGpsTracking(deps: Dependencies) {
   return {
     store,
     clear,
+    syncCompletion,
     observe(trip: GpsTrip, device: string) {
+      const completion = deps.completion(trip.id);
       const next = scopeOf(trip, device, deps.wallTime());
-      if (!next) {
+      if (!next || completion === 'completed') {
         if (scope?.tripId === trip.id) clear();
         return;
       }
+      if (scope?.tripId === trip.id && completionPaused) return;
       if (
         scope?.trackingSessionId === next.trackingSessionId &&
         scope.assignmentId === next.assignmentId &&
@@ -303,7 +330,7 @@ export function createGpsTracking(deps: Dependencies) {
         scope.trackingSessionId !== next.trackingSessionId ||
         scope.assignmentId !== next.assignmentId
       ) {
-        lastMeasured = -Infinity;
+        lastAcceptedMeasurement = -Infinity;
         store.setState({ lastSentAt: null, quality: null });
       }
       scope = next;
@@ -311,7 +338,8 @@ export function createGpsTracking(deps: Dependencies) {
         tripId: next.tripId,
         status: !online ? 'offline' : 'paused',
       });
-      void begin(next);
+      if (completion) syncCompletion();
+      else void begin(next);
     },
     closeTrip(id: string) {
       if (scope?.tripId === id) clear();
@@ -320,14 +348,14 @@ export function createGpsTracking(deps: Dependencies) {
       if (foreground === value) return;
       foreground = value;
       if (value && online) void begin();
-      else if (value) suspend('offline');
+      else if (value && !completionPaused) suspend('offline');
       else suspend('paused');
     },
     setOnline(value: boolean) {
       if (online === value) return;
       online = value;
       if (value) void begin();
-      else suspend('offline');
+      else suspend(completionPaused ? 'paused' : 'offline');
     },
     retryAccess() {
       void begin(undefined, true);

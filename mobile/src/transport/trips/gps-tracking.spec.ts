@@ -2,9 +2,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DriverTripApiError } from './api';
 import { createGpsTracking, type GpsTrip } from './gps-tracking';
 import type { GpsSample } from './contracts';
+import { createTripCompletionSession } from './trip-completion-session';
 
 const now = Date.parse('2026-12-16T03:00:00Z');
 const started = new Date(now - 1000).toISOString();
+const unconfirmedCompletion = {
+  kind: 'unconfirmed',
+  error: new DriverTripApiError(0, 'NETWORK_ERROR'),
+} as const;
 const trip: GpsTrip = {
   id: 'trip',
   status: 'OPEN',
@@ -37,7 +42,10 @@ function fixture() {
     longitude: number;
     accuracy: number | null;
   };
-  const read = vi.fn(async (): Promise<GpsTrip> => trip);
+  const read = vi.fn(
+    async (_id: string, _signal: AbortSignal): Promise<GpsTrip> => trip,
+  );
+  const completion = createTripCompletionSession();
   const access = vi.fn(
     async (): Promise<'granted' | 'permission' | 'services'> => 'granted',
   );
@@ -53,6 +61,7 @@ function fixture() {
   );
   const tracking = createGpsTracking({
     read,
+    completion: (id) => completion.store.getState()[id]?.kind,
     access,
     send,
     uuid: () => 'sample-' + (send.mock.calls.length + 1),
@@ -77,7 +86,7 @@ function fixture() {
     tracking.observe(trip, 'phone');
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { tracking, watchers, point, start, send, access, read };
+  return { tracking, watchers, point, start, send, access, read, completion };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -133,6 +142,112 @@ it('retries an uncertain submission once with identical data while online', asyn
   expect(send.mock.calls[1][1]).toBe(send.mock.calls[0][1]);
   expect(tracking.store.getState().status).toBe('sent');
 });
+
+it('accepts a corrected measurement after the backend rejects a future timestamp', async () => {
+  const { start, point, send, tracking } = fixture();
+  send.mockRejectedValueOnce(new DriverTripApiError(409, 'GPS_TIME_INVALID'));
+  await start();
+  point(now + 60_000);
+  await vi.advanceTimersByTimeAsync(10_000);
+  point();
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].measuredAt).toBe(
+    new Date(now + 10_000).toISOString(),
+  );
+  expect(tracking.store.getState().status).toBe('sent');
+});
+
+it('suspends GPS while trip completion is unresolved and resumes after a fresh read', async () => {
+  const { start, point, send, tracking, watchers, read, completion } =
+    fixture();
+  send.mockImplementationOnce(() => new Promise(() => {}));
+  completion.store.subscribe(tracking.syncCompletion);
+  await start();
+  point();
+
+  completion.store.setState({ [trip.id]: { kind: 'sending' } });
+  expect(watchers[0].remove).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][2].aborted).toBe(true);
+  completion.store.setState({ [trip.id]: unconfirmedCompletion });
+  tracking.setOnline(false);
+  tracking.setOnline(true);
+  tracking.setForeground(false);
+  tracking.setForeground(true);
+  tracking.observe(trip, 'phone');
+  tracking.retryAccess();
+  await vi.advanceTimersByTimeAsync(10_000);
+  point();
+  expect(read).not.toHaveBeenCalled();
+  expect(watchers).toHaveLength(1);
+  expect(send).toHaveBeenCalledOnce();
+  expect(tracking.store.getState().status).toBe('paused');
+
+  completion.clearTrip(trip.id);
+  expect(read).toHaveBeenCalledWith(trip.id, expect.any(AbortSignal));
+  expect(watchers).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(watchers).toHaveLength(2);
+  point();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('does not start a watcher when a trip already has an unconfirmed completion', async () => {
+  const { start, tracking, watchers, read, completion } = fixture();
+  completion.store.setState({ [trip.id]: unconfirmedCompletion });
+
+  await start();
+
+  expect(tracking.store.getState().status).toBe('paused');
+  expect(watchers).toHaveLength(0);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('cancels an outstanding GPS recheck when a new completion starts', async () => {
+  const { start, tracking, watchers, read, completion } = fixture();
+  let finish!: (value: GpsTrip) => void;
+  read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  completion.store.subscribe(tracking.syncCompletion);
+  await start();
+  completion.store.setState({ [trip.id]: unconfirmedCompletion });
+  completion.clearTrip(trip.id);
+
+  completion.store.setState({ [trip.id]: { kind: 'sending' } });
+  expect(read.mock.calls[0][1].aborted).toBe(true);
+  finish(trip);
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(watchers).toHaveLength(1);
+  expect(tracking.store.getState().status).toBe('paused');
+});
+
+it.each<GpsTrip>([
+  { ...trip, status: 'COMPLETED' },
+  { ...trip, trackingSession: { ...trip.trackingSession!, id: 'new-session' } },
+])(
+  'keeps GPS stopped when the completion read finds a different trip state or source',
+  async (latest) => {
+    const { start, point, send, tracking, watchers, read, completion } =
+      fixture();
+    completion.store.subscribe(tracking.syncCompletion);
+    await start();
+    completion.store.setState({ [trip.id]: unconfirmedCompletion });
+    read.mockResolvedValue(latest);
+    completion.clearTrip(trip.id);
+    await vi.advanceTimersByTimeAsync(0);
+    point();
+    expect(watchers).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(tracking.store.getState().status).toBe('unavailable');
+  },
+);
 
 it('discards the pending sample on disconnect and revalidates before collecting a new fix', async () => {
   const { start, point, send, tracking, watchers, read } = fixture();

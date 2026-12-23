@@ -32,6 +32,7 @@ export function DriverGpsProvider({ children }: { children: ReactNode }) {
       createGpsTracking({
         ...gpsPlatform,
         read: api.get,
+        completion: (id) => tripCompletionSession.store.getState()[id]?.kind,
         send: api.gps,
         uuid: randomUUID,
         wallTime: Date.now,
@@ -69,10 +70,12 @@ export function DriverGpsProvider({ children }: { children: ReactNode }) {
     };
     const network = gpsPlatform.onNetworkChange(updateNetwork);
     const appState = AppState.addEventListener('change', onAppState);
-    const unsubscribe = tripCompletionSession.store.subscribe((state) => {
-      const id = tracking.store.getState().tripId;
-      if (id && state[id]?.kind === 'completed') tracking.closeTrip(id);
-    });
+    const unsubscribe = tripCompletionSession.store.subscribe(
+      (state, previous) => {
+        const id = tracking.store.getState().tripId;
+        if (id && state[id] !== previous[id]) tracking.syncCompletion();
+      },
+    );
     const unsubscribeAuth = useAuthStore.subscribe((state, previous) => {
       if (state.sessionGeneration !== previous.sessionGeneration)
         tracking.clear();
