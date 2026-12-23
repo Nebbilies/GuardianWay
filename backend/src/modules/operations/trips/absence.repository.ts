@@ -81,9 +81,19 @@ export const absenceRepository = {
                     status: { not: "CANCELLED" },
                 },
                 // A prepared roster can outlive its allocation until dispatch regenerates it.
+                // Approved cross-trip stop-change overlays intentionally have plannedPassengerId = null.
                 OR: [
                     { tripIdRef: { status: { not: "PLANNED" } } },
                     { plannedPassengerIdRef: { is: { endedAt: null } } },
+                    {
+                        plannedPassengerId: null,
+                        stopChangeRequestIdRef: {
+                            is: {
+                                status: "APPROVED",
+                                appliedAt: { not: null },
+                            },
+                        },
+                    },
                 ],
             },
         });

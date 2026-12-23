@@ -967,9 +967,7 @@ export async function submitAbsence(
         }
         if (
             !late &&
-            (passenger.disposition !== "EXPECTED" ||
-                passenger.absenceRequestId ||
-                passenger.stopChangeRequestId)
+            (passenger.disposition !== "EXPECTED" || passenger.absenceRequestId)
         ) {
             throw new ConflictError(
                 "Passenger has operational changes",
@@ -1002,6 +1000,7 @@ export async function submitAbsence(
                 previousPassengerId: passenger.id,
                 disposition: "ABSENT_APPROVED",
                 absenceRequestId: request.id,
+                stopChangeRequestId: passenger.stopChangeRequestId,
                 effectiveFrom: at,
                 changedById: parent.accountId,
                 changeReason: data.reason,

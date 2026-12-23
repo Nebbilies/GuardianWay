@@ -75,6 +75,12 @@ import {
     registrationSchema,
 } from "@/modules/transport/registration-review/contracts";
 
+import {
+    stopChangeApi,
+    stopChangeSchema,
+} from "@/modules/transport/stop-change/contracts";
+import { approvalInput } from "@/modules/transport/stop-change/decision";
+
 type Case = {
     id: string;
     request: { path: string; method: string; body?: Record<string, unknown> };
@@ -96,6 +102,10 @@ afterEach(() => {
     vi.unstubAllEnvs();
 });
 const schemas: Record<string, z.ZodType> = {
+    "stop-changes.web.queue": pageSchema(stopChangeSchema),
+    "stop-changes.web.detail": stopChangeSchema,
+    "stop-changes.web.approve": stopChangeSchema,
+    "stop-changes.web.reject": stopChangeSchema,
     "trip-results.web.list": tripsPageSchema,
     "trip-results.web.empty": tripsPageSchema,
     "trip-results.web.detail": pupilsPageSchema,
@@ -144,6 +154,36 @@ function studentId(record: Case) {
 async function invoke(record: Case) {
     const input = record.request.body;
     switch (record.id) {
+        case "stop-changes.web.queue":
+            return stopChangeApi.list({
+                page: 1,
+                limit: 10,
+                status: "PENDING",
+            });
+        case "stop-changes.web.detail":
+            return stopChangeApi.get(resourceId(record));
+        case "stop-changes.web.approve":
+            return stopChangeApi.approve(
+                resourceId(record),
+                approvalInput(
+                    "insert",
+                    {
+                        reviewNote: String(input!.reviewNote),
+                        expectedTripDataVersion: Number(
+                            input!.expectedTripDataVersion,
+                        ),
+                    },
+                    "2026-09-08",
+                    "Asia/Ho_Chi_Minh",
+                    "2",
+                    "07:15",
+                ),
+            );
+        case "stop-changes.web.reject":
+            return stopChangeApi.reject(
+                resourceId(record),
+                String(input!.reviewNote),
+            );
         case "trip-results.web.list":
         case "trip-results.web.empty": {
             const query = new URL(record.request.path, "http://provider.test")

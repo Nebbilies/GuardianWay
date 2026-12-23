@@ -3,6 +3,7 @@ import { authenticatedActor } from "../../../middlewares/auth.middleware";
 import { requestMetadata } from "../../../http/request";
 import { idParams } from "../../../http/normalization";
 import { tripQuery } from "./trip.contracts";
+import { stopChangeIdParams } from "./stop-change.contracts";
 import { tripService } from "./trip.service";
 import { manifestService } from "./manifest.service";
 import { driverTripService } from "./driver-trip.service";
@@ -18,6 +19,66 @@ import {
     rejectLateAbsence,
     clarifyLateAbsence,
 } from "./absence.service";
+import {
+    submitStopChange,
+    listStopChanges,
+    readStopChange,
+    readStopChangeContext,
+    approveStopChange,
+    rejectStopChange,
+} from "./stop-change.service";
+
+export async function createStopChange(req: Request, res: Response) {
+    const result = await submitStopChange(
+        authenticatedActor(req),
+        req.body,
+        requestMetadata(req),
+    );
+    res.status(result.created ? 201 : 200).json(result.data);
+}
+
+export async function getStopChanges(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await listStopChanges(authenticatedActor(req), req.query),
+    );
+}
+
+export async function getStopChangeContext(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await readStopChangeContext(authenticatedActor(req), req.query),
+    );
+}
+
+export async function getStopChangeDetail(req: Request, res: Response) {
+    res.set("Cache-Control", "no-store").json(
+        await readStopChange(
+            authenticatedActor(req),
+            stopChangeIdParams.parse(req.params).id,
+        ),
+    );
+}
+
+export async function approveStopChangeRequest(req: Request, res: Response) {
+    res.json(
+        await approveStopChange(
+            authenticatedActor(req),
+            stopChangeIdParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
+
+export async function rejectStopChangeRequest(req: Request, res: Response) {
+    res.json(
+        await rejectStopChange(
+            authenticatedActor(req),
+            stopChangeIdParams.parse(req.params).id,
+            req.body,
+            requestMetadata(req),
+        ),
+    );
+}
 
 export async function listParentAbsences(req: Request, res: Response) {
     res.set("Cache-Control", "no-store").json(

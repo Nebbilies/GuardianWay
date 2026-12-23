@@ -23,6 +23,7 @@ import { requireDriver } from "../../records/drivers";
 import { requireActiveStops } from "../../planning/stops";
 import { recordAudit, type RequestMetadata } from "../../system/audit";
 import { tripRepository } from "./trip.repository";
+import { recoverBeforeCancellation } from "./stop-change-recovery.service";
 import { tripBody, tripPatch, cancelBody, tripQuery } from "./trip.contracts";
 import { manifestRepository } from "./manifest.repository";
 import { requireTripAssignmentAvailability } from "./assignment-availability.service";
@@ -46,7 +47,10 @@ function view<
         passengerManifestPrepared: row.passengerManifestPreparedAt !== null,
     };
 }
-async function schoolTimezone(schoolId: string, database: Database) {
+export async function requireSchoolTimezone(
+    schoolId: string,
+    database: Database,
+) {
     const school = await readSchool(schoolId, database, true);
     if (!school) {
         throw new NotFoundError("School not found");
@@ -56,7 +60,7 @@ async function schoolTimezone(schoolId: string, database: Database) {
     }
     return school.timezone;
 }
-async function checkPolicy(
+export async function checkTripPolicy(
     database: Database,
     schoolId: string,
     policyId: string | null,
@@ -173,7 +177,7 @@ export const tripService = {
                     "Plan does not apply to this trip date and direction",
                 );
             }
-            const timezone = await schoolTimezone(schoolId, database),
+            const timezone = await requireSchoolTimezone(schoolId, database),
                 plannedStartAt = schoolInstant(
                     data.serviceDate,
                     timeText(schedule.plannedStartTime),
@@ -186,7 +190,7 @@ export const tripService = {
                     timezone,
                 ),
             );
-            await checkPolicy(
+            await checkTripPolicy(
                 database,
                 schoolId,
                 plan.policyVersionId,
@@ -288,7 +292,7 @@ export const tripService = {
         return manifestTransaction(async (database) => {
             const before = await lockManifestTrip(database, schoolId, id);
             planned(before, data.expectedDataVersion);
-            const timezone = await schoolTimezone(schoolId, database),
+            const timezone = await requireSchoolTimezone(schoolId, database),
                 date = dateText(before.serviceDate);
             const plannedStartAt = data.plannedStartTime
                 ? schoolInstant(date, data.plannedStartTime, timezone)
@@ -298,7 +302,7 @@ export const tripService = {
                 times = before.stops.map(
                     (stop) => new Date(stop.plannedAt.getTime() + delta),
                 );
-            await checkPolicy(
+            await checkTripPolicy(
                 database,
                 schoolId,
                 before.operatingPolicyId,
@@ -389,6 +393,7 @@ export const tripService = {
                             plannedAt: times[index]!,
                             stopSnapshot: stop.stopSnapshot!,
                             effectiveFrom: at,
+                            changeRequestId: stop.changeRequestId,
                             changedById: actor.accountId,
                             changeReason: "Preparation start time changed",
                         },
@@ -426,11 +431,20 @@ export const tripService = {
         input: unknown,
         metadata: RequestMetadata,
     ) {
-        const { schoolId } = requireSchoolAdmin(actor),
-            data = cancelBody.parse(input);
+        const admin = requireSchoolAdmin(actor);
+        const { schoolId } = admin;
+        const data = cancelBody.parse(input);
         return manifestTransaction(async (database) => {
-            const before = await lockManifestTrip(database, schoolId, id);
-            planned(before, data.expectedDataVersion);
+            const {
+                trip: before,
+                at,
+                restored,
+            } = await recoverBeforeCancellation(
+                database,
+                admin,
+                id,
+                data.expectedDataVersion,
+            );
             const result = await tripRepository.compareAndSet(
                 database,
                 schoolId,
@@ -438,7 +452,7 @@ export const tripService = {
                 data.expectedDataVersion,
                 {
                     status: "CANCELLED",
-                    cancelledAt: new Date(),
+                    cancelledAt: at,
                     cancelledById: actor.accountId,
                     cancellationReason: data.reason,
                 },
@@ -458,7 +472,7 @@ export const tripService = {
                     subjectKind: "TRIP",
                     subjectReference: id,
                     before,
-                    after,
+                    after: restored.length ? { ...after, restored } : after,
                     reason: data.reason,
                 },
                 metadata,

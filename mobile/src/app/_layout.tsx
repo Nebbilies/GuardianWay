@@ -115,6 +115,7 @@ export default function RootLayout() {
             </Stack.Protected>
             <Stack.Protected guard={status === 'signedIn' && isParent}>
               <Stack.Screen name="(trip-results-flow)" />
+              <Stack.Screen name="(stop-change-flow)" />
             </Stack.Protected>
             <Stack.Protected guard={registrationsEnabled}>
               <Stack.Screen name="(registration-flow)" />

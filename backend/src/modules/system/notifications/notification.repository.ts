@@ -257,7 +257,8 @@ export const notificationRepository = {
         JOIN school s ON s.id=r.school_id
         JOIN push_endpoint e ON e.school_id=r.school_id AND e.account_id=r.account_id
         LEFT JOIN LATERAL (SELECT * FROM push_delivery WHERE recipient_id=r.id AND endpoint_id=e.id ORDER BY attempt_no DESC LIMIT 1) d ON true
-        WHERE n.origin_absence_request_id IS NOT NULL AND e.provider='EXPO' AND e.effective_to IS NULL
+        WHERE (n.origin_absence_request_id IS NOT NULL OR n.origin_stop_change_request_id IS NOT NULL)
+          AND e.provider='EXPO' AND e.effective_to IS NULL
           AND a.status='ACTIVE' AND a.deleted_at IS NULL AND s.status='ACTIVE' AND s.deleted_at IS NULL
           AND (a.role='SCHOOL_ADMIN'
             OR (a.role='PARENT' AND EXISTS (SELECT 1 FROM guardian_link g JOIN student c ON c.id=g.student_id
@@ -361,6 +362,38 @@ export const notificationRepository = {
             SELECT d.id FROM push_delivery d
             JOIN notification_recipient r ON r.id = d.recipient_id
             WHERE d.id = ${delivery.id}::uuid FOR UPDATE OF r, d`;
+        const recipient = await db.notificationRecipient.findUnique({
+            where: { id: delivery.recipientId },
+            include: { accountIdRef: true },
+        });
+        const account = recipient?.accountIdRef;
+        if (
+            !recipient ||
+            !account ||
+            !["PARENT", "DRIVER", "SCHOOL_ADMIN"].includes(account.role) ||
+            !(await notificationRepository.account(
+                db,
+                recipient.schoolId,
+                account.id,
+            ))
+        ) {
+            return null;
+        }
+        const actor = {
+            kind: "school",
+            schoolId: recipient.schoolId,
+            accountId: account.id,
+            role: account.role,
+        } as SchoolPrincipal;
+        if (
+            !(await notificationRepository.recipient(
+                db,
+                actor,
+                delivery.recipientId,
+            ))
+        ) {
+            return null;
+        }
         return db.pushEndpoint.findFirst({
             where: {
                 id: delivery.endpointId,

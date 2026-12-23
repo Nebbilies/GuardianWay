@@ -153,8 +153,9 @@ async function ingest(
     ) {
         invalidSource();
     }
+    const assignmentEnd = assignment.effectiveTo;
     if (
-        assignment.effectiveTo !== null ||
+        (assignmentEnd !== null && receivedAt >= assignmentEnd) ||
         assignment.effectiveFrom > receivedAt ||
         session.effectiveTo !== null ||
         session.endedAt !== null ||
@@ -170,10 +171,11 @@ async function ingest(
         session.effectiveFrom.getTime(),
         session.startedAt.getTime(),
     );
+    const measuredAtMs = input.measuredAt.getTime();
     if (
-        input.measuredAt.getTime() < earliestAllowed ||
-        input.measuredAt.getTime() >
-            receivedAt.getTime() + thresholds.maxFutureSkewMs
+        measuredAtMs < earliestAllowed ||
+        (assignmentEnd !== null && measuredAtMs >= assignmentEnd.getTime()) ||
+        measuredAtMs > receivedAt.getTime() + thresholds.maxFutureSkewMs
     ) {
         throw new ConflictError(
             "Measurement timestamp is outside the active tracking window",

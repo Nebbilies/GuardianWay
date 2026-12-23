@@ -22,6 +22,7 @@ import { scheduleRouter } from "./modules/planning/schedules/schedule.routes";
 import {
     tripRouter,
     absenceRouter,
+    stopChangeRouter,
 } from "./modules/operations/trips/trip.routes";
 import { publicRouter } from "./modules/public-reporting/public.routes";
 import { tripResultsRouter } from "./modules/operations/trips/trip-results.routes";
@@ -173,6 +174,7 @@ app.use(
     tripTrackingRouter,
 );
 app.use("/api/absence-requests", authenticate, absenceRouter);
+app.use("/api/stop-change-requests", authenticate, stopChangeRouter);
 app.use("/api/notifications", authenticate, notificationRouter);
 app.use(
     "/api/service-registrations",

@@ -12,10 +12,12 @@ import {
 import {
     Bus,
     ClipboardList,
+    ClipboardCheck,
     GraduationCap,
     MapPin,
     Navigation,
     Route,
+    MapPinCheck,
     ScrollText,
     Users,
 } from "lucide-react";
@@ -52,6 +54,16 @@ const sections = [
                 href: "/admin/trip-results",
                 label: "Kết quả chuyến",
                 icon: ClipboardList,
+            },
+            {
+                href: "/admin/late-absences",
+                label: "Báo nghỉ muộn",
+                icon: ClipboardCheck,
+            },
+            {
+                href: "/admin/stop-changes",
+                label: "Đổi điểm đón/trả",
+                icon: MapPinCheck,
             },
         ],
     },
