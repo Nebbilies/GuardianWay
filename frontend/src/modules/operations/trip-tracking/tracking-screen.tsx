@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { Bus, Clock, MapPin, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR, { SWRConfig } from "swr";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api-client";
@@ -64,24 +64,48 @@ function GpsBadge({
 function TrackingWorkspace() {
     const [page, setPage] = useState(1);
     const [selected, setSelected] = useState<string>();
+    const [connectionVersion, setConnectionVersion] = useState(0);
+    useEffect(() => {
+        const markOffline = () =>
+            setConnectionVersion((version) => version + 1);
+        window.addEventListener("offline", markOffline);
+        return () => window.removeEventListener("offline", markOffline);
+    }, []);
+
+    async function readOnConnection<T>(read: () => Promise<T>) {
+        const confirmedOn = navigator.onLine ? connectionVersion : -1;
+        return { confirmedOn, value: await read() };
+    }
+
     const listing = useSWR(
         ["tracking-page", page],
-        ([, current]) => trackingApi.list(current),
+        ([, current]) => readOnConnection(() => trackingApi.list(current)),
         { refreshInterval: pollMs },
     );
     const details = useSWR(
         selected ? ["tracking-detail", selected] : null,
-        ([, id]) => trackingApi.detail(id),
+        ([, id]) => readOnConnection(() => trackingApi.detail(id)),
         {
-            refreshInterval: (value) =>
-                value?.freshness.status === "ENDED" ? 0 : pollMs,
+            refreshInterval: (response) =>
+                response?.value.freshness.status === "ENDED" ? 0 : pollMs,
         },
     );
-    const denied = lostAccess(listing.error);
-    const list = denied ? undefined : listing.data;
+    const denied =
+        lostAccess(listing.error) ||
+        (details.error instanceof ApiError && details.error.status === 401);
+    const list = denied ? undefined : listing.data?.value;
     const rows = list?.data ?? [];
     const detail =
-        denied || lostAccess(details.error) ? undefined : details.data;
+        denied || lostAccess(details.error) ? undefined : details.data?.value;
+    const listInterrupted =
+        Boolean(listing.error) ||
+        (listing.data !== undefined &&
+            listing.data.confirmedOn !== connectionVersion);
+    const detailInterrupted =
+        Boolean(details.error) ||
+        (detail !== undefined &&
+            detail.freshness.status !== "ENDED" &&
+            details.data?.confirmedOn !== connectionVersion);
     const position = detail?.latestPosition;
     const listBusy = listing.isLoading || listing.isValidating;
     const lastPage = Math.max(1, list?.metadata.pageCount ?? 1);
@@ -115,7 +139,7 @@ function TrackingWorkspace() {
                 </Button>
             </header>
 
-            {listing.error && (
+            {(denied || listInterrupted) && (
                 <p
                     role="status"
                     className="rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-200"
@@ -143,7 +167,7 @@ function TrackingWorkspace() {
                             </span>
                         )}
                     </div>
-                    {listing.isLoading && !list && (
+                    {!denied && listing.isLoading && !list && (
                         <p role="status" className="p-4 text-sm">
                             Đang tải chuyến…
                         </p>
@@ -180,7 +204,7 @@ function TrackingWorkspace() {
                                     )}
                                     <GpsBadge
                                         status={row.freshness.status}
-                                        interrupted={Boolean(listing.error)}
+                                        interrupted={listInterrupted}
                                     />
                                 </button>
                             </li>
@@ -230,7 +254,7 @@ function TrackingWorkspace() {
                             page={page}
                             selected={selected}
                             onSelect={setSelected}
-                            interrupted={Boolean(listing.error)}
+                            interrupted={listInterrupted}
                         />
                     </section>
                     <section
@@ -248,17 +272,17 @@ function TrackingWorkspace() {
                                 Chọn một chuyến để xem giờ và xe đã gửi vị trí.
                             </p>
                         )}
-                        {selected && details.isLoading && (
+                        {!denied && selected && details.isLoading && (
                             <p role="status" className="text-sm">
                                 Đang tải vị trí…
                             </p>
                         )}
-                        {selected && details.error && (
+                        {!denied && selected && detailInterrupted && (
                             <p
                                 role="status"
                                 className="text-sm text-muted-foreground"
                             >
-                                {lostAccess(details.error) || denied
+                                {lostAccess(details.error)
                                     ? "Chuyến này hiện không xem được."
                                     : detail
                                       ? "Chưa thể cập nhật vị trí. Kiểm tra kết nối rồi tải lại."
@@ -275,7 +299,7 @@ function TrackingWorkspace() {
                                     </span>
                                     <GpsBadge
                                         status={detail.freshness.status}
-                                        interrupted={Boolean(details.error)}
+                                        interrupted={detailInterrupted}
                                     />
                                 </div>
                                 {position ? (

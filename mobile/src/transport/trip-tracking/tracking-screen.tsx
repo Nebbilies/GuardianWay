@@ -11,6 +11,7 @@ import { Stack } from '@/components/stack';
 import { Alert, Button, StatusBadge } from '@/components/ui';
 import { MaterialIcon } from '@/components/ui/material-icon';
 import { colors, radius, spacing } from '@/constants/theme';
+import type { LinkedStudent } from '../registrations/contracts';
 import { formatCivilDate } from '../registrations/draft';
 import { OptionSheet, SingleDateSheet } from '../registrations/picker-sheet';
 import { SelectField } from '../registrations/registration-ui';
@@ -39,21 +40,8 @@ export default function TrackingScreen() {
 }
 
 function TrackingContent() {
-  const [chosenChild, setChosenChild] = useState('');
-  const [choosingChild, setChoosingChild] = useState(false);
   const children = useTrackingRequest(loadStudents);
   const eligible = children.data?.filter((child) => child.canTrack) ?? [];
-  const child =
-    eligible.find((item) => item.id === chosenChild) ??
-    (eligible.length === 1 ? eligible[0] : undefined);
-  const childPicker = (
-    <SelectField
-      label="Học sinh"
-      value={child?.name}
-      placeholder="Chọn con"
-      onPress={() => setChoosingChild(true)}
-    />
-  );
 
   return (
     <View style={styles.screen}>
@@ -76,17 +64,39 @@ function TrackingContent() {
           {children.data && !eligible.length && (
             <AppText>Hiện chưa có con được cấp quyền theo dõi xe.</AppText>
           )}
-          {child ? (
-            <ChildTracking
-              key={child.id}
-              studentId={child.id}
-              childPicker={childPicker}
-            />
-          ) : (
-            eligible.length > 0 && childPicker
-          )}
+          {eligible.length > 0 && <ChildSelection eligible={eligible} />}
         </Stack>
       </Screen>
+    </View>
+  );
+}
+
+function ChildSelection({ eligible }: { eligible: LinkedStudent[] }) {
+  const [chosenChild, setChosenChild] = useState('');
+  const [choosingChild, setChoosingChild] = useState(false);
+  const child =
+    eligible.find((item) => item.id === chosenChild) ??
+    (eligible.length === 1 ? eligible[0] : undefined);
+  const childPicker = (
+    <SelectField
+      label="Học sinh"
+      value={child?.name}
+      placeholder="Chọn con"
+      onPress={() => setChoosingChild(true)}
+    />
+  );
+
+  return (
+    <>
+      {child ? (
+        <ChildTracking
+          key={child.id}
+          studentId={child.id}
+          childPicker={childPicker}
+        />
+      ) : (
+        childPicker
+      )}
       {choosingChild && (
         <OptionSheet
           title="Chọn con để theo dõi"
@@ -103,7 +113,7 @@ function TrackingContent() {
           onClose={() => setChoosingChild(false)}
         />
       )}
-    </View>
+    </>
   );
 }
 

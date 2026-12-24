@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createTrackingApi } from './api';
+import { HttpError } from '../../auth/auth-api';
+import { createRegistrationApi } from '../registrations/api';
+import { createTrackingApi, lostTrackingAccess } from './api';
 import {
   plannedTime,
   schoolDay,
@@ -45,6 +47,22 @@ const metadata = {
 };
 
 describe('BL-047 tracking API', () => {
+  it.each([401, 403, 404, 503])(
+    'classifies student-list and tracking responses consistently for %s',
+    async (status) => {
+      const registrations = createRegistrationApi(async () =>
+        Response.json({ code: 'UNKNOWN_ERROR' }, { status }),
+      );
+      const error = await registrations.students().catch((failure) => failure);
+      expect(error).toMatchObject({ name: 'RegistrationApiError', status });
+      const denied = [401, 403, 404].includes(status);
+      expect(lostTrackingAccess(error)).toBe(denied);
+      expect(lostTrackingAccess(new HttpError(status, 'Request failed'))).toBe(
+        denied,
+      );
+    },
+  );
+
   it('filters list and detail by the selected child and reads their plan', async () => {
     const transport = vi
       .fn()

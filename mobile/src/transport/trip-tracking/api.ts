@@ -1,9 +1,13 @@
 import { HttpError } from '../../auth/auth-api';
+import { RegistrationApiError } from '../registrations/api';
 import { withTripRequestTimeout } from '../trips/request-timeout';
 import { decodeTrackingDetail, decodeTrackingPage } from './contracts';
 
 export function lostTrackingAccess(error: unknown) {
-  return error instanceof HttpError && [401, 403, 404].includes(error.status);
+  return (
+    (error instanceof HttpError || error instanceof RegistrationApiError) &&
+    [401, 403, 404].includes(error.status)
+  );
 }
 
 export function createTrackingApi(

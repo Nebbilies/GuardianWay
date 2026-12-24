@@ -71,10 +71,31 @@ async function responseError(response: Response) {
 }
 
 let sessionQueue: Promise<unknown> = Promise.resolve();
+const refreshTimeoutMs = 12_000;
+
+async function waitWithSignal<T>(
+    pending: Promise<T>,
+    signal?: AbortSignal | null,
+): Promise<T> {
+    if (!signal) return pending;
+
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(new ApiError("REQUEST_ABORTED", 0));
+    });
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    try {
+        return await Promise.race([pending, aborted]);
+    } finally {
+        signal.removeEventListener("abort", onAbort);
+    }
+}
 
 async function requestOnce(url: string, init: RequestInit = {}) {
-    const send = () =>
-        fetch(url, {
+    const send = () => {
+        if (init.signal?.aborted) throw new ApiError("REQUEST_ABORTED", 0);
+        return fetch(url, {
             ...init,
             credentials: "include",
             headers: {
@@ -82,21 +103,26 @@ async function requestOnce(url: string, init: RequestInit = {}) {
                 ...(init.headers || {}),
             },
         });
+    };
     try {
         if (/\/auth\/(login|refresh|logout)$/.test(url)) {
             if (typeof navigator !== "undefined" && navigator.locks) {
                 return await navigator.locks.request(
                     "guardianway-web-session",
+                    { signal: init.signal ?? undefined },
                     send,
                 );
             }
             const pending = sessionQueue.then(send, send);
             sessionQueue = pending.catch(() => undefined);
-            return await pending;
+            return await waitWithSignal(pending, init.signal);
         }
         return await send();
     } catch (error) {
-        if (error instanceof Error && error.name === "AbortError")
+        if (
+            init.signal?.aborted ||
+            (error instanceof Error && error.name === "AbortError")
+        )
             throw new ApiError("REQUEST_ABORTED", 0);
         throw new ApiError("NETWORK_ERROR", 0);
     }
@@ -104,18 +130,25 @@ async function requestOnce(url: string, init: RequestInit = {}) {
 
 async function refreshToken() {
     if (!refreshPromise) {
-        refreshPromise = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), refreshTimeoutMs);
+        const refresh = (async () => {
             const res = await requestOnce(`${getApiBaseUrl()}/auth/refresh`, {
                 method: "POST",
                 credentials: "include",
+                signal: controller.signal,
             });
 
             if (!res.ok) {
                 throw await responseError(res);
             }
-        })().finally(() => {
-            refreshPromise = null;
-        });
+        })();
+        refreshPromise = waitWithSignal(refresh, controller.signal).finally(
+            () => {
+                clearTimeout(timer);
+                refreshPromise = null;
+            },
+        );
     }
 
     return refreshPromise;
@@ -137,7 +170,8 @@ export async function apiRequest<T>(
     let response = await requestOnce(url, init);
 
     if (response.status === 401 && !shouldSkipRefresh(path)) {
-        await refreshToken();
+        if (init.signal?.aborted) throw new ApiError("REQUEST_ABORTED", 0);
+        await waitWithSignal(refreshToken(), init.signal);
         response = await requestOnce(url, init);
     }
 
