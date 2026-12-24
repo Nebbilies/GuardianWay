@@ -18,6 +18,11 @@ import {
 } from '../../src/transport/absences/contracts';
 import { createDriverTripApi } from '../../src/transport/trips/api';
 import { createTripResultsApi } from '../../src/transport/trip-results/api';
+import { createTrackingApi } from '../../src/transport/trip-tracking/api';
+import {
+  decodeTrackingDetail,
+  decodeTrackingPage,
+} from '../../src/transport/trip-tracking/contracts';
 import {
   decodePupils,
   decodeTrips,
@@ -167,6 +172,32 @@ it('keeps mobile auth compatible with real backend response shapes and accepted 
             signal,
           );
           expected = decodeTrips(record.response.body);
+        }
+        break;
+      }
+      case 'trip-tracking.parent.list':
+      case 'trip-tracking.parent.detail': {
+        const tracking = createTrackingApi((path, init) =>
+          globalThis.fetch('http://provider.test' + path, init),
+        );
+        const url = new URL(record.request.path, 'http://provider.test');
+        const studentId = url.searchParams.get('studentId')!;
+        const signal = new AbortController().signal;
+        if (record.id === 'trip-tracking.parent.detail') {
+          result = await tracking.detail(
+            url.pathname.split('/')[3]!,
+            studentId,
+            signal,
+          );
+          expected = decodeTrackingDetail(record.response.body);
+        } else {
+          result = await tracking.list(
+            studentId,
+            url.searchParams.get('serviceDate')!,
+            1,
+            signal,
+          );
+          expected = decodeTrackingPage(record.response.body);
         }
         break;
       }

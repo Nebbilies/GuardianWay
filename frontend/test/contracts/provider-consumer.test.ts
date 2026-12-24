@@ -66,6 +66,11 @@ import {
 } from "@/modules/system/auth/contracts";
 import { getErrorMessage, i18n } from "@/lib/i18n";
 import {
+    trackingApi,
+    trackingDetail,
+    trackingPage,
+} from "@/modules/operations/trip-tracking/contracts";
+import {
     resultApi,
     pupilsPageSchema,
     tripsPageSchema,
@@ -109,6 +114,8 @@ const schemas: Record<string, z.ZodType> = {
     "trip-results.web.list": tripsPageSchema,
     "trip-results.web.empty": tripsPageSchema,
     "trip-results.web.detail": pupilsPageSchema,
+    "trip-tracking.web.list": trackingPage,
+    "trip-tracking.web.detail": trackingDetail,
     "auth.web.login": webLoginSchema,
     "auth.web.refresh": webLoginSchema,
     "auth.me": currentUserSchema,
@@ -199,6 +206,10 @@ async function invoke(record: Case) {
                 studentId: url.searchParams.get("studentId")!,
             });
         }
+        case "trip-tracking.web.list":
+            return trackingApi.list(1);
+        case "trip-tracking.web.detail":
+            return trackingApi.detail(resourceId(record));
         case "manifests.populated":
         case "manifests.empty":
         case "problem.manifests.forbidden":

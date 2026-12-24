@@ -9,6 +9,122 @@ afterEach(async () => {
     await i18n.changeLanguage("vi");
 });
 
+describe("API refresh deadlines", () => {
+    it("releases an aborted caller while another caller uses the shared refresh", async () => {
+        vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test/api");
+        const refresh = Promise.withResolvers<Response>();
+        const fetch = vi
+            .fn()
+            .mockResolvedValueOnce(new Response(null, { status: 401 }))
+            .mockResolvedValueOnce(new Response(null, { status: 401 }))
+            .mockReturnValueOnce(refresh.promise)
+            .mockResolvedValueOnce(Response.json({ ok: true }));
+        vi.stubGlobal("fetch", fetch);
+        const controller = new AbortController();
+        let firstError: unknown;
+        const first = apiRequest("/trip-tracking", {
+            signal: controller.signal,
+        }).catch((error) => {
+            firstError = error;
+        });
+        const second = apiRequest("/trip-tracking/example");
+
+        try {
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+            controller.abort();
+            await vi.waitFor(
+                () =>
+                    expect(firstError).toMatchObject({
+                        code: "REQUEST_ABORTED",
+                        status: 0,
+                    }),
+                { timeout: 200 },
+            );
+            expect(fetch).toHaveBeenCalledTimes(3);
+            refresh.resolve(new Response(null, { status: 204 }));
+            await expect(second).resolves.toEqual({ ok: true });
+            expect(fetch).toHaveBeenCalledTimes(4);
+        } finally {
+            refresh.resolve(new Response(null, { status: 503 }));
+            await Promise.allSettled([first, second]);
+        }
+    });
+
+    it("expires a stalled shared refresh and allows a fresh attempt", async () => {
+        vi.useFakeTimers();
+        vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test/api");
+        const stalled = Promise.withResolvers<Response>();
+        const fetch = vi
+            .fn()
+            .mockResolvedValueOnce(new Response(null, { status: 401 }))
+            .mockImplementationOnce((_url, init?: RequestInit) => {
+                const signal = init?.signal;
+                signal?.addEventListener(
+                    "abort",
+                    () => stalled.reject(signal.reason),
+                    { once: true },
+                );
+                return stalled.promise;
+            })
+            .mockResolvedValueOnce(new Response(null, { status: 401 }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }))
+            .mockResolvedValueOnce(Response.json({ ok: true }));
+        vi.stubGlobal("fetch", fetch);
+        let error: unknown;
+        const first = apiRequest("/trip-tracking").catch((failure) => {
+            error = failure;
+        });
+
+        try {
+            await vi.advanceTimersByTimeAsync(12_000);
+            expect(error).toMatchObject({ code: "REQUEST_ABORTED", status: 0 });
+            await expect(apiRequest("/trip-tracking")).resolves.toEqual({
+                ok: true,
+            });
+            expect(fetch).toHaveBeenCalledTimes(5);
+        } finally {
+            stalled.resolve(new Response(null, { status: 503 }));
+            await first;
+            vi.useRealTimers();
+        }
+    });
+
+    it("skips an expired refresh that was queued behind a session request", async () => {
+        vi.useFakeTimers();
+        vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test/api");
+        const loginResponse = Promise.withResolvers<Response>();
+        const fetch = vi
+            .fn()
+            .mockReturnValueOnce(loginResponse.promise)
+            .mockResolvedValueOnce(new Response(null, { status: 401 }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }));
+        vi.stubGlobal("fetch", fetch);
+        const login = apiRequest("/auth/login");
+        await vi.advanceTimersByTimeAsync(0);
+        let error: unknown;
+        const tracking = apiRequest("/trip-tracking").catch((failure) => {
+            error = failure;
+        });
+
+        try {
+            await vi.advanceTimersByTimeAsync(12_000);
+            expect(error).toMatchObject({ code: "REQUEST_ABORTED", status: 0 });
+            loginResponse.resolve(new Response(null, { status: 204 }));
+            await login;
+            await apiRequest("/auth/logout");
+            expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+                "http://api.test/api/auth/login",
+                "http://api.test/api/trip-tracking",
+                "http://api.test/api/auth/logout",
+            ]);
+        } finally {
+            loginResponse.resolve(new Response(null, { status: 204 }));
+            await Promise.allSettled([login, tracking]);
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe("API error presentation", () => {
     it("uses the error code instead of exposing the backend detail", async () => {
         vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test/api");

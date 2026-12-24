@@ -21,6 +21,10 @@ import {
     resultStudentsResponse,
 } from "../../src/modules/operations/trips";
 import { resetAndSeed, TEST_PASSWORD, type Fixture } from "./fixtures";
+import {
+    tripTrackingDetailSchema,
+    tripTrackingListResponse,
+} from "../../src/modules/operations/trips/trip-tracking.contracts";
 import { loadApp, loginAs } from "./helpers/login";
 import { buildDriverTrip } from "./helpers/driver-trip";
 import { pageResponseSchema } from "../../src/http/contracts/pagination";
@@ -804,6 +808,54 @@ it("publishes fresh sanitized HTTP cases for the independently owned web and mob
         data: { effectiveFrom: new Date("2000-01-01Z") },
     });
     const resultsPath = "/api/trip-results";
+    const trackingPath = "/api/trip-tracking";
+    const trackedTripPath = trackingPath + "/" + driverTrip.body.id;
+    const trackedStudent = "studentId=" + resultStudentId;
+    const webTracked = await capture(
+        "trip-tracking.web.list",
+        "get",
+        trackingPath + "?status=OPEN&page=1",
+        undefined,
+        tripTrackingListResponse,
+        200,
+        admin,
+    );
+    expect(webTracked.body.data).toEqual(
+        expect.arrayContaining([
+            expect.objectContaining({
+                trip: expect.objectContaining({ id: driverTrip.body.id }),
+                latestPosition: expect.objectContaining({
+                    latitude: gpsSample.latitude,
+                }),
+            }),
+        ]),
+    );
+    await capture(
+        "trip-tracking.web.detail",
+        "get",
+        trackedTripPath,
+        undefined,
+        tripTrackingDetailSchema,
+        200,
+        admin,
+    );
+    await parentCapture(
+        "trip-tracking.parent.list",
+        "get",
+        trackingPath + "?" + trackedStudent + "&serviceDate=2026-09-04",
+        undefined,
+        tripTrackingListResponse,
+    );
+    const parentTracked = await parentCapture(
+        "trip-tracking.parent.detail",
+        "get",
+        trackedTripPath + "?" + trackedStudent,
+        undefined,
+        tripTrackingDetailSchema,
+    );
+    expect(parentTracked.body.students?.map((row) => row.studentId)).toEqual([
+        resultStudentId,
+    ]);
     const detailPath =
         resultsPath +
         "/" +
