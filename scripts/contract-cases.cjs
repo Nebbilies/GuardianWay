@@ -15,10 +15,13 @@ requiredCases.push("stop-changes.parent.context", "stop-changes.parent.submit", 
     "stop-changes.web.approve", "stop-changes.web.reject");
 requiredCases.push("trip-results.web.list", "trip-results.web.detail", "trip-results.web.empty",
     "trip-results.parent.list", "trip-results.parent.detail", "trip-results.parent.empty", "trip-results.parent.denied");
+requiredCases.push("trip-tracking.web.list", "trip-tracking.web.detail",
+    "trip-tracking.parent.list", "trip-tracking.parent.detail");
 requiredCases.push("driver-trips.school", "driver-trips.open", "driver-trips.passengers", "driver-trips.list", "driver-trips.detail", "driver-trips.start", "driver-trips.recovery", "problem.driver-trips.forbidden", "problem.driver-trips.version", "problem.driver-trips.state");
 function clientCases(application) {
     return requiredCases.filter(id => {
         if (id.startsWith("trip-results.")) return application === (id.startsWith("trip-results.web.") ? "frontend" : "mobile");
+        if (id.startsWith("trip-tracking.")) return application === (id.startsWith("trip-tracking.web.") ? "frontend" : "mobile");
         if (id.startsWith("absences.")) return application === "mobile";
         if (id.startsWith("stop-changes.")) return application === (id.startsWith("stop-changes.web.") ? "frontend" : "mobile");
         if (id.startsWith("driver-trips.") || id.startsWith("problem.driver-trips.")) return application === "mobile";

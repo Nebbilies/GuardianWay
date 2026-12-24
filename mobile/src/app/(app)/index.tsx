@@ -52,6 +52,18 @@ function ParentHome() {
             </Button>
           </Stack>
         </Card>
+        <Link href="/trip-tracking" asChild>
+          <Button
+            variant="secondary"
+            fullWidth
+            style={styles.absenceLink}
+            leftIcon={
+              <MaterialIcon name="location_on" color={colors.primary} />
+            }
+          >
+            Theo dõi xe
+          </Button>
+        </Link>
         <Link href="/absences" asChild>
           <Button variant="secondary" fullWidth style={styles.absenceLink}>
             Báo nghỉ xe

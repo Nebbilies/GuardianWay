@@ -50,6 +50,7 @@ const sections = [
                 icon: Navigation,
             },
             { href: "/admin/trips", label: "Chuyến đi", icon: Navigation },
+            { href: "/admin/trip-tracking", label: "Theo dõi xe", icon: Bus },
             {
                 href: "/admin/trip-results",
                 label: "Kết quả chuyến",
